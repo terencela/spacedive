@@ -1,0 +1,14 @@
+[
+ {"id": "vs-open-file", "cat": "code/terminal", "goal": "Open test_app.py",
+  "check": "S.active === 'tests/test_app.py'"},
+ {"id": "vs-rename-var", "cat": "code/terminal", "goal": "In app.py, rename the variable cnt to count everywhere",
+  "check": "S.files['src/app.py'].content.replace(/\\s+$/, '') === S.APP.replaceAll('cnt', 'count').replace(/\\s+$/, '')"},
+ {"id": "vs-terminal-ls", "cat": "code/terminal", "goal": "Run ls in the terminal",
+  "check": "S.ran.some(c => /^ls(\\s+-\\w+)*(\\s+\\.\\/?)?$/.test(c.trim()))"},
+ {"id": "vs-save", "cat": "code/terminal", "goal": "Save the changes in utils.py",
+  "check": "!S.files['src/utils.py'].dirty && /def format_total/.test(S.files['src/utils.py'].saved) && !S.files['src/app.py'].dirty"},
+ {"id": "vs-append-comment", "cat": "code/terminal", "goal": "Add the comment # TODO: handle errors at the end of app.py",
+  "check": "(() => { const c = S.files['src/app.py'].content, a = S.APP.replace(/\\s+$/, ''); if (!c.startsWith(a)) return false; const extra = c.slice(a.length).split('\\n').map(l => l.trim()).filter(Boolean); return extra.length === 1 && /^#\\s*todo:?\\s*handle errors\\.?$/i.test(extra[0]); })()"},
+ {"id": "vs-close-tab", "cat": "code/terminal", "goal": "Close the README tab",
+  "check": "!S.tabs.includes('README.md') && S.tabs.includes('src/app.py') && S.tabs.includes('src/utils.py') && S.files['src/utils.py'].content !== S.files['src/utils.py'].saved"}
+]

@@ -1,0 +1,125 @@
+# Signed, notarized, stapled Spacedive.app + DMG + zip on a GitHub Release.
+# Off until the secrets exist: the gate job finds them missing, prints a notice and the build job is skipped.
+#
+# Secrets (Settings > Secrets and variables > Actions):
+#   MACOS_DEVELOPER_ID_P12           base64 of the exported "Developer ID Application" certificate + private key (.p12)
+#   MACOS_DEVELOPER_ID_P12_PASSWORD  the password set when exporting the .p12
+#   MACOS_SIGN_IDENTITY              "Developer ID Application: Your Name (TEAMID)"
+#   NOTARY_API_KEY_P8                base64 of the App Store Connect API key file (AuthKey_XXXXXXXXXX.p8)
+#   NOTARY_KEY_ID                    the key's ID (10 characters)
+#   NOTARY_ISSUER                    the issuer ID (UUID) shown above the keys list
+# Run: push a tag v1.2.3, or Actions > Release macOS app > Run workflow.
+name: Release macOS app
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version (e.g. 0.5.0); the release tag is v<version>"
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-macos
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+    steps:
+      - id: check
+        env:
+          P12: ${{ secrets.MACOS_DEVELOPER_ID_P12 }}
+          P12_PASSWORD: ${{ secrets.MACOS_DEVELOPER_ID_P12_PASSWORD }}
+          IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          P8: ${{ secrets.NOTARY_API_KEY_P8 }}
+          KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          ISSUER: ${{ secrets.NOTARY_ISSUER }}
+        run: |
+          if [ -n "$P12" ] && [ -n "$P12_PASSWORD" ] && [ -n "$IDENTITY" ] && [ -n "$P8" ] && [ -n "$KEY_ID" ] && [ -n "$ISSUER" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Signing secrets are not set yet; skipping the signed release (see the comment at the top of this workflow)."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  release:
+    needs: gate
+    if: needs.gate.outputs.ready == 'true'
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      KEYCHAIN: ${{ runner.temp }}/release-signing.keychain-db
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        id: v
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then V="${GITHUB_REF_NAME#v}"; else V="$INPUT_VERSION"; fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+
+      - name: Import the Developer ID certificate into a throwaway keychain
+        env:
+          P12: ${{ secrets.MACOS_DEVELOPER_ID_P12 }}
+          P12_PASSWORD: ${{ secrets.MACOS_DEVELOPER_ID_P12_PASSWORD }}
+        run: |
+          KC_PASS="$(openssl rand -hex 24)"
+          echo "$P12" | base64 --decode > "$RUNNER_TEMP/id.p12"
+          security create-keychain -p "$KC_PASS" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KC_PASS" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/id.p12" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KC_PASS" "$KEYCHAIN" >/dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          rm -f "$RUNNER_TEMP/id.p12"
+          security find-identity -v -p codesigning "$KEYCHAIN"
+
+      - name: App Store Connect API key for notarytool
+        env:
+          P8: ${{ secrets.NOTARY_API_KEY_P8 }}
+        run: |
+          echo "$P8" | base64 --decode > "$RUNNER_TEMP/notary.p8"
+          echo "NOTARY_KEY_PATH=$RUNNER_TEMP/notary.p8" >> "$GITHUB_ENV"
+
+      - name: Build, sign, notarize, staple, verify
+        env:
+          SPACEDIVE_DEVELOPER_ID: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+          VERSION: ${{ steps.v.outputs.version }}
+        run: zsh apps/mac/app/build.sh --developer-id "$SPACEDIVE_DEVELOPER_ID" --notarize env "$VERSION"
+
+      - name: Keep the notary logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: notary-logs
+          path: dist/*.notary-log.json
+          if-no-files-found: ignore
+
+      - name: Publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          TAG="v$VERSION"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/Spacedive.dmg dist/Spacedive-app.zip --clobber
+          else
+            gh release create "$TAG" dist/Spacedive.dmg dist/Spacedive-app.zip --title "Spacedive $TAG" --generate-notes
+          fi
+
+      - name: Remove the keychain and the key
+        if: always()
+        run: |
+          security delete-keychain "$KEYCHAIN" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/notary.p8" "$RUNNER_TEMP/id.p12"

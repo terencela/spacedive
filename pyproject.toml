@@ -1,0 +1,59 @@
+[project]
+name = "spacedive"
+version = "0.5.0"
+description = "Spacedive: a voice buddy next to the cursor that points at things or does them, with your approval."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12"
+dependencies = [
+    "anthropic>=1.7.0",
+    "chess>=1.11.2",
+    "httpx>=0.28.1",
+    "fastloop",
+    "kokoro-onnx>=0.6.1",
+    "numpy>=2.5.3",
+    "pyobjc-framework-applicationservices>=12.2.2",
+    "pyobjc-framework-avfoundation>=12.2.2",
+    "pyobjc-framework-cocoa>=12.2.2",
+    "pyobjc-framework-quartz>=12.2.2",
+    "pyobjc-framework-screencapturekit>=12.2.2",
+    "pyobjc-framework-speech>=12.2.2",
+    "pyobjc-framework-vision>=12.2.2",
+    "sounddevice>=0.5.6",
+    "soundfile>=0.14.0",
+    "websockets>=15.0.1",
+]
+
+[project.scripts]
+spacedive = "spacedive.main:main"
+autodo = "spacedive.main:main"
+spacedive-agent = "spacedive.act.agent:main"
+spacedive-inspect = "spacedive.see.inspector:main"
+spacedive-modes = "spacedive.modes.modes:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["spacedive"]
+include = ["spacedive/see/static/*", "spacedive/modes/static_modes/*", "spacedive/lang_data/*"]
+
+[dependency-groups]
+dev = ["pytest>=8.4,<9", "ruff>=0.14,<1"]
+
+[tool.ruff]
+line-length = 160
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]
+
+[tool.ruff.lint.per-file-ignores]
+# Pre-agent modules keep their compact style.
+"spacedive/{act/actions,voice/audio,brain/brain,main,voice/overlay}.py" = ["E402", "E501", "E701", "E702", "F401", "I001"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.uv.sources]
+fastloop = { path = "vendor/fastloop" }

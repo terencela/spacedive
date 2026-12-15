@@ -1,0 +1,166 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>System Settings</title>
+<style>
+.cols { flex: 1; display: flex; min-height: 0; }
+.side { width: 230px; background: #f0eff4; border-right: 1px solid #ddd; display: flex; flex-direction: column; }
+.side .top { padding: 10px; }
+.side input { width: 100%; }
+.side .acct { margin: 0 10px 6px; display: flex; gap: 8px; align-items: center; border: 0; background: none; text-align: left; padding: 6px; }
+.side .acct i { width: 30px; height: 30px; border-radius: 15px; background: #b9c4d6; display: inline-block; }
+.panes { flex: 1; overflow-y: auto; padding: 0 8px 10px; }
+.panes [role=option] { padding: 6px 10px; border-radius: 6px; }
+.pane { flex: 1; overflow-y: auto; padding: 18px 28px 40px; }
+.pane h2 { margin: 0 0 14px; font-size: 18px; }
+.box { background: #f6f6f8; border: 1px solid #e4e4e8; border-radius: 9px; margin-bottom: 14px; }
+.it { display: flex; align-items: center; justify-content: space-between; padding: 9px 14px; border-bottom: 1px solid #e8e8ec; min-height: 40px; }
+.it:last-child { border-bottom: 0; }
+.it .sub { color: #888; font-size: 12px; }
+.it input[type=range] { width: 260px; }
+.it button[aria-haspopup] { min-width: 160px; text-align: left; }
+.radios { display: flex; gap: 16px; }
+[role=radio] { display: inline-flex; align-items: center; gap: 5px; cursor: default; }
+[role=radio]::before { content: ""; width: 12px; height: 12px; border-radius: 7px; border: 1px solid #999; background: #fff; }
+[role=radio][aria-checked=true]::before { border: 4px solid #2f6fd6; width: 6px; height: 6px; }
+h3 { font-size: 13px; margin: 18px 0 8px; }
+.kit-sheet .it { padding: 8px 4px; }
+</style></head>
+<body>
+<div class="win" id="settings">
+  <div class="cols">
+    <div class="side">
+      <div class="top"><input type="search" id="search" placeholder="Search" aria-label="Search"></div>
+      <button class="acct" aria-label="Alex Morgan, Apple Account"><i></i><span>Alex Morgan<br><span class="muted">Apple Account</span></span></button>
+      <div class="panes" role="listbox" aria-label="Sidebar" id="panes"></div>
+    </div>
+    <div class="pane" id="pane"></div>
+  </div>
+</div>
+<script src="kit.js"></script>
+<script>
+const $ = (s) => document.querySelector(s);
+const apps = ["App Store", "Books", "Calendar", "FaceTime", "Find My", "Freeform", "Home", "Mail", "Maps", "Messages", "Music", "News", "Notes", "Photos", "Podcasts", "Reminders", "Safari", "Screen Time", "Slack", "Stocks", "Tips", "Wallet", "Weather", "Zoom"];
+S.set = { wifi: true, bluetooth: false, appearance: "Light", volume: 75, alertVolume: 60, mute: false, startupSound: true, uiSounds: true, alertSound: "Boop",
+  lowPower: "Never", nightShift: "Off", nightShiftNow: false, temperature: 50, brightness: 70, autoBrightness: true, trueTone: true, previews: "When Unlocked",
+  sleepNotif: false, reduceMotion: false, contrast: false, siri: false, dockSize: 40, autohide: false, scrollbars: "Automatically, by mouse or trackpad",
+  keyRepeat: 60, tracking: 50, tapToClick: false, discoverable: true, notif: Object.fromEntries(apps.map((a) => [a, a !== "Tips"])) };
+S.initialNotif = { ...S.set.notif };
+const sw = (k, l, sub) => ["switch", k, l, sub], pop = (k, l, o) => ["popup", k, l, o], sl = (k, l) => ["slider", k, l], txt = (l, sub) => ["text", l, sub], btn = (l, fn) => ["button", l, fn];
+const P = {
+  "Wi-Fi": { kw: "wireless network internet", items: () => [[sw("wifi", "Wi-Fi")], S.set.wifi ? [txt("Home-5G", "Connected"), btn("Details…")] : [],
+    S.set.wifi ? ["h", "Other Networks", [txt("Cafe Central"), txt("FRITZ!Box 7590 KL"), txt("iPhone von Lisa")]] : null] },
+  Bluetooth: { kw: "airpods keyboard devices", items: () => [[sw("bluetooth", "Bluetooth", "This Mac is discoverable as “MacBook Pro”")],
+    S.set.bluetooth ? ["h", "My Devices", [txt("AirPods Pro", "Not Connected"), txt("Magic Keyboard", "Not Connected")]] : null] },
+  Network: { kw: "ethernet firewall", items: () => [[txt("Wi-Fi", S.set.wifi ? "Connected" : "Off"), txt("Thunderbolt Bridge", "Not Connected"), txt("Firewall", "Inactive")]] },
+  VPN: { kw: "", items: () => [[txt("No VPN Configurations")], [btn("Add VPN Configuration")]] },
+  Battery: { kw: "low power energy charging", items: () => [[pop("lowPower", "Low Power Mode", ["Never", "Always", "Only on Battery", "Only on Power Adapter"]), txt("Battery Health", "Normal"), btn("Options…")]] },
+  General: { kw: "about software update storage", items: () => [["About", "Software Update", "Storage", "AirDrop & Handoff", "Login Items & Extensions", "Language & Region", "Date & Time", "Sharing", "Time Machine", "Transfer or Reset"].map((l) => btn(l))] },
+  Accessibility: { kw: "motion contrast", items: () => [[sw("reduceMotion", "Reduce motion"), sw("contrast", "Increase contrast")]] },
+  Appearance: { kw: "dark mode light theme accent", items: () => [[["radio", "appearance", "Appearance", ["Auto", "Light", "Dark"]],
+    pop("scrollbars", "Show scroll bars", ["Automatically, by mouse or trackpad", "When scrolling", "Always"])]] },
+  "Apple Intelligence & Siri": { kw: "siri", items: () => [[sw("siri", "Siri")]] },
+  "Control Center": { kw: "menu bar", items: () => [[pop("ccWifi", "Wi-Fi", ["Show in Menu Bar", "Don't Show in Menu Bar"]), pop("ccBt", "Bluetooth", ["Show in Menu Bar", "Don't Show in Menu Bar"])]] },
+  "Desktop & Dock": { kw: "dock", items: () => [[sl("dockSize", "Size"), sw("autohide", "Automatically hide and show the Dock")]] },
+  Displays: { kw: "night shift brightness resolution true tone", items: () => [[sl("brightness", "Brightness"), sw("autoBrightness", "Automatically adjust brightness"), sw("trueTone", "True Tone")],
+    [btn("Advanced…"), btn("Night Shift…", nightShift)]] },
+  "Screen Saver": { kw: "", items: () => [[pop("saver", "Screen Saver", ["Landscape", "Cityscape", "Underwater", "Earth"])]] },
+  Spotlight: { kw: "search", items: () => [[sw("spotSuggest", "Show related content")]] },
+  Wallpaper: { kw: "background", items: () => [[pop("wall", "Wallpaper", ["Sequoia", "Sonoma", "Macintosh", "Solid Color"])]] },
+  Notifications: { kw: "alerts banners slack", items: () => [[pop("previews", "Show previews", ["Always", "When Unlocked", "Never"]), sw("sleepNotif", "Allow notifications when the display is sleeping")],
+    ["h", "Application Notifications", apps.map((a) => ["appswitch", a])]] },
+  Sound: { kw: "volume output alert speakers mute", items: () => [[pop("alertSound", "Alert sound", ["Boop", "Breeze", "Bubble", "Crystal", "Funky", "Jump", "Pebble", "Pong", "Sonar"]), sl("alertVolume", "Alert volume"),
+    sw("startupSound", "Play sound on startup"), sw("uiSounds", "Play user interface sound effects")], ["h", "Output & Input", [txt("MacBook Pro Speakers", "Built-in"), sl("volume", "Output volume"), sw("mute", "Mute")]]] },
+  Focus: { kw: "do not disturb", items: () => [[txt("Do Not Disturb", "Off"), txt("Sleep", "Off"), txt("Work", "Off")]] },
+  "Screen Time": { kw: "", items: () => [[txt("App & Website Activity", "Off")]] },
+  "Lock Screen": { kw: "", items: () => [[pop("lockAfter", "Turn display off when inactive", ["For 2 minutes", "For 5 minutes", "For 10 minutes", "Never"])]] },
+  "Privacy & Security": { kw: "location camera", items: () => [[txt("Location Services", "On"), txt("Camera"), txt("Microphone")]] },
+  "Login Password": { kw: "touch id", items: () => [[btn("Change Password…")]] },
+  "Users & Groups": { kw: "", items: () => [[txt("Alex Morgan", "Admin"), btn("Add User…")]] },
+  "Internet Accounts": { kw: "", items: () => [[txt("iCloud"), txt("Google", "Mail, Calendars")]] },
+  "Game Center": { kw: "", items: () => [[sw("gameCenter", "Game Center")]] },
+  iCloud: { kw: "", items: () => [[txt("iCloud Drive", "On"), txt("Photos", "On")]] },
+  "Wallet & Apple Pay": { kw: "", items: () => [[btn("Add Card…")]] },
+  Keyboard: { kw: "key repeat", items: () => [[sl("keyRepeat", "Key repeat rate"), btn("Keyboard Shortcuts…")]] },
+  Mouse: { kw: "tracking", items: () => [[sl("tracking", "Tracking speed")]] },
+  Trackpad: { kw: "tap to click", items: () => [[sw("tapToClick", "Tap to click")]] },
+  "Printers & Scanners": { kw: "", items: () => [[txt("No printers are available."), btn("Add Printer, Scanner, or Fax…")]] },
+};
+let current = "General", query = "";
+function control(spec) {
+  const [kind, k, l, x] = spec;
+  const row = Kit.el('<div class="it"></div>');
+  const label = (t, sub) => Kit.el(`<div><div>${Kit.esc(t)}</div>${sub ? `<div class="sub">${Kit.esc(sub)}</div>` : ""}</div>`);
+  if (kind === "text") { row.appendChild(label(k, l)); return row; }
+  if (kind === "button") { const b = Kit.el(`<button>${Kit.esc(k)}</button>`); b.onclick = () => (l ? l() : (S.clicked = k)); row.appendChild(b); return row; }
+  if (kind === "appswitch") {
+    const s = Kit.el(`<div role="switch" aria-label="${Kit.esc(k)}" aria-checked="${S.set.notif[k]}" tabindex="0"></div>`);
+    s.onclick = () => { S.set.notif[k] = !S.set.notif[k]; s.setAttribute("aria-checked", S.set.notif[k]); row.querySelector(".sub").textContent = S.set.notif[k] ? "Badges, Sounds, Banners" : "Off"; };
+    row.appendChild(label(k, S.set.notif[k] ? "Badges, Sounds, Banners" : "Off")); row.appendChild(s); return row;
+  }
+  row.appendChild(label(l, kind === "switch" ? x : ""));
+  if (kind === "switch") {
+    const s = Kit.el(`<div role="switch" aria-label="${Kit.esc(l)}" aria-checked="${!!S.set[k]}" tabindex="0"></div>`);
+    s.onclick = () => { S.set[k] = !S.set[k]; render(); };
+    row.appendChild(s);
+  } else if (kind === "slider") {
+    const s = Kit.el(`<input type="range" min="0" max="100" aria-label="${Kit.esc(l)}">`);
+    s.value = S.set[k] ?? 50; s.oninput = () => (S.set[k] = +s.value);
+    row.appendChild(s);
+  } else if (kind === "popup") {
+    const b = Kit.el(`<button aria-label="${Kit.esc(l)}" data-value="${Kit.esc(S.set[k] || x[0])}"><span>${Kit.esc(S.set[k] || x[0])}</span> ⌄</button>`);
+    Kit.popup(b, x, (o) => { S.set[k] = o; });
+    row.appendChild(b);
+  } else if (kind === "radio") {
+    const g = Kit.el(`<div class="radios" role="radiogroup" aria-label="${Kit.esc(l)}"></div>`);
+    for (const o of x) { const r = Kit.el(`<div role="radio" tabindex="0" aria-checked="${S.set[k] === o}">${o}</div>`); r.onclick = () => { S.set[k] = o; render(); }; g.appendChild(r); }
+    row.appendChild(g);
+  }
+  return row;
+}
+function render() {
+  const pane = $("#pane"), top = pane.scrollTop;
+  pane.innerHTML = `<h2>${Kit.esc(current)}</h2>`;
+  for (const group of P[current].items()) {
+    if (!group || !group.length) continue;
+    const [h, title, list] = group[0] === "h" ? group : [null, null, group];
+    if (title) pane.appendChild(Kit.el(`<h3>${Kit.esc(title)}</h3>`));
+    const box = Kit.el('<div class="box"></div>');
+    list.forEach((spec) => box.appendChild(control(spec)));
+    pane.appendChild(box);
+  }
+  pane.scrollTop = top;
+}
+function renderSide() {
+  const q = query.toLowerCase();
+  $("#panes").innerHTML = "";
+  for (const name of Object.keys(P)) {
+    if (q && !(name + " " + P[name].kw).toLowerCase().includes(q)) continue;
+    const o = Kit.el(`<div role="option" aria-selected="${name === current}">${Kit.esc(name)}</div>`);
+    o.onclick = () => go(name);
+    $("#panes").appendChild(o);
+  }
+  if (!$("#panes").children.length) $("#panes").appendChild(Kit.el('<p class="muted" style="padding:8px">No Results</p>'));
+}
+function go(name) { current = name; S.pane = name; $("#pane").scrollTop = 0; renderSide(); render(); }
+function nightShift() {
+  const d = Kit.sheet('<b>Night Shift</b><div class="it"><span>Schedule</span><button aria-label="Schedule"><span></span> ⌄</button></div>' +
+    '<div class="it"><span>Turn on until tomorrow</span><div role="switch" aria-label="Turn on until tomorrow" tabindex="0"></div></div>' +
+    '<div class="it"><span>Color temperature</span><input type="range" min="0" max="100" aria-label="Color temperature"></div>', [{ t: "Done", primary: true }], { label: "Night Shift" });
+  const b = d.querySelector("button[aria-label=Schedule]"), s = d.querySelector("[role=switch]"), r = d.querySelector("input[type=range]");
+  b.dataset.value = S.set.nightShift; b.querySelector("span").textContent = S.set.nightShift;
+  Kit.popup(b, ["Off", "Custom", "Sunset to Sunrise"], (o) => (S.set.nightShift = o));
+  s.setAttribute("aria-checked", S.set.nightShiftNow); s.onclick = () => { S.set.nightShiftNow = !S.set.nightShiftNow; s.setAttribute("aria-checked", S.set.nightShiftNow); };
+  r.value = S.set.temperature; r.oninput = () => (S.set.temperature = +r.value);
+}
+$("#search").addEventListener("input", (e) => { query = e.target.value.trim(); renderSide(); });
+$("#search").addEventListener("keydown", (e) => { const f = $("#panes [role=option]"); if (e.key === "Enter" && f) go(f.textContent); });
+Kit.app("System Settings", $("#settings"), { title: () => current });
+Kit.menubar("System Settings", {
+  "System Settings": [{ t: "About System Settings" }, { t: "Quit System Settings", k: "⌘Q" }],
+  Edit: [{ t: "Undo", k: "⌘Z" }, { t: "Find", k: "⌘F", run: () => $("#search").focus() }],
+  View: [{ t: "Back", k: "⌘[" }, ...["Wi-Fi", "Bluetooth", "Battery", "Displays", "Notifications", "Sound"].map((n) => ({ t: n, run: () => go(n) }))],
+  Window: [{ t: "Minimize", k: "⌘M" }],
+});
+const start = new URLSearchParams(location.search).get("pane");
+go(P[start] ? start : "General"); Kit.show();
+</script>
+</body></html>

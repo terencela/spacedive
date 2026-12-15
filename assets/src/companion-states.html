@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="base.css">
+<style>
+  /* The arrow's states, from the app's own offscreen renders (shots/, apps/mac/scripts/snap-companion.sh). */
+  body { width: 1280px; height: 560px; position: relative; }
+  .grid { position: absolute; left: 56px; top: 48px; width: 1168px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 28px 24px; }
+  .tile img { display: block; width: 100%; border-radius: 14px; box-shadow: 0 0 0 1px var(--sky-line), 0 12px 28px rgba(13,21,52,.10); }
+  body:not(.light) .tile img { box-shadow: 0 0 0 1px rgba(255,255,255,.08), 0 16px 34px rgba(0,0,0,.35); }
+  .tile h2 { margin-top: 12px; font-size: 16px; font-weight: 650; letter-spacing: -0.01em; }
+  .tile p { margin-top: 2px; font-size: 14px; color: var(--on-sky-2); }
+</style></head>
+<body class="sky">
+  <div class="stars" data-n="50" data-seed="5"></div>
+  <div class="grid">
+    <div class="tile"><img src="shots/companion-2-listening.png"><h2>Listening</h2><p>A ring at the tip that moves with your voice</p></div>
+    <div class="tile"><img src="shots/companion-3-thinking.png"><h2>Thinking</h2><p>A light sweeps across, Stop is one click away</p></div>
+    <div class="tile"><img src="shots/companion-4-working.png"><h2>Working</h2><p>Flies to the control with its comet tail</p></div>
+    <div class="tile"><img src="shots/companion-5-waiting-countdown.png"><h2>Asking first</h2><p>A countdown with Cancel and Now; running out is no</p></div>
+    <div class="tile"><img src="shots/companion-6-paused.png"><h2>You took over</h2><p>Muted and still the moment you move the mouse</p></div>
+    <div class="tile"><img src="shots/companion-8-done.png"><h2>Done</h2><p>Lands, checks, and gets out of the way</p></div>
+  </div>
+  <script src="brand.js"></script>
+</body></html>

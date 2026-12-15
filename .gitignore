@@ -1,0 +1,25 @@
+node_modules
+runtime
+.env
+.env.*
+!.env.example
+bin
+dist
+*.log
+.DS_Store
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+recordings/
+runs/
+*.app/
+models/*.bin
+models/**/*.onnx
+models/**/*.bin
+.claude/worktrees/
+
+# runtime state
+cache/
+memory/

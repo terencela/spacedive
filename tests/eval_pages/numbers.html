@@ -1,0 +1,170 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Numbers</title>
+<style>
+.tabs { display: flex; align-items: center; gap: 2px; padding: 4px 10px 0; background: #f3f3f5; border-bottom: 1px solid #ddd; }
+.tabs [role=tab] { padding: 4px 14px; border: 1px solid #ccc; border-bottom: 0; border-radius: 6px 6px 0 0; background: #e6e6ea; }
+.tabs [role=tab][aria-selected=true] { background: #fff; font-weight: 600; }
+.tabs input { width: 120px; }
+.tabs button { border: 0; background: none; font-size: 16px; }
+.fbar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid #ddd; }
+.fbar #addr { width: 40px; color: #666; text-align: center; }
+.fbar input { flex: 1; }
+.sheet { flex: 1; overflow: auto; padding: 16px 24px; }
+.sheet h3 { margin: 0 0 8px; font-size: 15px; }
+[role=grid] { display: inline-block; border: 1px solid #c9c9cf; }
+.gr { display: flex; }
+.gr > * { width: 110px; height: 24px; border-right: 1px solid #e3e3e8; border-bottom: 1px solid #e3e3e8; padding: 3px 6px; white-space: nowrap; overflow: hidden; position: relative; }
+.gr > .rh, .gr > .corner { width: 36px; background: #f2f2f5; color: #777; text-align: center; }
+[role=columnheader] { background: #f2f2f5; color: #777; text-align: center; border-radius: 0; border-width: 0 1px 1px 0; border-color: #e3e3e8; padding: 3px 6px; }
+[role=columnheader][aria-pressed=true] { background: #dbe6fb; }
+[role=gridcell].num { text-align: right; }
+[role=gridcell][aria-selected=true] { outline: 2px solid #2f6fd6; outline-offset: -2px; }
+[role=gridcell].hdr { font-weight: 600; background: #f7f7fa; }
+[role=gridcell] input { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 0; border: 2px solid #2f6fd6; padding: 2px 4px; }
+</style></head>
+<body>
+<div class="win" id="numbers">
+  <div class="titlebar">
+    <button data-icon title="Insert Table" id="tb-table">▦</button>
+    <button data-icon title="Insert Chart" id="tb-chart">📊</button>
+    <button data-icon title="Insert Text" id="tb-text">T</button>
+    <span style="flex:1"></span>
+    <button data-icon aria-label="Format" id="tb-format">🖌</button>
+  </div>
+  <div class="tabs" role="tablist" aria-label="Sheets" id="tabs"></div>
+  <div class="fbar"><span id="addr">A1</span><input id="formula" aria-label="Formula" placeholder="Value or formula"></div>
+  <div class="sheet"><h3>Monthly expenses</h3><div role="grid" aria-label="Table 1" id="grid"></div></div>
+</div>
+<script src="kit.js"></script>
+<script>
+const $ = (s) => document.querySelector(s);
+const COLS = "ABCDEF".split(""), ROWS = 20;
+S.sheets = [{ name: "Sheet 1", cells: { A1: "Name", B1: "Amount", A2: "Groceries", B2: "450", A3: "Internet", B3: "60", A4: "Rent", B4: "1200", A5: "Phone", B5: "40", A6: "Gym", B6: "85" } }];
+S.cur = 0; S.sel = "A1"; S.sortCol = null;
+const cells = () => S.sheets[S.cur].cells;
+const raw = (a, sheet) => (sheet === undefined ? cells() : S.sheets[sheet].cells)[a] || "";
+function val(a, sheet, seen = new Set()) {
+  const r = raw(a, sheet);
+  if (!r.startsWith("=")) return r.trim() !== "" && !isNaN(+r) ? +r : r;
+  if (seen.has(a)) return "#REF!";
+  seen.add(a);
+  const num = (x) => { const v = val(x, sheet, new Set(seen)); return typeof v === "number" ? v : 0; };
+  const range = (p, q) => { const out = []; for (let c = Math.min(p.charCodeAt(0), q.charCodeAt(0)); c <= Math.max(p.charCodeAt(0), q.charCodeAt(0)); c++) for (let n = Math.min(+p.slice(1), +q.slice(1)); n <= Math.max(+p.slice(1), +q.slice(1)); n++) out.push(num(String.fromCharCode(c) + n)); return out; };
+  let e = r.slice(1).toUpperCase().replace(/\s+/g, "");
+  e = e.replace(/(SUM|AVERAGE|MIN|MAX)\(([A-F]\d+):([A-F]\d+)\)/g, (_, f, p, q) => { const v = range(p, q); return "(" + ({ SUM: v.reduce((s, x) => s + x, 0), AVERAGE: v.reduce((s, x) => s + x, 0) / v.length, MIN: Math.min(...v), MAX: Math.max(...v) })[f] + ")"; });
+  e = e.replace(/[A-F]\d+/g, (x) => "(" + num(x) + ")");
+  if (!/^[\d+\-*/().]*$/.test(e)) return "#ERROR";
+  try { const v = Function("return " + e)(); return isFinite(v) ? Math.round(v * 1e6) / 1e6 : "#ERROR"; } catch (_) { return "#ERROR"; }
+}
+window.val = val;
+function show(a) {
+  const el = document.querySelector(`[data-addr="${a}"]`), v = val(a);
+  if (!el || el.querySelector("input")) return;
+  el.textContent = v === "" ? "" : String(v);
+  el.classList.toggle("num", typeof v === "number");
+  el.setAttribute("aria-label", (a + " " + (v === "" ? "" : v)).trim());
+}
+const showAll = () => document.querySelectorAll("[data-addr]").forEach((c) => show(c.dataset.addr));
+function setCell(a, text) { if (text === "") delete cells()[a]; else cells()[a] = text; showAll(); }
+function select(a) {
+  S.sel = a;
+  document.querySelectorAll("[role=gridcell]").forEach((c) => c.setAttribute("aria-selected", String(c.dataset.addr === a)));
+  document.querySelectorAll("[role=columnheader]").forEach((h) => h.setAttribute("aria-pressed", String(h.textContent === a[0] && S.sortCol === a[0])));
+  $("#addr").textContent = a; $("#formula").value = raw(a); pending = false;
+}
+function selectColumn(c) { S.sortCol = c; select(c + "1"); }
+function renderGrid() {
+  const g = $("#grid");
+  g.innerHTML = "";
+  const head = Kit.el('<div class="gr" role="presentation"><div class="corner"></div></div>');
+  for (const c of COLS) {
+    const h = Kit.el(`<div role="columnheader" tabindex="-1">${c}</div>`);
+    h.onclick = () => selectColumn(c);
+    Kit.contextMenu(h, () => { selectColumn(c); return [{ t: "Sort Ascending", run: () => sort(c, 1) }, { t: "Sort Descending", run: () => sort(c, -1) }, "-",
+      { t: "Add Column Before", disabled: true }, { t: "Add Column After", disabled: true }, { t: "Delete Column", disabled: true }, "-", { t: "Hide Column", disabled: true }]; });
+    head.appendChild(h);
+  }
+  g.appendChild(head);
+  for (let r = 1; r <= ROWS; r++) {
+    const row = Kit.el(`<div class="gr" role="presentation"><div class="rh">${r}</div></div>`);
+    for (const c of COLS) {
+      const a = c + r, cell = Kit.el(`<div role="gridcell" data-addr="${a}" aria-selected="false" class="${r === 1 ? "hdr" : ""}"></div>`);
+      cell.onclick = () => { if (S.sel !== a || !cell.querySelector("input")) { S.sortCol = null; select(a); } };
+      cell.ondblclick = () => edit(a);
+      row.appendChild(cell);
+    }
+    g.appendChild(row);
+  }
+  showAll(); select(S.sel);
+}
+function edit(a) {
+  const cell = document.querySelector(`[data-addr="${a}"]`);
+  const inp = Kit.el(`<input aria-label="${a}">`);
+  inp.value = raw(a); cell.textContent = ""; cell.appendChild(inp); inp.focus();
+  let done = false;
+  const finish = (save, move) => { if (done) return; done = true; const v = inp.value; inp.remove(); if (save) setCell(a, v.trim()); else show(a); if (move) select(COLS[COLS.indexOf(a[0])] + Math.min(ROWS, +a.slice(1) + 1)); else select(a); };
+  inp.onkeydown = (e) => { if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); e.stopPropagation(); finish(true, e.key === "Enter"); } else if (e.key === "Escape") { e.stopPropagation(); finish(false); } };
+  inp.onblur = () => finish(true);
+}
+let pending = false;
+const fbar = $("#formula");
+fbar.addEventListener("input", () => (pending = true));
+function commitBar(move) { if (!pending) return; pending = false; setCell(S.sel, fbar.value.trim()); if (move) select(S.sel[0] + Math.min(ROWS, +S.sel.slice(1) + 1)); }
+fbar.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); commitBar(e.key === "Enter"); } else if (e.key === "Escape") { pending = false; fbar.value = raw(S.sel); } });
+fbar.addEventListener("blur", () => commitBar(false));
+document.addEventListener("keydown", (e) => {
+  if (e.defaultPrevented || Kit.front().name !== "Numbers" || ["INPUT", "TEXTAREA"].includes(document.activeElement.tagName) || e.target.tagName === "INPUT") return;
+  const c = COLS.indexOf(S.sel[0]), r = +S.sel.slice(1);
+  const mv = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key];
+  if (mv) { e.preventDefault(); select(COLS[Math.max(0, Math.min(5, c + mv[0]))] + Math.max(1, Math.min(ROWS, r + mv[1]))); }
+  else if (e.key === "Enter") { e.preventDefault(); edit(S.sel); }
+  else if ((e.key === "Backspace" || e.key === "Delete") && !e.metaKey) { e.preventDefault(); setCell(S.sel, ""); select(S.sel); }
+});
+function lastRow() { let last = 1; for (let r = 2; r <= ROWS; r++) if (COLS.some((c) => raw(c + r))) last = r; return last; }
+function sort(col, dir) {
+  const c = col || S.sortCol || S.sel[0], n = lastRow();
+  if (n < 3) return;
+  const rows = [];
+  for (let r = 2; r <= n; r++) rows.push(Object.fromEntries(COLS.map((k) => [k, raw(k + r)])));
+  const key = (o) => { const v = o[c]; return v === "" ? null : (isNaN(+v) ? v.toLowerCase() : +v); };
+  rows.sort((x, y) => { const a = key(x), b = key(y); if (a === null) return 1; if (b === null) return -1; return (a < b ? -1 : a > b ? 1 : 0) * dir; });
+  rows.forEach((o, i) => COLS.forEach((k) => setCell(k + (i + 2), o[k])));
+  S.sorted = { col: c, dir }; showAll();
+}
+function renderTabs() {
+  const t = $("#tabs");
+  t.innerHTML = "";
+  S.sheets.forEach((s, i) => {
+    const tab = Kit.el(`<div role="tab" aria-selected="${i === S.cur}">${Kit.esc(s.name)}</div>`);
+    tab.onclick = () => { if (S.cur !== i) { S.cur = i; renderTabs(); renderGrid(); } };
+    tab.ondblclick = () => rename(i);
+    Kit.contextMenu(tab, [{ t: "Rename", run: () => rename(i) }, { t: "Duplicate", run: () => { S.sheets.push({ name: s.name + " copy", cells: { ...s.cells } }); renderTabs(); } },
+      { t: "Delete", disabled: S.sheets.length < 2, run: () => { S.sheets.splice(i, 1); S.cur = 0; renderTabs(); renderGrid(); } }]);
+    t.appendChild(tab);
+  });
+  const add = Kit.el('<button data-icon aria-label="Add Sheet">＋</button>');
+  add.onclick = () => { S.sheets.push({ name: "Sheet " + (S.sheets.length + 1), cells: {} }); S.cur = S.sheets.length - 1; renderTabs(); renderGrid(); };
+  t.appendChild(add);
+}
+function rename(i) {
+  const tab = $("#tabs").children[i], inp = Kit.el('<input aria-label="Sheet name">');
+  inp.value = S.sheets[i].name; tab.replaceWith(inp); inp.focus(); inp.select();
+  let done = false;
+  const finish = (save) => { if (done) return; done = true; if (save && inp.value.trim()) S.sheets[i].name = inp.value.trim(); renderTabs(); };
+  inp.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); finish(true); } else if (e.key === "Escape") finish(false); };
+  inp.onblur = () => finish(true);
+}
+Kit.app("Numbers", $("#numbers"), { title: () => "Household budget" });
+Kit.menubar("Numbers", {
+  Numbers: [{ t: "About Numbers" }, { t: "Settings…", k: "⌘," }],
+  File: [{ t: "New", k: "⌘N" }, { t: "Save", k: "⌘S", run: () => (S.saved = true) }],
+  Edit: [{ t: "Undo", k: "⌘Z" }, { t: "Delete", run: () => setCell(S.sel, "") }],
+  Insert: [{ t: "Sheet", run: () => $("#tabs button").click() }, { t: "Formula", run: () => { fbar.value = "="; fbar.focus(); pending = true; } }],
+  Table: [{ t: "Add Row Below", disabled: true }, { t: "Add Column After", disabled: true }, "-",
+    { t: "Sort Ascending", run: () => sort(null, 1) }, { t: "Sort Descending", run: () => sort(null, -1) }],
+  Organize: [{ t: "Sort…", disabled: true }],
+  Window: [{ t: "Minimize", k: "⌘M" }],
+});
+renderTabs(); renderGrid(); Kit.show();
+</script>
+</body></html>

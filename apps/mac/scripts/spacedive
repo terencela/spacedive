@@ -1,0 +1,90 @@
+#!/bin/sh
+# spacedive: talk to your Mac. Installed by install.sh as ~/.local/bin/spacedive (and ~/.local/bin/autodo).
+#   spacedive                start Spacedive (or double-click Spacedive.app). Then hold the key left of 1 and speak
+#   spacedive status         5 lines: running, key, permissions, start at login, version
+#   spacedive try            30-second self test; nothing on screen is touched
+#   spacedive demo           a dry run with no key: instant commands and the pointer, nothing clicked
+#   spacedive key [set]      where the OpenRouter key comes from and whether it works; set = store a new one
+#   spacedive login on|off   start Spacedive when you log in
+#   spacedive doctor [--fix] every check in detail, and what to click
+#   spacedive stop           stop it
+#   spacedive --local        local only: models on this Mac (Ollama), nothing else goes out (or SPACEDIVE_LOCAL=1)
+#   spacedive voice          which voice answers you (spacedive voice --help)
+#   spacedive settings get   every setting; spacedive settings opens the Settings window
+#   spacedive onboarding     the first-launch window again: permissions, model, a voice practice
+#   spacedive apps           every app on this Mac and how Spacedive controls it
+#   spacedive log            the app log (--no-follow: print and stop)
+#   spacedive uninstall [--all]
+#   spacedive --text "open Safari" --dry-run    one command from text
+# Voice runs inside Spacedive.app: macOS gives the microphone, speech, Accessibility and Input Monitoring
+# permissions to that app. Everything else runs right here in the terminal.
+set -eu
+SELF="$0"
+while [ -L "$SELF" ]; do
+  T="$(readlink "$SELF")"
+  case "$T" in /*) SELF="$T" ;; *) SELF="$(dirname "$SELF")/$T" ;; esac
+done
+ROOT="$(cd "$(dirname "$SELF")/../../.." && pwd)"
+PY="$ROOT/.venv/bin/python"
+APP="${SPACEDIVE_APP:-$HOME/Applications/Spacedive.app}"
+[ -d "$APP" ] || { [ -d /Applications/Spacedive.app ] && APP=/Applications/Spacedive.app; } || true
+export SPACEDIVE_HOME="${SPACEDIVE_HOME:-$HOME/Library/Application Support/Spacedive}"
+export SPACEDIVE_APP="$APP"
+export SPACEDIVE_DIR="${SPACEDIVE_DIR:-$ROOT}"
+
+case "${1:-}" in  # help works even before Python is installed: the whole comment block above
+  -h|--help|help) sed -n '2,/^[^#]/p' "$SELF" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
+esac
+
+[ -x "$PY" ] || { echo "Spacedive's Python is missing in $ROOT/.venv. Run the installer again:" >&2
+  echo "  curl -fsSL https://raw.githubusercontent.com/terencela/spacedive/main/install.sh | sh" >&2; exit 1; }
+
+# Spacedive.app missing (deleted, or a developer checkout): build it here, the same way install.sh does.
+ensure_app() {
+  [ -d "$APP" ] && return 0
+  B="$ROOT/apps/mac/app/install-app.sh"
+  LIB="$("$PY" -c 'import sys; print(sys.base_prefix)')/lib/libpython3.12.dylib"
+  if [ ! -f "$B" ] || ! command -v clang >/dev/null 2>&1 || [ ! -f "$LIB" ]; then
+    echo "Spacedive.app is missing. Run the installer (it builds the app):" >&2
+    echo "  curl -fsSL https://raw.githubusercontent.com/terencela/spacedive/main/install.sh | sh" >&2
+    return 1
+  fi
+  echo "Spacedive.app is missing; building it in $APP (a few seconds)."
+  sh "$B" "$APP" >/dev/null || return 1
+  mkdir -p "$SPACEDIVE_HOME/runtime"
+  "$PY" -c 'import sys, site; print(sys.base_prefix); print(site.getsitepackages()[0])' > "$SPACEDIVE_HOME/runtime/paths"
+  cp "$APP/Contents/Resources/VERSION" "$SPACEDIVE_HOME/runtime/version"
+  printf '%s\n' "$ROOT" > "$SPACEDIVE_HOME/runtime/src"
+}
+
+# The buddy (pointer, rings, captions) is built from apps/mac/buddy. Rebuild it when its Swift sources are newer than
+# the binary: an old buddy ignores newer commands (landing ack, labels), so pointing and marks silently go wrong.
+ensure_buddy() {
+  command -v swiftc >/dev/null 2>&1 || return 0
+  if [ ! -x "$ROOT/bin/spacedive-buddy" ] || [ -n "$(find "$ROOT/apps/mac/buddy" -newer "$ROOT/bin/spacedive-buddy" -name '*.swift' 2>/dev/null)" ]; then
+    echo "Building the on-screen buddy (pointer and marks)."
+    "$ROOT/apps/mac/scripts/build-buddy.sh" >/dev/null 2>&1 || echo "Buddy build failed: run $ROOT/apps/mac/scripts/build-buddy.sh" >&2
+  fi
+}
+
+start() {
+  ensure_app || exit 1
+  ensure_buddy
+  "$PY" -m spacedive.control stop >/dev/null 2>&1 || true
+  # One line about the key Spacedive.app will use (never blocks: the app asks for a missing key itself).
+  "$PY" -m spacedive.apikey brief 2>/dev/null || true
+  # `open` does not pass this shell's environment to the app: local mode travels as a flag.
+  case "${SPACEDIVE_LOCAL:-}" in 1|true|yes|on) set -- "$@" --local ;; esac
+  if [ $# -gt 0 ]; then open -n "$APP" --args --shortcut "$@"; else open -n "$APP"; fi
+  echo "Spacedive started. When it says \"Ready\": hold the key left of 1 and speak. Stop: menu bar icon, or: spacedive stop"
+  echo "Nothing happens? Run: spacedive status   (or the self test: spacedive try)"
+}
+
+case "${1:-}" in
+  "") start ;;
+  start) shift; start "$@" ;;
+  --quiet) start "$@" ;;
+  --local) if [ $# -gt 1 ]; then exec "$PY" -m spacedive.main "$@"; else start "$@"; fi ;;
+  status|try|key|login) exec "$PY" -m spacedive.easyrun "$@" ;;
+  *) exec "$PY" -m spacedive.main "$@" ;;
+esac

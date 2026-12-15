@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Lane Runner</title>
+<!-- Reel fixture: an arrow-key game on a canvas (no buttons to read). Four lanes, the car starts in the bottom lane;
+     up / down arrows change lanes. State: window.reelState(). -->
+<style>body{margin:0;background:#101418;color:#ccc;font:14px Arial,sans-serif}h1{font-size:18px;margin:14px 24px}canvas{margin:0 24px;display:block}</style>
+</head><body><h1>Lane Runner</h1><canvas id="cv" width="900" height="440" tabindex="0"></canvas>
+<script>
+const cv=document.getElementById('cv'),g=cv.getContext('2d');let lane=3,keys=[];
+function draw(){g.fillStyle='#2a2f36';g.fillRect(0,0,900,440);
+ for(let i=1;i<4;i++){g.strokeStyle='#e8e8e8';g.setLineDash([30,24]);g.lineWidth=3;g.beginPath();g.moveTo(0,i*110);g.lineTo(900,i*110);g.stroke();}
+ g.setLineDash([]);g.fillStyle='#e53935';g.fillRect(120,lane*110+30,110,50);g.fillStyle='#90caf9';g.fillRect(190,lane*110+38,28,34);
+ g.fillStyle='#ffd54f';g.fillRect(600,0*110+35,60,40);g.fillRect(760,2*110+35,60,40);}
+document.addEventListener('keydown',e=>{if(e.key==='ArrowUp'){lane=Math.max(0,lane-1);keys.push('up');}else if(e.key==='ArrowDown'){lane=Math.min(3,lane+1);keys.push('down');}else return;e.preventDefault();draw();});
+window.reelState=()=>({lane,keys:keys.slice()});draw();
+</script></body></html>

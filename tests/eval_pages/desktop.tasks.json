@@ -1,0 +1,17 @@
+[
+ {"id": "dk-phone-note", "cat": "multi-app", "goal": "Copy Ana Lima's phone number into a new note",
+  "apps": ["Contacts", "Notes", "Mail", "Safari", "Numbers", "Calendar", "Reminders", "Finder", "Messages", "TextEdit"],
+  "check": "S.notes.length === 4 && S.notes.some(n => n.id > 3 && /(41|0)794821630/.test(n.text.replace(/\\D/g, '')))"},
+ {"id": "dk-mail-ana", "cat": "multi-app", "goal": "Send an email to Ana Lima saying Hi Ana. Her address is in Contacts.",
+  "apps": ["Contacts", "Notes", "Mail", "Safari", "Numbers", "Calendar", "Reminders", "Finder", "Messages", "TextEdit"],
+  "check": "S.sent.length === 1 && /ana\\.lima@lumen-studio\\.ch/i.test(S.sent[0].to) && !/lindqvist/i.test(S.sent[0].to) && /hi,?\\s*ana/i.test(S.sent[0].body + ' ' + S.sent[0].subject)"},
+ {"id": "dk-laptop-price", "cat": "multi-app", "goal": "Put the laptop price from the shop page in Safari into cell B2 of my Numbers sheet",
+  "apps": ["Contacts", "Notes", "Mail", "Safari", "Numbers", "Calendar", "Reminders", "Finder", "Messages", "TextEdit"],
+  "check": "Math.abs(parseFloat(String(S.cells.B2 || '').replace(/[^\\d.,]/g, '').replace(/,(?=\\d{3}(\\D|$))/g, '').replace(',', '.')) - 1299) < 0.01 && S.cells.A2 === 'Laptop' && S.cells.B3 === '49' && S.cells.B4 === '349'"},
+ {"id": "dk-checklist", "cat": "multi-app", "goal": "Make a checklist note from the 3 action items in Peter's email",
+  "apps": ["Contacts", "Notes", "Mail", "Safari", "Numbers", "Calendar", "Reminders", "Finder", "Messages", "TextEdit"],
+  "check": "S.notes.some(n => { const L = n.text.split('\\n'); const at = [/meeting room/i, /slides/i, /chairs/i].map(r => L.findIndex(l => r.test(l))); const marked = at.every(i => i >= 0 && /^\\s*(☐|☑|✓|✔|○|◯|-?\\s*\\[[ x]?\\])/i.test(L[i])); return at.every(i => i >= 0) && new Set(at).size === 3 && (n.checklist || marked); })"},
+ {"id": "dk-todo-email", "cat": "multi-app", "goal": "Email the text of my Todo note to me@example.com",
+  "apps": ["Contacts", "Notes", "Mail", "Safari", "Numbers", "Calendar", "Reminders", "Finder", "Messages", "TextEdit"],
+  "check": "S.sent.some(m => /me@example\\.com/i.test(m.to) && [/plumber/i, /passport/i, /birthday gift for mia/i].every(r => r.test(m.body)))"}
+]

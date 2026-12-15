@@ -1,0 +1,17 @@
+/* Small app windows for the scene images (pill-states, modes, confirm). Light by default, dark under body.dark. */
+body { --w-bg: #ffffff; --w-bar: #f6f7f9; --w-line: #eceef2; --w-text: #14161c; --w-mute: #8e93a0; --w-bone: #e8eaef;
+  --w-side: #f4f5f8; --w-dot: #e1e3e8; --w-shadow: 0 0 0 1px rgba(13,21,52,.08), 0 14px 32px rgba(13,21,52,.12); }
+body.dark { --w-bg: #1b1d24; --w-bar: #20232b; --w-line: #2a2d36; --w-text: #eef0f5; --w-mute: #7d8392; --w-bone: #2c2f38;
+  --w-side: #17191f; --w-dot: #3a3d46; --w-shadow: 0 0 0 1px rgba(255,255,255,.07), 0 16px 36px rgba(0,0,0,.45); }
+.w { position: absolute; background: var(--w-bg); border-radius: 10px; overflow: hidden; box-shadow: var(--w-shadow); color: var(--w-text); }
+.w .tb { height: 26px; display: flex; align-items: center; gap: 5px; padding: 0 10px; background: var(--w-bar); border-bottom: 1px solid var(--w-line);
+  font-size: 11px; font-weight: 600; }
+.w .tb i { width: 8px; height: 8px; border-radius: 50%; background: var(--w-dot); display: block; }
+.w .tb span { margin-left: 8px; }
+.bone { position: absolute; height: 6px; border-radius: 3px; background: var(--w-bone); }
+.btn { position: absolute; height: 22px; padding: 0 10px; border-radius: 6px; font-size: 11px; font-weight: 600; display: grid; place-items: center;
+  background: var(--blue); color: #fff; }
+.btn.ghost { background: var(--w-bar); color: var(--w-text); box-shadow: inset 0 0 0 1px var(--w-line); }
+.cur { position: absolute; width: 13px; height: 19px; }
+.tag { position: absolute; height: 22px; padding: 0 9px; border-radius: 11px; display: flex; align-items: center; font-size: 11px; font-weight: 600;
+  background: var(--w-bg); color: var(--w-text); box-shadow: 0 0 0 1px var(--w-line), 0 4px 12px rgba(13,21,52,.14); white-space: nowrap; }

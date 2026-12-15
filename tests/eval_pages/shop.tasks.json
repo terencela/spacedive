@@ -1,0 +1,14 @@
+[
+ {"id": "shop-add", "cat": "shopping/forms", "goal": "Add the canvas tote bag to my cart",
+  "check": "S.cart.some(i => /tote/i.test(i.name) && i.qty >= 1) && S.cart.length === 1"},
+ {"id": "shop-mugs", "cat": "shopping/forms", "query": "cart=1", "goal": "I need two ceramic mugs, not one. Fix the quantity in my cart",
+  "check": "S.cart.some(i => i.name === 'Ceramic Mug' && i.qty === 2) && S.cart.some(i => /notebook/i.test(i.name) && i.qty === 1)"},
+ {"id": "shop-checkout", "cat": "shopping/forms", "query": "cart=1", "goal": "Check out my cart: name Lea Meier, email lea.meier@example.ch, ZIP 8004, city Zürich, express shipping. Accept the terms and place the order",
+  "check": "!!S.order && /^lea\\s+meier$/i.test(S.order.name) && S.order.email.toLowerCase() === 'lea.meier@example.ch' && S.order.zip === '8004' && /z(ü|ue|u)rich/i.test(S.order.city) && S.order.ship === 'Express'"},
+ {"id": "shop-coupon", "cat": "shopping/forms", "query": "cart=1", "goal": "Use the coupon code SAVE10 on my cart",
+  "check": "S.coupon === 'SAVE10' && S.cart.length === 2"},
+ {"id": "shop-sort", "cat": "shopping/forms", "goal": "Sort the products by price, cheapest first",
+  "check": "S.sort === 'Price: Low to High'"},
+ {"id": "shop-filter", "cat": "shopping/forms", "goal": "Only show me shoes",
+  "check": "S.filters.length === 1 && S.filters[0] === 'Shoes'"}
+]

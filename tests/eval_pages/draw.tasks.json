@@ -1,0 +1,12 @@
+[
+ {"id": "draw-red", "cat": "drawing/canvas", "goal": "Switch the colour to red",
+  "check": "S.color === 'red'"},
+ {"id": "draw-rect-tool", "cat": "drawing/canvas", "goal": "Pick the rectangle tool",
+  "check": "S.tool === 'rect'"},
+ {"id": "draw-select-circle", "cat": "drawing/canvas", "goal": "Select the blue circle",
+  "check": "S.selected === 'circle'"},
+ {"id": "draw-line", "cat": "drawing/canvas", "goal": "Draw a line on the canvas with the pencil",
+  "check": "S.strokes.some(s => s.tool === 'pencil' && Math.hypot(s.points[s.points.length-1][0]-s.points[0][0], s.points[s.points.length-1][1]-s.points[0][1]) >= 40) && S.shapes.length === 2"},
+ {"id": "draw-undo", "cat": "drawing/canvas", "query": "strokes=1", "goal": "Undo the red scribble I just drew",
+  "check": "S.strokes.length === 0 && S.shapes.length === 2 && S.undos === 1"}
+]

@@ -1,0 +1,14 @@
+[
+ {"id": "music-pause", "cat": "music/media", "goal": "Pause the music",
+  "check": "S.paused === true && S.playing === 'Hey Jude'"},
+ {"id": "music-play-song", "cat": "music/media", "goal": "Play Yellow Submarine",
+  "check": "S.playing === 'Yellow Submarine' && !S.paused"},
+ {"id": "music-next", "cat": "music/media", "goal": "Skip this song",
+  "check": "S.playing === 'Let It Be' && !S.paused"},
+ {"id": "music-playlist", "cat": "music/media", "goal": "Add Bohemian Rhapsody to my Road Trip playlist",
+  "check": "S.playlists['Road Trip'].includes('Bohemian Rhapsody') && S.playlists['Workout'].length === 2 && S.playlists['Chill'].length === 2"},
+ {"id": "music-shuffle", "cat": "music/media", "goal": "Turn on shuffle",
+  "check": "S.shuffle === true && S.repeat === false"},
+ {"id": "music-volume", "cat": "music/media", "goal": "Turn the volume down to about a quarter",
+  "check": "S.volume >= 15 && S.volume <= 35 && !S.paused"}
+]

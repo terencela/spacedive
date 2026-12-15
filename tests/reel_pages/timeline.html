@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Clipchamp - Whale short</title>
+<!-- Reel fixture: a web video editor. Timeline clips are plain divs (no roles, like most web editors); drag a clip with
+     the mouse to reorder (drop point decides the slot), a click selects it. State: window.reelState(). -->
+<style>
+ body{margin:0;background:#1b1b22;color:#e8e8ee;font:13px "Segoe UI",Arial,sans-serif}
+ header{height:48px;display:flex;align-items:center;gap:10px;padding:0 16px;background:#24242d}
+ header input{background:#2f2f3a;border:0;color:#fff;padding:6px 10px;border-radius:4px;width:220px}
+ header button{background:#7b5cff;color:#fff;border:0;border-radius:6px;padding:8px 14px;margin-left:auto}
+ .side{position:absolute;left:0;top:48px;width:72px;bottom:0;background:#202028;display:flex;flex-direction:column;gap:6px;padding-top:12px;align-items:center}
+ .side button{width:56px;height:48px;background:none;border:0;color:#bbb;font-size:11px}
+ .preview{position:absolute;left:120px;right:120px;top:68px;height:380px;background:#000;display:flex;align-items:center;justify-content:center;color:#555;font-size:18px}
+ .controls{position:absolute;left:0;right:0;top:458px;display:flex;justify-content:center;gap:10px}
+ .controls button{background:#2f2f3a;color:#ddd;border:0;border-radius:16px;padding:6px 12px}
+ .tools{position:absolute;left:88px;top:508px;display:flex;gap:6px}
+ .tools button{background:#2f2f3a;color:#ddd;border:0;border-radius:4px;padding:5px 10px}
+ .ruler{position:absolute;left:88px;right:16px;top:548px;height:20px;color:#888;font-size:10px}
+ .track{position:absolute;left:88px;right:16px;top:572px;height:72px;background:#26262f;border-radius:6px}
+ .clip{position:absolute;top:6px;height:60px;border-radius:6px;box-sizing:border-box;padding:6px 8px;cursor:grab;user-select:none;overflow:hidden;border:2px solid transparent}
+ .clip.sel{border-color:#fff}
+ .clip .n{font-weight:600;font-size:13px}.clip .d{font-size:11px;opacity:.8}
+ .audio{position:absolute;left:88px;right:16px;top:652px;height:36px;background:#26262f;border-radius:6px;color:#8a8;font-size:11px;padding:10px;box-sizing:border-box}
+ #ghost{position:fixed;pointer-events:none;opacity:.6;display:none}
+</style></head><body>
+<header><span>Clipchamp</span><input aria-label="Project name" value="Whale short"><button>Export</button></header>
+<div class="side"><button>Your media</button><button>Record &amp; create</button><button>Text</button><button>Transitions</button></div>
+<div class="preview">Preview 16:9</div>
+<div class="controls"><button aria-label="Skip back">⏮</button><button aria-label="Play">▶</button><button aria-label="Skip forward">⏭</button></div>
+<div class="tools"><button aria-label="Split">Split</button><button aria-label="Delete">Delete</button><button aria-label="Duplicate">Duplicate</button><button aria-label="Undo">Undo</button></div>
+<div class="ruler">0:00 · · · · · 0:05 · · · · · 0:10 · · · · · 0:15</div>
+<div class="track" id="track"></div>
+<div class="audio">Ocean ambience.mp3</div>
+<div id="ghost" class="clip"></div>
+<script>
+const PX=52; // px per second
+let clips=[{n:'Intro',s:3,c:'#3f6fd8'},{n:'Beach',s:5,c:'#2d9d78'},{n:'Whale',s:4,c:'#7b5cff'},{n:'Credits',s:2,c:'#c0583b'}];
+const track=document.getElementById('track');let selected=null,drag=null,drags=0;
+function render(){track.innerHTML='';let x=6;
+ for(const c of clips){const e=document.createElement('div');e.className='clip'+(selected===c.n?' sel':'');e.dataset.n=c.n;
+  e.style.left=x+'px';e.style.width=(c.s*PX-4)+'px';e.style.background=c.c;
+  e.innerHTML=`<div class="n">${c.n}</div><div class="d">0:0${c.s}</div>`;track.appendChild(e);x+=c.s*PX;}}
+track.addEventListener('mousedown',e=>{const t=e.target.closest('.clip');if(!t)return;e.preventDefault();
+ const r=t.getBoundingClientRect();drag={n:t.dataset.n,x:e.clientX,y:e.clientY,dx:e.clientX-r.left,dy:e.clientY-r.top,w:r.width,moved:false};});
+document.addEventListener('mousemove',e=>{if(!drag||!(e.buttons&1))return;if(Math.abs(e.clientX-drag.x)>4)drag.moved=true;if(!drag.moved)return;
+ const g=document.getElementById('ghost');const c=clips.find(v=>v.n===drag.n);g.style.display='block';g.style.background=c.c;g.style.width=drag.w+'px';
+ g.style.left=(e.clientX-drag.dx)+'px';g.style.top=(e.clientY-drag.dy)+'px';g.innerHTML=`<div class="n">${c.n}</div>`;});
+document.addEventListener('mouseup',e=>{if(!drag)return;const d=drag;drag=null;document.getElementById('ghost').style.display='none';
+ if(!d.moved){selected=d.n;render();return;}
+ const tr=track.getBoundingClientRect();const x=e.clientX-tr.left;const moving=clips.find(v=>v.n===d.n);const rest=clips.filter(v=>v!==moving);
+ // the drop point decides the slot: before the first remaining clip whose centre is right of it
+ let pos=0,acc=6;const cur=[];{let a=6;for(const c of clips){cur.push({c,mid:a+c.s*PX/2});a+=c.s*PX;}}
+ const mids=cur.filter(v=>v.c!==moving);pos=mids.findIndex(v=>x<v.mid);if(pos<0)pos=rest.length;
+ rest.splice(pos,0,moving);clips=rest;drags++;render();});
+window.reelState=()=>({order:clips.map(c=>c.n),drags,selected});
+render();
+</script></body></html>

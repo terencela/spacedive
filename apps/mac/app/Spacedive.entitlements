@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Hardened runtime exceptions for Spacedive.app's main executable (the launcher that runs Python in-process).
+  Only the launcher gets these; nested helpers are signed with the hardened runtime and no entitlements.
+
+  disable-library-validation: the launcher dlopen()s libpython3.12.dylib and the wheels' .so files that uv installs
+    after first start. They are ad-hoc/linker-signed by their builders, never by our Team ID, so library validation
+    would refuse them ("different Team IDs"). This is the one real security cost: another non-Apple library could be
+    loaded into the process too (DYLD_* variables stay blocked by the hardened runtime).
+  device.audio-input / device.camera / automation.apple-events: under the hardened runtime macOS denies the
+    microphone, the camera and sending Apple Events without these, silently and without a prompt.
+  Not here on purpose: allow-jit, allow-unsigned-executable-memory, allow-dyld-environment-variables,
+    get-task-allow (notarization rejects it). CPython 3.12 does not JIT; ctypes, cffi and PyObjC callbacks run
+    with library validation off and executable memory protected (checked with tests/test_apple_release.py).
+-->
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.cs.disable-library-validation</key>
+	<true/>
+	<key>com.apple.security.device.audio-input</key>
+	<true/>
+	<key>com.apple.security.device.camera</key>
+	<true/>
+	<key>com.apple.security.automation.apple-events</key>
+	<true/>
+</dict>
+</plist>

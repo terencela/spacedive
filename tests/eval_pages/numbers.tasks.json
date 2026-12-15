@@ -1,0 +1,12 @@
+[
+ {"id": "num-edit-amount", "cat": "spreadsheets", "goal": "Change the Internet amount to 55",
+  "check": "(() => { const want = {groceries: 450, internet: 55, rent: 1200, phone: 40, gym: 85}; const got = {}; for (let r = 2; r <= 6; r++) got[String(val('A' + r, 0)).trim().toLowerCase()] = val('B' + r, 0); return Object.keys(want).every(k => got[k] === want[k]); })()"},
+ {"id": "num-sum-formula", "cat": "spreadsheets", "goal": "Put a SUM formula in cell D2 that adds up all the amounts",
+  "check": "/^=\\s*sum\\(\\s*b[12]\\s*:\\s*b([6-9]|1\\d|20)\\s*\\)\\s*$/i.test(S.sheets[0].cells.D2 || '') && val('D2', 0) === 1835"},
+ {"id": "num-sort-desc", "cat": "spreadsheets", "goal": "Sort the expenses by amount, biggest first",
+  "check": "(() => { const want = [['rent', 1200], ['groceries', 450], ['gym', 85], ['internet', 60], ['phone', 40]]; return /name/i.test(val('A1', 0)) && /amount/i.test(val('B1', 0)) && want.every(([n, a], i) => String(val('A' + (i + 2), 0)).trim().toLowerCase() === n && val('B' + (i + 2), 0) === a); })()"},
+ {"id": "num-total-row", "cat": "spreadsheets", "goal": "Add a total row under the expenses: the word Total in column A and the sum of all amounts next to it in column B",
+  "check": "[7, 8].some(r => /^\\s*total\\s*:?\\s*$/i.test(String(val('A' + r, 0))) && val('B' + r, 0) === 1835) && val('B4', 0) === 1200"},
+ {"id": "num-rename-sheet", "cat": "spreadsheets", "goal": "Rename the sheet to Budget 2027",
+  "check": "S.sheets.length >= 1 && S.sheets[0].name.trim().toLowerCase() === 'budget 2027' && S.sheets[0].cells.B4 === '1200'"}
+]

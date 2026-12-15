@@ -1,0 +1,111 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Planner</title>
+<style>
+.tabbar { display: flex; justify-content: center; gap: 2px; padding: 8px; border-bottom: 1px solid #ddd; flex: none; }
+.tabbar [role=tab] { padding: 3px 16px; border: 1px solid #ccc; border-radius: 6px; cursor: default; }
+.tabbar [role=tab][aria-selected=true] { background: #2f6fd6; color: #fff; border-color: #2f6fd6; }
+.pane { flex: 1; overflow-y: auto; padding: 14px 24px; min-height: 0; }
+.tbl [role=row] { display: grid; grid-template-columns: 2fr 1fr 1fr; border-bottom: 1px solid #eee; }
+.tbl .head { display: grid; grid-template-columns: 2fr 1fr 1fr; padding: 4px 10px; color: #888; border-bottom: 1px solid #ccc; }
+.set { display: flex; align-items: center; justify-content: space-between; padding: 14px 4px; border-bottom: 1px solid #eee; max-width: 640px; }
+.set .d { color: #888; font-size: 12px; margin-top: 3px; }
+.seg { display: flex; gap: 2px; margin-bottom: 10px; }
+.seg [role=tab] { padding: 3px 14px; border-radius: 6px; } .seg [role=tab][aria-selected=true] { background: #e4e4ea; }
+</style></head>
+<body>
+<div class="win" id="planner">
+  <div class="titlebar"><b>Planner</b><span style="flex:1"></span>
+    <button data-icon title="New Project" id="tb-new">＋</button><button data-icon title="Share">⇪</button><button data-icon title="Filter">⏷</button><button data-icon title="More" id="tb-more">»</button></div>
+  <div class="tabbar" role="tablist" aria-label="Sections" id="tabs"></div>
+  <div class="pane" id="pane"></div>
+</div>
+<script src="kit.js"></script>
+<script>
+const $ = (s) => document.querySelector(s);
+S.projects = [["Website relaunch", "Lisa", "Active"], ["Budget 2027", "Tom", "Active"], ["Old website", "Marco", "Paused"], ["Spring campaign", "Anna", "Done"],
+  ["Office move", "Peter", "Done"], ["Hiring plan", "Sara", "Active"]].map(([name, owner, status]) => ({ name, owner, status }));
+S.deleted = []; S.archived = []; S.exported = null; S.teamSort = "joined";
+const TEAM = [["Tom Weber", "2019-04"], ["Lisa Chen", "2020-11"], ["Anna Keller", "2021-02"], ["Zoe Martin", "2022-07"], ["Marco Rossi", "2023-03"], ["Ben Okafor", "2024-09"]];
+const GENERAL = [["launch", "Open Planner at login", "Start Planner when you log in.", false], ["badge", "Show badge on app icon", "Count of overdue tasks.", true],
+  ["autosave", "Save changes automatically", "Changes are saved as you work.", true], ["spell", "Check spelling while typing", "Underline misspelled words.", true],
+  ["compact", "Compact rows", "Show more projects on screen.", false], ["weeknum", "Show week numbers", "In the calendar view.", false],
+  ["monday", "Start week on Monday", "Otherwise weeks start on Sunday.", true], ["h24", "Use 24-hour time", "13:00 instead of 1:00 PM.", true],
+  ["cellular", "Sync over cellular", "May use mobile data.", false], ["completed", "Show completed projects", "Keep finished projects in the list.", true],
+  ["confirm", "Ask before deleting", "Show a confirmation first.", true], ["archiveOld", "Archive projects after 90 days", "Finished projects move to the archive.", false],
+  ["weeklySummary", "Weekly summary email", "Every Monday, a short email with what changed.", false]];
+const NOTIF = [["allow", "Allow notifications", "", true], ["sound", "Play sound", "For reminders and mentions.", true], ["previews", "Show previews", "", true]];
+S.settings = Object.fromEntries([...GENERAL, ...NOTIF].map((g) => [g[0], g[3]]));
+S.defaults = { ...S.settings };
+let tab = "Projects", sub = "General", sel = null;
+function render() {
+  $("#tabs").innerHTML = "";
+  for (const t of ["Projects", "Team", "Settings"]) {
+    const b = Kit.el(`<div role="tab" aria-selected="${t === tab}">${t}</div>`);
+    b.onclick = () => { tab = t; render(); };
+    $("#tabs").appendChild(b);
+  }
+  const p = $("#pane"); p.innerHTML = ""; p.scrollTop = 0;
+  if (tab === "Projects") {
+    const g = Kit.el('<div class="tbl" role="grid" aria-label="Projects"><div class="head"><span>Name</span><span>Owner</span><span>Status</span></div></div>');
+    for (const pr of S.projects) {
+      const r = Kit.el(`<div role="row" aria-selected="${sel === pr}"><span>${Kit.esc(pr.name)}</span><span>${pr.owner}</span><span>${pr.status}</span></div>`);
+      r.onclick = () => { sel = pr; render(); };
+      Kit.contextMenu(r, () => [{ t: "Open", run: () => { sel = pr; render(); } }, { t: "Share…" }, "-", { t: "Delete…", run: () => confirmDelete(pr) }]);
+      g.appendChild(r);
+    }
+    p.appendChild(g);
+  } else if (tab === "Team") {
+    const l = Kit.el('<div role="listbox" aria-label="Team"></div>');
+    const team = [...TEAM].sort((a, b) => (S.teamSort === "name" ? a[0].localeCompare(b[0]) : a[1].localeCompare(b[1])));
+    for (const [n, j] of team) l.appendChild(Kit.el(`<div role="option" aria-selected="false">${n} <span class="muted">· joined ${j}</span></div>`));
+    l.querySelectorAll("[role=option]").forEach((o) => (o.onclick = () => { l.querySelectorAll("[role=option]").forEach((x) => x.setAttribute("aria-selected", String(x === o))); }));
+    p.appendChild(Kit.el(`<div class="muted" style="margin-bottom:8px">Sorted by ${S.teamSort === "name" ? "name" : "date joined"}</div>`));
+    p.appendChild(l);
+  } else {
+    const seg = Kit.el('<div class="seg" role="tablist" aria-label="Settings sections"></div>');
+    for (const s of ["General", "Notifications"]) {
+      const b = Kit.el(`<div role="tab" aria-selected="${s === sub}">${s}</div>`);
+      b.onclick = () => { sub = s; render(); };
+      seg.appendChild(b);
+    }
+    p.appendChild(seg);
+    for (const [k, title, d] of sub === "General" ? GENERAL : NOTIF) {
+      const row = Kit.el(`<div class="set"><div><div>${title}</div><div class="d">${d}</div></div><div role="switch" aria-label="${title}" aria-checked="${S.settings[k]}"></div></div>`);
+      const sw = row.querySelector("[role=switch]");
+      sw.onclick = () => { S.settings[k] = !S.settings[k]; sw.setAttribute("aria-checked", String(S.settings[k])); };
+      p.appendChild(row);
+    }
+  }
+}
+function confirmDelete(pr) {
+  Kit.sheet(`<b>Delete “${Kit.esc(pr.name)}”?</b><div>This project and its tasks will be removed. You can’t undo this action.</div>`,
+    [{ t: "Cancel", cancel: true }, { t: "Delete", primary: true, run: () => { S.projects = S.projects.filter((x) => x !== pr); S.deleted.push(pr.name); render(); } }], { alert: true });
+}
+function duplicate() {
+  if (!sel || tab !== "Projects") return;
+  const c = { ...sel, name: sel.name + " copy" };
+  S.projects.splice(S.projects.indexOf(sel) + 1, 0, c); sel = c; render();
+}
+function archiveFinished() {
+  const done = S.projects.filter((x) => x.status === "Done");
+  if (!done.length) return;
+  Kit.sheet(`<b>Archive ${done.length} finished projects?</b><div>${done.map((d) => Kit.esc(d.name)).join(", ")} will move to the archive.</div>`,
+    [{ t: "Cancel", cancel: true }, { t: "Archive", primary: true, run: () => { S.projects = S.projects.filter((x) => !done.includes(x)); S.archived.push(...done.map((d) => d.name)); render(); } }], { alert: true });
+}
+$("#tb-more").onclick = (e) => {
+  e.stopPropagation();
+  const r = $("#tb-more").getBoundingClientRect();
+  Kit.menu([{ t: "Export as CSV…", run: () => (S.exported = "csv") }, { t: "Print…" }, "-", { t: "Archive Finished…", run: archiveFinished }], r.left - 180, r.bottom);
+};
+$("#tb-new").onclick = () => { const n = { name: "Untitled project", owner: "Me", status: "Active" }; S.projects.push(n); sel = n; tab = "Projects"; render(); };
+Kit.app("Planner", $("#planner"), { title: () => "Planner – " + tab });
+Kit.menubar("Planner", {
+  Planner: [{ t: "About Planner" }, { t: "Settings…", k: "⌘,", run: () => { tab = "Settings"; render(); } }],
+  File: [{ t: "New Project", k: "⌘N", run: () => $("#tb-new").click() }, { t: "Close Window", k: "⌘W" }],
+  Edit: [{ t: "Undo", k: "⌘Z", disabled: true }, "-", { t: "Cut", k: "⌘X" }, { t: "Copy", k: "⌘C" }, { t: "Paste", k: "⌘V" }, { t: "Duplicate", k: "⌘D", run: duplicate }, { t: "Select All", k: "⌘A" }],
+  View: [{ t: "Sort by Name", run: () => { S.teamSort = "name"; render(); } }, { t: "Sort by Date Joined", run: () => { S.teamSort = "joined"; render(); } }, "-", { t: "Show Sidebar", k: "⌃⌘S" }],
+  Window: [{ t: "Minimize", k: "⌘M" }],
+});
+render(); Kit.show();
+</script>
+</body></html>

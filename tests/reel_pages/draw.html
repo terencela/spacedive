@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Excalidraw</title>
+<!-- Reel fixture: an Excalidraw-like whiteboard. One full-window canvas and a floating tool island. Like Excalidraw the
+     selection tool is active at start (a drag with it draws nothing), Rectangle/Arrow/Line/Ellipse fall back to the
+     selection tool after one shape, Draw (pencil) stays. Keys: v r o a l p e. State: window.reelState(). -->
+<style>
+ body{margin:0;overflow:hidden;font:13px Assistant,"Segoe UI",Arial,sans-serif;background:#fff}
+ canvas{position:fixed;left:0;top:0}
+ .island{position:fixed;top:16px;left:50%;transform:translateX(-50%);display:flex;gap:2px;background:#fff;padding:4px;border-radius:8px;box-shadow:0 1px 6px rgba(0,0,0,.18)}
+ .island button{width:36px;height:36px;border:0;background:none;border-radius:6px;font-size:17px;cursor:pointer}
+ .island button[aria-pressed=true]{background:#e0dfff}
+ .menu{position:fixed;top:16px;left:16px}.menu button{width:36px;height:36px;border:0;border-radius:6px;background:#ececf4}
+ .hint{position:fixed;top:300px;width:100%;text-align:center;color:#b8b8b8;font-size:22px;pointer-events:none}
+ .foot{position:fixed;left:16px;bottom:16px;display:flex;gap:4px}.foot button{border:0;background:#ececf4;border-radius:6px;padding:8px 10px}
+</style></head><body>
+<canvas id="cv"></canvas>
+<div class="menu"><button aria-label="Main menu">☰</button></div>
+<div class="island" role="toolbar" aria-label="Shapes">
+ <button data-t="hand" aria-label="Hand (panning tool) — H" title="Hand (panning tool) — H">✋</button>
+ <button data-t="selection" aria-label="Selection — V" title="Selection — V">➚</button>
+ <button data-t="rectangle" aria-label="Rectangle — R" title="Rectangle — R">▭</button>
+ <button data-t="diamond" aria-label="Diamond — D" title="Diamond — D">◇</button>
+ <button data-t="ellipse" aria-label="Ellipse — O" title="Ellipse — O">○</button>
+ <button data-t="arrow" aria-label="Arrow — A" title="Arrow — A">→</button>
+ <button data-t="line" aria-label="Line — L" title="Line — L">—</button>
+ <button data-t="freedraw" aria-label="Draw — P" title="Draw — P">✎</button>
+ <button data-t="text" aria-label="Text — T" title="Text — T">A</button>
+ <button data-t="eraser" aria-label="Eraser — E" title="Eraser — E">⌫</button>
+</div>
+<div class="hint" id="hint">Pick a tool &amp; Start drawing!</div>
+<div class="foot"><button aria-label="Zoom out">−</button><button aria-label="Reset zoom">100%</button><button aria-label="Zoom in">+</button><button aria-label="Undo">↶</button></div>
+<script>
+const cv=document.getElementById('cv'),g=cv.getContext('2d');cv.width=innerWidth;cv.height=innerHeight;
+let tool='selection',els=[],cur=null,toolLog=[];
+const KEY={v:'selection',r:'rectangle',d:'diamond',o:'ellipse',a:'arrow',l:'line',p:'freedraw',e:'eraser',h:'hand',t:'text',
+ 1:'selection',2:'rectangle',3:'diamond',4:'ellipse',5:'arrow',6:'line',7:'freedraw',8:'text'};
+function setTool(t){tool=t;toolLog.push(t);document.querySelectorAll('.island button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.t===t)));}
+document.querySelectorAll('.island button').forEach(b=>b.onclick=()=>setTool(b.dataset.t));
+document.addEventListener('keydown',e=>{if(e.metaKey||e.ctrlKey)return;const t=KEY[e.key.toLowerCase()];if(t)setTool(t);});
+function draw(){g.clearRect(0,0,cv.width,cv.height);g.strokeStyle='#1e1e1e';g.lineWidth=2;g.lineCap='round';g.lineJoin='round';
+ for(const e of [...els,cur].filter(Boolean)){g.beginPath();
+  if(e.type==='rectangle')g.rect(e.x1,e.y1,e.x2-e.x1,e.y2-e.y1);
+  else if(e.type==='ellipse')g.ellipse((e.x1+e.x2)/2,(e.y1+e.y2)/2,Math.abs(e.x2-e.x1)/2,Math.abs(e.y2-e.y1)/2,0,0,7);
+  else if(e.type==='diamond'){const cx=(e.x1+e.x2)/2,cy=(e.y1+e.y2)/2;g.moveTo(cx,e.y1);g.lineTo(e.x2,cy);g.lineTo(cx,e.y2);g.lineTo(e.x1,cy);g.closePath();}
+  else if(e.type==='line'||e.type==='arrow'){g.moveTo(e.x1,e.y1);g.lineTo(e.x2,e.y2);
+   if(e.type==='arrow'){const a=Math.atan2(e.y2-e.y1,e.x2-e.x1);for(const s of[-1,1]){g.moveTo(e.x2,e.y2);g.lineTo(e.x2-16*Math.cos(a+s*.45),e.y2-16*Math.sin(a+s*.45));}}}
+  else if(e.type==='freedraw'){e.points.forEach((p,i)=>i?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1]));}
+  g.stroke();}
+ document.getElementById('hint').style.display=els.length?'none':'block';}
+cv.addEventListener('mousedown',e=>{const x=e.clientX,y=e.clientY;
+ if(['selection','hand','eraser','text'].includes(tool)){cur=null;return;}
+ cur={type:tool,x1:x,y1:y,x2:x,y2:y,points:[[x,y]]};});
+document.addEventListener('mousemove',e=>{if(!cur||!(e.buttons&1))return;cur.x2=e.clientX;cur.y2=e.clientY;if(cur.type==='freedraw')cur.points.push([e.clientX,e.clientY]);draw();});
+document.addEventListener('mouseup',e=>{if(!cur)return;cur.x2=e.clientX;cur.y2=e.clientY;
+ if(Math.hypot(cur.x2-cur.x1,cur.y2-cur.y1)>3||cur.type==='freedraw'){if(cur.type!=='freedraw')delete cur.points;els.push(cur);}
+ const keep=cur.type==='freedraw';cur=null;if(!keep)setTool('selection');draw();});
+window.reelState=()=>({tool,tools:toolLog.slice(),elements:els.map(e=>({...e,points:e.points?e.points.filter((_,i)=>i%2===0):undefined}))});
+setTool('selection');draw();
+</script></body></html>

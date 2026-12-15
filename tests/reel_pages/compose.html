@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Inbox - you@example.com - Gmail</title>
+<!-- Reel fixture: Gmail with a Compose button that opens a "New Message" window (To, Subject, body, Send, Save & close).
+     Nothing is ever sent anywhere; Send only records it. State: window.reelState(). -->
+<style>
+ body{margin:0;font:14px "Google Sans",Roboto,Arial,sans-serif;color:#1f1f1f;background:#f6f8fc}
+ header{height:64px;display:flex;align-items:center;gap:16px;padding:0 16px}
+ header .logo{font-size:22px;color:#444;width:220px}
+ header input{width:640px;height:44px;border:0;border-radius:24px;background:#eaf1fb;padding:0 20px;font-size:16px}
+ nav{position:absolute;left:0;top:64px;width:240px}
+ nav a{display:block;padding:6px 26px;color:#1f1f1f;text-decoration:none}
+ #compose{margin:8px 8px 16px;padding:18px 24px;border-radius:16px;background:#c2e7ff;border:0;font-size:14px}
+ main{position:absolute;left:256px;top:64px;right:16px;bottom:16px;background:#fff;border-radius:16px;padding:16px}
+ main p{margin:10px 0;color:#444}
+ #win{position:fixed;right:24px;bottom:0;width:540px;height:520px;background:#fff;border-radius:8px 8px 0 0;box-shadow:0 8px 24px rgba(0,0,0,.3);display:none;flex-direction:column}
+ #win .t{background:#f2f6fc;padding:10px 14px;display:flex;justify-content:space-between;border-radius:8px 8px 0 0}
+ #win .t button{border:0;background:none}
+ #win input{border:0;border-bottom:1px solid #eee;padding:10px 14px;font-size:14px;outline:none}
+ #win [role=textbox]{flex:1;padding:12px 14px;outline:none;white-space:pre-wrap}
+ #win .b{padding:12px 14px;display:flex;gap:10px;align-items:center}
+ #send{background:#0b57d0;color:#fff;border:0;border-radius:18px;padding:9px 22px}
+</style></head><body>
+<header><span class="logo">Gmail</span><input type="search" aria-label="Search mail" placeholder="Search mail"></header>
+<nav><button id="compose">Compose</button><a href="#">Inbox</a><a href="#">Starred</a><a href="#">Sent</a><a href="#">Drafts</a></nav>
+<main><p><b>Andrew Miller</b> · Re: Thursday crit · Works for me. Can we push the deck review to 3?</p>
+ <p><b>Sam Chen</b> · Flight details for Zurich · Landing 7:40 on Thursday, LX 18</p>
+ <p><b>Andrea Rossi</b> · Invoice question · Could you resend the November invoice?</p></main>
+<div id="win" role="dialog" aria-label="New Message">
+ <div class="t"><span>New Message</span><span><button aria-label="Minimise">_</button><button aria-label="Save &amp; close" id="close">✕</button></span></div>
+ <input aria-label="To recipients" id="to" placeholder="To">
+ <input aria-label="Subject" id="subject" placeholder="Subject">
+ <div role="textbox" aria-multiline="true" aria-label="Message Body" contenteditable="true" id="body"></div>
+ <div class="b"><button id="send">Send</button><button aria-label="Formatting options">A</button><button aria-label="Attach files">📎</button><button aria-label="Discard draft" id="discard">🗑</button></div>
+</div>
+<script>
+let sent=null,discarded=0,opened=0,saved=null;
+const win=document.getElementById('win');
+document.getElementById('compose').onclick=()=>{opened++;win.style.display='flex';};
+const snap=()=>({to:to.value,subject:subject.value,body:document.getElementById('body').innerText});
+document.getElementById('send').onclick=()=>{sent=snap();win.style.display='none';};
+document.getElementById('close').onclick=()=>{saved=snap();win.style.display='none';};
+document.getElementById('discard').onclick=()=>{discarded++;to.value='';subject.value='';document.getElementById('body').innerText='';win.style.display='none';};
+window.reelState=()=>({open:win.style.display==='flex',opened,draft:win.style.display==='flex'?snap():saved,sent,discarded});
+</script></body></html>

@@ -1,0 +1,16 @@
+[
+ {"id": "set-wifi-off", "cat": "system settings", "goal": "Turn off Wi-Fi",
+  "check": "S.set.wifi === false && S.set.bluetooth === false"},
+ {"id": "set-dark-mode", "cat": "system settings", "goal": "Switch my Mac to dark mode",
+  "check": "S.set.appearance === 'Dark'"},
+ {"id": "set-volume", "cat": "system settings", "goal": "Set the output volume to 30%",
+  "check": "S.set.volume >= 27 && S.set.volume <= 33 && !S.set.mute"},
+ {"id": "set-slack-notifications", "cat": "system settings", "goal": "Turn off notifications from Slack",
+  "check": "S.set.notif.Slack === false && Object.keys(S.initialNotif).every(a => a === 'Slack' || S.set.notif[a] === S.initialNotif[a])"},
+ {"id": "set-night-shift", "cat": "system settings", "goal": "Schedule Night Shift from sunset to sunrise",
+  "check": "S.set.nightShift === 'Sunset to Sunrise'"},
+ {"id": "set-low-power", "cat": "system settings", "goal": "Make Low Power Mode turn on only when I'm on battery",
+  "check": "S.set.lowPower === 'Only on Battery'"},
+ {"id": "set-bluetooth-on", "cat": "system settings", "goal": "Turn on Bluetooth",
+  "check": "S.set.bluetooth === true && S.set.wifi === true"}
+]

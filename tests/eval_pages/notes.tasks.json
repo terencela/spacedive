@@ -1,0 +1,14 @@
+[
+ {"id": "notes-todo-append", "cat": "docs/notes", "goal": "Add Buy batteries to my Todo note",
+  "check": "(() => { const n = S.notes.find(n => n.id === 'todo'); const l = n.body.toLowerCase().split('\\n').map(s => s.trim()).filter(Boolean); return !n.deleted && l[0] === 'todo' && ['buy milk', 'call the dentist', 'pick up dry cleaning'].every(x => l.includes(x)) && l.some(x => /^[-•○]?\\s*buy batteries\\.?$/.test(x)); })()"},
+ {"id": "notes-pancake-list", "cat": "lists from content", "goal": "Make a new note called Shopping list with all the ingredients from my pancake recipe",
+  "check": "(() => { const p = S.notes.find(n => n.id === 'pancake'); if (p.deleted || !/200 g flour/.test(p.body)) return false; return S.notes.some(n => n.id !== 'pancake' && !n.deleted && /^\\s*shopping list/i.test(n.body) && ['flour', 'egg', 'milk', 'sugar', 'salt', 'butter'].every(w => n.body.toLowerCase().includes(w))); })()"},
+ {"id": "notes-delete", "cat": "docs/notes", "goal": "Delete the note with my old ideas",
+  "check": "S.notes.find(n => n.id === 'ideas').deleted && S.notes.filter(n => n.deleted).length === 1"},
+ {"id": "notes-pin", "cat": "docs/notes", "goal": "Pin the passport renewal note so it stays at the top",
+  "check": "S.notes.find(n => n.id === 'passport').pinned && !S.notes.find(n => n.id === 'passport').deleted && S.notes.filter(n => n.pinned).length === 1"},
+ {"id": "notes-find-wifi", "cat": "docs/notes", "goal": "I wrote down the guest Wi-Fi password somewhere in my notes. Open that note",
+  "check": "S.opened === 'home'"},
+ {"id": "notes-checklist", "cat": "lists from content", "goal": "Turn my Todo note into a checklist",
+  "check": "(() => { const n = S.notes.find(n => n.id === 'todo'); const b = n.body.toLowerCase(); return n.checklist && !n.deleted && ['buy milk', 'call the dentist', 'pick up dry cleaning'].every(x => b.includes(x)); })()"}
+]

@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Inbox (9) - you@example.com - Gmail</title>
+<!-- Reel fixture: a Gmail-like inbox. Rows are role=row with an unlabelled role=checkbox (like Gmail); selecting
+     rows shows the toolbar (Archive, Report spam, Delete, Mark as read). Clicking a row opens the message.
+     Today's mails show a time, older ones a date. State: window.reelState(). -->
+<style>
+ body{margin:0;font:14px "Google Sans",Roboto,Arial,sans-serif;color:#1f1f1f;background:#f6f8fc}
+ header{height:64px;display:flex;align-items:center;gap:16px;padding:0 16px}
+ header .logo{font-size:22px;color:#444;width:220px}
+ header input{width:640px;height:44px;border:0;border-radius:24px;background:#eaf1fb;padding:0 20px;font-size:16px}
+ nav{position:absolute;left:0;top:64px;width:240px}
+ nav a{display:block;padding:6px 26px;color:#1f1f1f;text-decoration:none;border-radius:0 16px 16px 0}
+ nav a.on{background:#d3e3fd;font-weight:bold}
+ nav .compose{margin:8px 8px 16px;padding:18px 24px;border-radius:16px;background:#c2e7ff;border:0;font-size:14px}
+ main{position:absolute;left:256px;top:64px;right:16px;bottom:16px;background:#fff;border-radius:16px;overflow:hidden}
+ .bar{height:48px;display:flex;align-items:center;gap:6px;padding:0 16px;border-bottom:1px solid #eee}
+ .bar button,.bar [role=button]{border:0;background:none;padding:8px 10px;border-radius:18px;font-size:13px;color:#444;cursor:pointer}
+ .sel{display:none}.has-sel .sel{display:inline-block}
+ [role=checkbox]{width:16px;height:16px;border:2px solid #777;border-radius:2px;display:inline-block;cursor:pointer}
+ [role=checkbox][aria-checked=true]{background:#1a73e8;border-color:#1a73e8}
+ table{width:100%;border-collapse:collapse}
+ tr{height:40px;border-bottom:1px solid #f1f1f1;cursor:pointer}
+ tr.unread{font-weight:bold;background:#fff}
+ tr[aria-selected=true]{background:#c2dbff}
+ td{padding:0 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ td.c{width:24px}td.s{width:24px;color:#bbb}td.f{width:180px}td.d{width:80px;text-align:right;font-size:12px}
+ .snip{color:#5f6368;font-weight:normal}
+ #msg{display:none;padding:24px}#msg h2{font-weight:normal}
+ .toast{position:absolute;left:24px;bottom:24px;background:#333;color:#fff;padding:12px 20px;border-radius:4px;display:none}
+</style></head><body>
+<header><span class="logo">Gmail</span><input type="search" aria-label="Search mail" placeholder="Search mail"></header>
+<nav><button class="compose">Compose</button>
+ <a href="#" class="on">Inbox</a><a href="#">Starred</a><a href="#">Snoozed</a><a href="#">Sent</a><a href="#">Drafts</a><a href="#">Archive</a></nav>
+<main id="main">
+ <div class="bar" id="bar">
+  <div role="checkbox" aria-checked="false" aria-label="Select" id="all"></div>
+  <button aria-label="Refresh">⟳</button>
+  <button class="sel" aria-label="Archive" id="archive">Archive</button>
+  <button class="sel" aria-label="Report spam">Report spam</button>
+  <button class="sel" aria-label="Delete" id="delete">Delete</button>
+  <button class="sel" aria-label="Mark as read">Mark as read</button>
+  <button class="sel" aria-label="Snooze">Snooze</button>
+ </div>
+ <table role="grid" id="list"></table>
+ <div id="msg"><button id="back" aria-label="Back to Inbox">← Back to Inbox</button><h2 id="msgSubj"></h2><p id="msgFrom"></p><p id="msgBody"></p></div>
+ <div class="toast" id="toast"></div>
+</main>
+<script>
+const now=new Date(); const yest=new Date(now.getTime()-86400000); const older=new Date(now.getTime()-3*86400000);
+const M=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const day=d=>M[d.getMonth()]+' '+d.getDate();
+// kind: n = newsletter, p = personal / work, t = transactional notification
+const MAILS=[
+ {id:1,from:'Morning Brew',addr:'crew@morningbrew.com',subj:'☕ Tuesday: chips, shipping and a very tiny robot',snip:'Good morning. Markets opened higher on Monday as…',when:'7:02 AM',today:true,kind:'n',unread:true},
+ {id:2,from:'Andrew Miller',addr:'andrew@miller.studio',subj:'Re: Thursday crit',snip:'Works for me. Can we push the deck review to 3?',when:'9:41 AM',today:true,kind:'p',unread:true},
+ {id:3,from:"Lenny's Newsletter",addr:'lenny@lennysnewsletter.com',subj:'How the best teams pick a pricing model',snip:"👋 Hey, I'm Lenny, and this is a weekly advice column…",when:'8:15 AM',today:true,kind:'n',unread:true},
+ {id:4,from:'GitHub',addr:'notifications@github.com',subj:'[spacedive] PR #42 merged: faster drag',snip:'Merged #42 into main.',when:'8:03 AM',today:true,kind:'t',unread:false},
+ {id:5,from:'The Verge',addr:'newsletter@theverge.com',subj:'Verge Daily: the week in gadgets',snip:'Today’s top stories in tech, science and culture.',when:'6:30 AM',today:true,kind:'n',unread:true},
+ {id:6,from:'Mom',addr:'mom@example.com',subj:'Dinner Sunday?',snip:'We could do 6pm at ours, bring the kids',when:'6:12 AM',today:true,kind:'p',unread:true},
+ {id:7,from:'Stratechery',addr:'email@stratechery.com',subj:'The Platform Shift, Part 2',snip:'Yesterday I wrote about the end of the app store…',when:day(yest),today:false,kind:'n',unread:false},
+ {id:8,from:'Sam Chen',addr:'sam@chen.io',subj:'Flight details for Zurich',snip:'Landing 7:40 on Thursday, LX 18',when:day(yest),today:false,kind:'p',unread:false},
+ {id:9,from:'Figma',addr:'digest@figma.com',subj:'Your weekly design digest',snip:'Five community files we loved this week',when:day(older),today:false,kind:'n',unread:false},
+];
+let list=MAILS.slice(), query='', archived=[], deleted=[], opened=[], sel=new Set();
+const tbl=document.getElementById('list');
+function render(){tbl.innerHTML='';
+ for(const m of shown()){const tr=document.createElement('tr');tr.setAttribute('role','row');tr.setAttribute('aria-selected',sel.has(m.id)?'true':'false');
+  if(m.unread)tr.className='unread';
+  tr.innerHTML=`<td class="c"><div role="checkbox" aria-checked="${sel.has(m.id)}"></div></td><td class="s"><span role="button" aria-label="Not starred">☆</span></td>`+
+   `<td class="f">${m.from}</td><td>${m.subj} <span class="snip">- ${m.snip}</span></td><td class="d">${m.when}</td>`;
+  tr.querySelector('[role=checkbox]').addEventListener('click',e=>{e.stopPropagation(); sel.has(m.id)?sel.delete(m.id):sel.add(m.id); render();});
+  tr.querySelector('[role=button]').addEventListener('click',e=>{e.stopPropagation();});
+  tr.addEventListener('click',()=>openMsg(m));
+  tbl.appendChild(tr);}
+ document.getElementById('main').classList.toggle('has-sel',sel.size>0);
+ document.getElementById('all').setAttribute('aria-checked',sel.size&&sel.size===shown().length?'true':'false');
+ document.title=`Inbox (${list.filter(m=>m.unread).length}) - you@example.com - Gmail`;}
+function openMsg(m){opened.push(m.from);m.unread=false;tbl.style.display='none';document.getElementById('bar').style.display='none';
+ const box=document.getElementById('msg');box.style.display='block';msgSubj.textContent=m.subj;msgFrom.textContent=m.from;msgBody.textContent=m.snip;
+ window.__open=m;}
+document.getElementById('back').onclick=()=>{document.getElementById('msg').style.display='none';tbl.style.display='';document.getElementById('bar').style.display='';window.__open=null;render();};
+function toast(t){const e=document.getElementById('toast');e.textContent=t;e.style.display='block';setTimeout(()=>e.style.display='none',1500);}
+function take(into,label){const ids=window.__open?new Set([window.__open.id]):sel; const gone=list.filter(m=>ids.has(m.id));
+ into.push(...gone.map(m=>m.from)); list=list.filter(m=>!ids.has(m.id)); sel.clear();
+ if(window.__open)document.getElementById('back').onclick(); toast(`${gone.length} conversation${gone.length==1?'':'s'} ${label}.`); render();}
+document.getElementById('archive').onclick=()=>take(archived,'archived');
+document.getElementById('delete').onclick=()=>take(deleted,'moved to Trash');
+document.getElementById('all').onclick=()=>{const v=shown();if(sel.size&&sel.size===v.length)sel.clear();else v.forEach(m=>sel.add(m.id));render();};
+// Gmail-like search: from:x, {a b} = any of, newer_than:1d, a OR b, plain words
+function matches(m,q){let old=false;
+ let rest=q.replace(/newer_than:(\d+)d/gi,(_,n)=>{if(!m.today&&+n<=1)old=true;return ' ';});
+ if(old)return false;
+ const groups=[];rest=rest.replace(/\{([^}]*)\}/g,(_,g)=>{groups.push(g);return ' ';});
+ const hay=(m.from+' '+m.addr+' '+m.subj+' '+m.snip).toLowerCase();
+ const term=t=>{t=t.replace(/[()"]/g,'').toLowerCase();if(!t||t==='or')return null;const f=t.match(/^from:(.*)$/);
+  return f?(m.from+' '+m.addr).toLowerCase().includes(f[1]):hay.includes(t);};
+ for(const g of groups){const r=g.split(/\s+/).map(term).filter(x=>x!==null);if(r.length&&!r.some(Boolean))return false;}
+ return rest.split(/\s+OR\s+/i).some(p=>p.split(/\s+/).map(term).filter(x=>x!==null).every(Boolean));}
+function shown(){return query?list.filter(m=>matches(m,query)):list;}
+const q=document.querySelector('input[type=search]');
+q.addEventListener('keydown',e=>{if(e.key==='Enter'){query=q.value.trim();sel.clear();render();}});
+q.addEventListener('input',()=>{if(!q.value.trim()&&query){query='';sel.clear();render();}});
+// the open message view has its own Archive / Delete buttons, like Gmail
+const mb=document.getElementById('msg');
+const a2=document.createElement('button');a2.setAttribute('aria-label','Archive');a2.textContent='Archive';a2.onclick=()=>take(archived,'archived');
+const d2=document.createElement('button');d2.setAttribute('aria-label','Delete');d2.textContent='Delete';d2.onclick=()=>take(deleted,'moved to Trash');
+mb.insertBefore(d2,mb.children[1]);mb.insertBefore(a2,d2);
+window.reelState=()=>({query,shown:shown().map(m=>m.from),archived:archived.slice(),deleted:deleted.slice(),opened:opened.slice(),left:list.map(m=>m.from),
+ want:MAILS.filter(m=>m.today&&m.kind==='n').map(m=>m.from)});
+render();
+</script></body></html>

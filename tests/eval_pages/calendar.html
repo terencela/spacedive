@@ -1,0 +1,171 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Calendar</title>
+<style>
+.cols { flex: 1; display: flex; min-height: 0; }
+.week { flex: 1; display: flex; flex-direction: column; overflow-y: auto; }
+.heads { display: flex; padding-left: 50px; border-bottom: 1px solid #ddd; }
+.heads div { flex: 1; text-align: center; padding: 6px 0; color: #555; }
+.body { display: flex; position: relative; }
+.hours { width: 50px; } .hours div { height: 34px; font-size: 10px; color: #999; text-align: right; padding-right: 6px; }
+.day { flex: 1; position: relative; border-left: 1px solid #eee; background: repeating-linear-gradient(#fff 0 33px, #eee 33px 34px); }
+.ev { position: absolute; left: 3px; right: 3px; background: #dbe8fb; border-left: 3px solid #2f6fd6; border-radius: 4px; padding: 2px 5px; font-size: 11px; overflow: hidden; cursor: default; user-select: none; }
+.ev.sel { background: #2f6fd6; color: #fff; }
+.insp { width: 230px; border-left: 1px solid #ddd; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.insp input { width: 100%; }
+.side { width: 180px; background: #f0eff4; border-right: 1px solid #ddd; padding: 8px 0; }
+.rlist { flex: 1; padding: 14px 20px; overflow-y: auto; }
+.rlist label, .rlist .new { display: flex; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid #eee; }
+.rlist label.done span { color: #aaa; }
+.kit-sheet input { width: 100%; }
+</style></head>
+<body>
+<div class="win" id="cal">
+  <div class="titlebar"><button data-icon title="New Event" id="newev">+</button><b>December 2026</b><span class="muted">Week 51</span><span style="flex:1"></span><button id="today">Today</button></div>
+  <div class="cols">
+    <div class="week"><div class="heads" id="heads"></div><div class="body" id="grid"><div class="hours" id="hours"></div></div></div>
+    <div class="insp" id="insp"><span class="muted">No event selected</span></div>
+  </div>
+</div>
+<div class="win" id="rem">
+  <div class="titlebar"><span style="flex:1"></span><button data-icon title="New Reminder" id="newrem">+</button></div>
+  <div class="cols"><div class="side" role="listbox" aria-label="Lists" id="lists"></div><div class="rlist" id="rlist"></div></div>
+</div>
+<script src="kit.js"></script>
+<script>
+const $ = (s) => document.querySelector(s);
+const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const H0 = 7, HN = 14, PX = 34;
+S.events = [
+  ["Team sync", "Monday", "10:00", "11:00"], ["Gym", "Tuesday", "18:00", "19:00"], ["Design review", "Tuesday", "14:00", "15:00"],
+  ["Team sync", "Wednesday", "10:00", "11:00"], ["Lunch", "Thursday", "12:00", "13:00"], ["Demo day", "Friday", "16:00", "17:00"], ["Hike", "Saturday", "09:00", "12:00"],
+].map(([title, day, start, end], i) => ({ id: "e" + i, title, day, start, end }));
+S.reminders = [["Home", "Water plants"], ["Home", "Call the plumber"], ["Work", "Send invoice"], ["Work", "Prepare slides"], ["Errands", "Buy stamps"], ["Errands", "Pick up dry cleaning"]]
+  .map(([list, title]) => ({ list, title, done: false }));
+let sel = null, list = "Work", nextId = 100, drag = null;
+const mins = (t) => { const [h, m] = t.split(":").map(Number); return h * 60 + m; };
+const hhmm = (m) => String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
+function norm(t) {
+  const m = String(t).trim().toLowerCase().match(/^(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?$/);
+  if (!m) return null;
+  let h = Number(m[1]); const mi = Number(m[2] || 0);
+  if (m[3] && m[3][0] === "p" && h < 12) h += 12;
+  if (m[3] && m[3][0] === "a" && h === 12) h = 0;
+  return h < 24 && mi < 60 ? hhmm(h * 60 + mi) : null;
+}
+function render() {
+  $("#heads").innerHTML = days.map((d, i) => `<div>${d.slice(0, 3)} ${14 + i}</div>`).join("");
+  $("#hours").innerHTML = Array.from({ length: HN }, (_, i) => `<div>${H0 + i}:00</div>`).join("");
+  document.querySelectorAll(".day").forEach((d) => d.remove());
+  for (const d of days) {
+    const col = Kit.el(`<div class="day" role="group" aria-label="${d}" style="height:${HN * PX}px"></div>`);
+    for (const e of S.events.filter((e) => e.day === d)) {
+      const top = (mins(e.start) - H0 * 60) / 60 * PX, h = Math.max(18, (mins(e.end) - mins(e.start)) / 60 * PX - 2);
+      const b = Kit.el(`<div class="ev${sel === e.id ? " sel" : ""}" role="button" aria-roledescription="event" style="top:${top}px;height:${h}px"><b>${Kit.esc(e.title)}</b><br>${e.start}–${e.end}</div>`);
+      b.addEventListener("mousedown", (m) => { if (m.button === 0) drag = { e, el: b, x: m.clientX, y: m.clientY, moved: false }; });
+      b.addEventListener("click", () => { if (b.dataset.dragged) return; select(e.id); });
+      Kit.contextMenu(b, [{ t: "Get Info", run: () => select(e.id) }, { t: "Delete", run: () => del(e.id) }]);
+      col.appendChild(b);
+    }
+    $("#grid").appendChild(col);
+  }
+  renderInsp();
+}
+document.addEventListener("mousemove", (m) => {
+  if (!drag) return;
+  const dx = m.clientX - drag.x, dy = m.clientY - drag.y;
+  if (Math.hypot(dx, dy) > 4) drag.moved = true;
+  if (drag.moved) { drag.el.style.transform = `translate(${dx}px,${dy}px)`; drag.el.style.pointerEvents = "none"; drag.el.style.zIndex = 5; }
+});
+document.addEventListener("mouseup", (m) => {
+  if (!drag) return;
+  const d = drag; drag = null;
+  if (!d.moved) return;
+  d.el.dataset.dragged = "1";
+  const col = [...document.querySelectorAll(".day")].find((c) => { const r = c.getBoundingClientRect(); return m.clientX >= r.left && m.clientX < r.right; });
+  if (col) {
+    const len = mins(d.e.end) - mins(d.e.start);
+    const start = Math.max(H0 * 60, Math.min((H0 + HN) * 60 - len, Math.round((mins(d.e.start) + (m.clientY - d.y) / PX * 60) / 30) * 30));
+    d.e.day = col.getAttribute("aria-label"); d.e.start = hhmm(start); d.e.end = hhmm(start + len);
+    S.log.push("moved:" + d.e.title);
+  }
+  render();
+});
+function select(id) { sel = id; render(); }
+function del(id) { S.events = S.events.filter((e) => e.id !== id); if (sel === id) sel = null; render(); }
+function renderInsp() {
+  const e = S.events.find((x) => x.id === sel), box = $("#insp");
+  if (!e) { box.innerHTML = '<span class="muted">No event selected</span>'; return; }
+  box.innerHTML = `<input id="i-title" aria-label="Title" value="${Kit.esc(e.title)}"><div class="row">Day <button id="i-day" aria-label="Day" data-value="${e.day}"><span>${e.day}</span> ▾</button></div>
+    <div class="row"><label for="i-start">Starts</label><input id="i-start" value="${e.start}"></div><div class="row"><label for="i-end">Ends</label><input id="i-end" value="${e.end}"></div>
+    <span id="i-err" style="color:#c0392b"></span><button id="i-del">Delete Event</button>`;
+  $("#i-title").addEventListener("change", (x) => { if (x.target.value.trim()) e.title = x.target.value.trim(); render(); });
+  Kit.popup($("#i-day"), days, (d) => { e.day = d; render(); });
+  for (const [id, k] of [["#i-start", "start"], ["#i-end", "end"]])
+    $(id).addEventListener("change", (x) => {
+      const v = norm(x.target.value);
+      if (!v) { $("#i-err").textContent = "Enter a time like 14:00."; return; }
+      if (k === "start") { const len = mins(e.end) - mins(e.start); e.start = v; e.end = hhmm(Math.min(mins(v) + len, 23 * 60 + 59)); } else if (mins(v) > mins(e.start)) e.end = v;
+      render();
+    });
+  $("#i-title").addEventListener("keydown", (x) => { if (x.key === "Enter") x.target.blur(); });
+  $("#i-del").onclick = () => del(e.id);
+}
+function newEvent() {
+  const d = Kit.sheet(`<b>New Event</b><input id="n-title" aria-label="Title" placeholder="New Event">
+    <div class="row">Day <button id="n-day" aria-label="Day" data-value="Tuesday"><span>Tuesday</span> ▾</button></div>
+    <div class="row"><label for="n-start">Starts</label><input id="n-start" value="09:00"><label for="n-end">Ends</label><input id="n-end" value="10:00"></div><span id="n-err" style="color:#c0392b"></span>`,
+    [{ t: "Cancel", cancel: true }, { t: "OK", primary: true, run: (d) => {
+      const title = d.querySelector("#n-title").value.trim(), s = norm(d.querySelector("#n-start").value);
+      let e = norm(d.querySelector("#n-end").value);
+      if (!title || !s) { d.querySelector("#n-err").textContent = !title ? "Enter a title." : "Enter a start time like 14:00."; return false; }
+      if (!e || mins(e) <= mins(s)) e = hhmm(Math.min(mins(s) + 60, 23 * 60 + 59));
+      const ev = { id: "e" + nextId++, title, day: d.querySelector("#n-day").dataset.value, start: s, end: e };
+      S.events.push(ev); sel = ev.id; render();
+    } }], { label: "New Event" });
+  Kit.popup(d.querySelector("#n-day"), days);
+}
+function renderRem() {
+  $("#lists").innerHTML = "";
+  for (const l of ["Home", "Work", "Errands"]) {
+    const n = S.reminders.filter((r) => r.list === l && !r.done).length;
+    const r = Kit.el(`<div role="option" aria-selected="${l === list}">${l} <span class="muted" style="float:right">${n}</span></div>`);
+    r.onclick = () => { list = l; renderRem(); };
+    $("#lists").appendChild(r);
+  }
+  const box = $("#rlist");
+  box.innerHTML = `<h2 style="margin-top:0">${list}</h2>`;
+  for (const it of S.reminders.filter((r) => r.list === list)) {
+    const l = Kit.el(`<label class="${it.done ? "done" : ""}"><input type="checkbox"${it.done ? " checked" : ""}><span>${Kit.esc(it.title)}</span></label>`);
+    l.querySelector("input").onchange = (e) => { it.done = e.target.checked; renderRem(); };
+    box.appendChild(l);
+  }
+}
+function newRem() {
+  if ($("#rlist .new")) return $("#rlist .new input").focus();
+  const row = Kit.el('<div class="new"><input type="checkbox" disabled aria-hidden="true"><input aria-label="New reminder" placeholder="New Reminder" style="flex:1;border:none"></div>');
+  const inp = row.querySelectorAll("input")[1];
+  const commit = () => { const t = inp.value.trim(); if (t) S.reminders.push({ list, title: t, done: false }); renderRem(); };
+  inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); commit(); } if (e.key === "Escape") renderRem(); });
+  inp.addEventListener("blur", () => { if (row.isConnected && inp.value.trim()) commit(); });
+  $("#rlist").appendChild(row); inp.focus();
+}
+for (const k of ["⌫", "⌦"]) Kit.keys[k] = () => { if (Kit.front().name === "Calendar" && sel && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) del(sel); };
+$("#newev").onclick = newEvent;
+$("#today").onclick = () => { sel = null; render(); };
+$("#newrem").onclick = newRem;
+Kit.app("Calendar", $("#cal"), { front: true, title: () => "Calendar" });
+Kit.app("Reminders", $("#rem"), { title: () => "Reminders" });
+Kit.menubar("Calendar", {
+  Calendar: [{ t: "About Calendar" }, { t: "Settings…", k: "⌘," }],
+  File: [{ t: "New Event", k: "⌘N", run: newEvent }, { t: "Close Window", k: "⌘W" }],
+  Edit: [{ t: "Undo", k: "⌘Z" }, { t: "Delete", run: () => sel && del(sel) }],
+  View: [{ t: "Week", k: "⌘2" }],
+});
+Kit.menubar("Reminders", {
+  Reminders: [{ t: "About Reminders" }],
+  File: [{ t: "New Reminder", k: "⌘N", run: newRem }, { t: "New List", k: "⇧⌘N" }],
+  Edit: [{ t: "Undo", k: "⌘Z" }],
+});
+render(); renderRem(); Kit.show();
+</script>
+</body></html>

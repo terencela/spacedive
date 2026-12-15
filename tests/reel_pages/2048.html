@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>2048</title>
+<!-- Reel fixture: 2048 drawn with DOM tiles like play2048.co. Arrow keys move. Seeded random tiles.
+     State: window.reelState() (never shown on the page). -->
+<style>
+ body{margin:0;background:#faf8ef;font:18px "Clear Sans","Helvetica Neue",Arial,sans-serif;color:#776e65}
+ .top{width:500px;margin:24px auto 12px;display:flex;align-items:center;justify-content:space-between}
+ h1{font-size:64px;margin:0;font-weight:bold}
+ .score{background:#bbada0;color:#fff;border-radius:3px;padding:6px 18px;text-align:center;font-size:13px}
+ .score b{display:block;font-size:22px}
+ button{background:#8f7a66;color:#f9f6f2;border:0;border-radius:3px;padding:10px 18px;font-weight:bold;font-size:16px}
+ .board{position:relative;width:500px;height:500px;margin:0 auto;background:#bbada0;border-radius:6px}
+ .cell,.tile{position:absolute;width:106px;height:106px;border-radius:3px}
+ .cell{background:rgba(238,228,218,.35)}
+ .tile{display:flex;align-items:center;justify-content:center;font-weight:bold;font-size:50px}
+ p.hint{width:500px;margin:14px auto;font-size:15px}
+</style></head><body>
+<div class="top"><h1>2048</h1><div class="score">SCORE<b id="score">0</b></div><button id="new">New Game</button></div>
+<div class="board" id="board"></div>
+<p class="hint">Join the tiles, get to the 2048 tile! Use your arrow keys to move the tiles.</p>
+<script>
+const COL={2:['#eee4da','#776e65'],4:['#ede0c8','#776e65'],8:['#f2b179','#f9f6f2'],16:['#f59563','#f9f6f2'],32:['#f67c5f','#f9f6f2'],
+ 64:['#f65e3b','#f9f6f2'],128:['#edcf72','#f9f6f2'],256:['#edcc61','#f9f6f2'],512:['#edc850','#f9f6f2'],1024:['#edc53f','#f9f6f2'],2048:['#edc22e','#f9f6f2']};
+let seed=7; const rnd=()=>{seed=(seed*1103515245+12345)%2147483648; return seed/2147483648;};
+const START=[[2,0,0,4],[0,8,0,0],[0,0,16,2],[4,0,0,0]];
+let b=START.map(r=>r.slice()), score=0, moves=0, keys=0;
+const board=document.getElementById('board');
+for(let r=0;r<4;r++)for(let c=0;c<4;c++){const d=document.createElement('div');d.className='cell';d.style.left=(15+c*121)+'px';d.style.top=(15+r*121)+'px';board.appendChild(d);}
+function draw(){board.querySelectorAll('.tile').forEach(t=>t.remove());
+ for(let r=0;r<4;r++)for(let c=0;c<4;c++){const v=b[r][c]; if(!v)continue; const t=document.createElement('div');t.className='tile';
+  const [bg,fg]=COL[v]||['#3c3a32','#f9f6f2']; t.style.background=bg;t.style.color=fg;t.style.left=(15+c*121)+'px';t.style.top=(15+r*121)+'px';
+  if(v>=128)t.style.fontSize='42px'; if(v>=1024)t.style.fontSize='32px'; t.textContent=v; board.appendChild(t);}
+ document.getElementById('score').textContent=score;}
+function slide(row){const t=row.filter(v=>v),o=[];for(let i=0;i<t.length;i++){if(t[i]===t[i+1]){o.push(t[i]*2);score+=t[i]*2;i++;}else o.push(t[i]);}while(o.length<4)o.push(0);return o;}
+function move(dir){const old=JSON.stringify(b);
+ for(let i=0;i<4;i++){let line=[0,1,2,3].map(j=>dir==='left'||dir==='right'?b[i][j]:b[j][i]); if(dir==='right'||dir==='down')line.reverse();
+  line=slide(line); if(dir==='right'||dir==='down')line.reverse(); [0,1,2,3].forEach(j=>{if(dir==='left'||dir==='right')b[i][j]=line[j];else b[j][i]=line[j];});}
+ if(JSON.stringify(b)!==old){moves++;const e=[];for(let r=0;r<4;r++)for(let c=0;c<4;c++)if(!b[r][c])e.push([r,c]);
+  if(e.length){const [r,c]=e[Math.floor(rnd()*e.length)];b[r][c]=rnd()<.9?2:4;}} draw();}
+document.addEventListener('keydown',e=>{const m={ArrowLeft:'left',ArrowRight:'right',ArrowUp:'up',ArrowDown:'down'}[e.key]; if(!m)return; keys++; e.preventDefault(); move(m);});
+document.getElementById('new').onclick=()=>{b=START.map(r=>r.slice());score=0;moves=0;window.__newGame=(window.__newGame||0)+1;draw();};
+window.reelState=()=>({board:b,max:Math.max(...b.flat()),startMax:16,moves,keys,score,newGame:window.__newGame||0});
+draw();
+</script></body></html>

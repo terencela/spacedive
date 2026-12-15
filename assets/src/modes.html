@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="base.css"><link rel="stylesheet" href="scene.css">
+<style>
+  /* Six ways to run it, each in its own small scene: two columns of wide rows, picture left, words right. */
+  body { width: 1280px; height: 806px; position: relative; }
+  .grid { position: absolute; left: 56px; top: 48px; width: 1168px; display: grid; grid-template-columns: 1fr 1fr; gap: 22px 28px; }
+  .m { display: grid; grid-template-columns: 270px 1fr; gap: 24px; align-items: center; padding: 16px; border-radius: 20px;
+    background: var(--sky-surface); box-shadow: inset 0 0 0 1px var(--sky-line); }
+  body.light .m { box-shadow: inset 0 0 0 1px var(--sky-line), 0 10px 26px rgba(13,21,52,.06); }
+  .pic { position: relative; height: 196px; border-radius: 13px; overflow: hidden;
+    background: linear-gradient(160deg, #1a2a66 0%, #2f4fd6 55%, #6b5cff 100%); }
+  body.light .pic { background: linear-gradient(160deg, #dfe6ff 0%, #c7d4ff 55%, #d9d0ff 100%); }
+  .m h2 { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; }
+  .m p { margin-top: 6px; font-size: 15px; line-height: 1.45; color: var(--on-sky-2); max-width: 300px; }
+  .m .use { margin-top: 12px; font-size: 13.5px; color: var(--on-sky-3); }
+  .dash { position: absolute; border-radius: 7px; border: 1.5px dashed var(--blue); }
+  .ink { position: absolute; }
+  .live { position: absolute; left: 50%; transform: translateX(-50%); top: 0; height: 30px; font-size: 12px; border-radius: 0 0 13px 13px; padding: 0 12px 0 9px; gap: 8px; }
+  .live .orb { width: 15px; height: 15px; }
+  .cal { position: absolute; left: 12px; right: 12px; top: 34px; bottom: 12px; display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
+  .cal div { border-radius: 4px; background: var(--w-bar); position: relative; }
+  .ev { position: absolute; left: 3px; right: 3px; border-radius: 4px; font-size: 9.5px; font-weight: 600; padding: 3px 4px; color: #fff; background: var(--blue); }
+  .ev.g { background: var(--w-bone); color: var(--w-mute); }
+</style></head>
+<body class="sky">
+  <div class="stars" data-n="50" data-seed="17"></div>
+  <div class="grid">
+
+    <div class="m"><div class="pic">
+        <div class="w" style="left:18px; top:20px; right:18px; bottom:-8px"><div class="tb"><i></i><i></i><i></i><span>Safari</span></div>
+          <div style="position:absolute; left:12px; right:12px; top:36px; height:22px; border-radius:6px; background:var(--w-bar); font-size:10.5px; color:var(--w-mute); display:flex; align-items:center; padding-left:8px">open source voice agents</div>
+          <div class="bone" style="left:14px; top:72px; width:120px; background:#9db6ff"></div><div class="bone" style="left:14px; top:86px; width:170px"></div>
+          <div class="bone" style="left:14px; top:108px; width:100px"></div><div class="bone" style="left:14px; top:122px; width:150px"></div></div>
+        <svg class="cur" style="left:128px; top:84px" viewBox="0 0 18 26"><path d="M1.5 1.5 L1.5 20.5 L6.2 16.2 L9.3 23.4 L12.4 22 L9.4 15 L15.6 15 Z" fill="#111" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></svg>
+        <i class="arrow" data-size="20" style="left:140px; top:98px"></i>
+      </div><div><h2>Drive</h2><p>Uses your mouse and keys, like you would. Move the mouse and you take over.</p><div class="use">The default</div></div></div>
+
+    <div class="m"><div class="pic">
+        <div class="w" style="left:14px; top:16px; width:170px; height:126px"><div class="tb"><i></i><i></i><i></i><span>Mail</span></div>
+          <div class="bone" style="left:12px; top:38px; width:110px"></div><div class="bone" style="left:12px; top:52px; width:80px"></div>
+          <div class="btn" style="left:12px; top:80px">Reply</div></div>
+        <i class="arrow" data-size="20" style="left:60px; top:110px"></i>
+        <div class="w" style="left:124px; top:74px; width:132px; height:110px"><div class="tb"><i></i><i></i><i></i><span>Notes</span></div>
+          <div class="bone" style="left:12px; top:38px; width:90px"></div><div class="bone" style="left:12px; top:52px; width:70px"></div></div>
+        <svg class="cur" style="left:200px; top:138px" viewBox="0 0 18 26"><path d="M1.5 1.5 L1.5 20.5 L6.2 16.2 L9.3 23.4 L12.4 22 L9.4 15 L15.6 15 Z" fill="#111" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></svg>
+      </div><div><h2>Background</h2><p>Works inside the app while you keep typing somewhere else. Your pointer stays where it is.</p></div></div>
+
+    <div class="m"><div class="pic">
+        <div class="w" style="left:18px; top:20px; right:18px; bottom:-8px"><div class="tb"><i></i><i></i><i></i><span>Notes</span></div>
+          <div class="bone" style="left:14px; top:46px; width:120px"></div><div class="bone" style="left:14px; top:60px; width:90px"></div>
+          <div class="btn ghost" style="right:14px; top:38px">New note</div></div>
+        <div class="dash" style="right:28px; top:54px; width:72px; height:30px"></div>
+        <i class="arrow" data-size="20" style="left:220px; top:76px"></i>
+        <div class="tag" style="left:110px; top:110px">Would click New note</div>
+      </div><div><h2>Dry run</h2><p>Plans each step on your real screen and shows where it would act. Clicks nothing.</p></div></div>
+
+    <div class="m"><div class="pic">
+        <div class="w" style="left:18px; top:20px; right:18px; bottom:-8px"><div class="tb"><i></i><i></i><i></i><span>System Settings</span></div>
+          <div style="position:absolute; left:12px; top:36px; font-size:11px; line-height:22px; color:var(--w-text)">Wi‑Fi<br>Bluetooth<br>Network<br>Displays</div></div>
+        <svg class="ink" style="left:8px; top:70px" width="110" height="36" viewBox="0 0 110 36"><path d="M10 20 C 8 6, 78 2, 94 11 C 108 20, 80 32, 38 31 C 16 30, 4 24, 14 13" fill="none" stroke="#6b5cff" stroke-width="2.2" stroke-linecap="round"/></svg>
+        <i class="arrow" data-size="20" style="left:108px; top:94px"></i>
+        <div class="tag" style="left:128px; top:122px">Click Bluetooth</div>
+      </div><div><h2>Guide</h2><p>Ask “how do I…?” It points, circles and explains. You do the clicking.</p></div></div>
+
+    <div class="m"><div class="pic">
+        <div class="w" style="left:18px; top:42px; right:18px; bottom:-8px"><div class="tb"><i></i><i></i><i></i><span>Calendar</span></div>
+          <div class="cal" style="top:34px"><div><span class="ev g" style="top:8px; height:22px">Gym</span></div><div><span class="ev g" style="top:30px; height:26px">Review</span></div><div><span class="ev" style="top:44px; height:28px">Crit</span></div><div></div><div><span class="ev g" style="top:14px; height:22px">Call</span></div></div></div>
+        <div class="notch live" style="top:0"><span class="orb"></span>Live<span class="bars"><b style="height:4px"></b><b style="height:10px"></b><b style="height:7px"></b><b style="height:12px"></b></span></div>
+        <i class="arrow" data-size="20" style="left:142px; top:140px"></i>
+      </div><div><h2>Live</h2><p>Talk freely, change your mind mid-sentence. It keeps watching the window and acts as you go.</p></div></div>
+
+    <div class="m"><div class="pic">
+        <svg class="ink" style="left:55px; top:30px" width="160" height="140" viewBox="0 0 160 140">
+          <rect x="18" y="8" width="124" height="84" rx="8" fill="var(--w-bg)" stroke="rgba(13,21,52,.25)" stroke-width="1"/>
+          <rect x="26" y="16" width="108" height="68" rx="3" fill="url(#scr)"/>
+          <path d="M4 100 H156 L148 112 H12 Z" fill="var(--w-bg)" stroke="rgba(13,21,52,.25)" stroke-width="1"/>
+          <defs><linearGradient id="scr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1a2a66"/><stop offset="1" stop-color="#6b5cff"/></linearGradient></defs>
+        </svg>
+        <i class="arrow" data-size="26" data-state="white" style="left:124px; top:60px"></i>
+      </div><div><h2>Local</h2><p>Every model runs on your Mac. Your voice, your screen and your words never leave it.</p></div></div>
+
+  </div>
+  <script src="brand.js"></script>
+</body></html>

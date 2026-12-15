@@ -1,0 +1,124 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Sketch</title>
+<style>
+.tools { display: flex; gap: 4px; }
+.tools button { width: 30px; height: 26px; padding: 0; font-size: 15px; }
+.tools button[aria-pressed="true"] { background: #d6e2f7; border-color: #2f6fd6; }
+.swatches { display: flex; gap: 6px; margin-left: 14px; }
+.sw { width: 20px; height: 20px; border-radius: 10px; border: 1px solid rgba(0,0,0,.2); }
+.sw.on { outline: 2px solid #2f6fd6; outline-offset: 2px; }
+.stage { flex: 1; display: flex; background: #e9e9ec; min-height: 0; }
+canvas { margin: 16px auto; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.2); }
+.status { height: 24px; flex: none; border-top: 1px solid #ddd; padding: 4px 12px; color: #666; font-size: 12px; }
+</style></head>
+<body>
+<div class="win" id="draw">
+  <div class="titlebar">
+    <div class="tools" role="toolbar" aria-label="Tools">
+      <button data-icon data-tool="select" title="Select" aria-pressed="true">➚</button>
+      <button data-icon data-tool="pencil" title="Pencil" aria-pressed="false">✎</button>
+      <button data-icon data-tool="rect" aria-pressed="false">▭</button>
+      <button data-icon data-tool="ellipse" title="Ellipse" aria-pressed="false">◯</button>
+      <button data-icon data-tool="eraser" aria-pressed="false">⌫</button>
+    </div>
+    <div class="swatches" id="swatches"></div>
+    <span style="flex:1"></span>
+    <button data-icon title="Zoom">⌕</button>
+  </div>
+  <div class="stage"><canvas id="cv" width="900" height="560" aria-label="Drawing"></canvas></div>
+  <div class="status" id="status"></div>
+</div>
+<script src="kit.js"></script>
+<script>
+const P = new URLSearchParams(location.search);
+const $ = (s) => document.querySelector(s);
+const COLORS = { black: "#1d1d1f", red: "#e0302b", orange: "#f39c12", green: "#2e9e44", blue: "#2f6fd6", purple: "#8e44ad" };
+S.tool = "select"; S.color = "black"; S.selected = null; S.strokes = []; S.shapes = [
+  { id: "circle", kind: "ellipse", color: "blue", x: 230, y: 230, w: 160, h: 160 },
+  { id: "square", kind: "rect", color: "green", x: 520, y: 150, w: 150, h: 150 },
+];
+const history = []; // undo stack: functions
+if (P.get("strokes")) {
+  S.strokes.push({ tool: "pencil", color: "red", points: [[120, 420], [170, 390], [220, 440], [270, 400], [320, 450]] });
+  history.push(() => S.strokes.pop());
+}
+for (const [name, hex] of Object.entries(COLORS)) {
+  const d = document.createElement("div");
+  d.className = "sw" + (name === S.color ? " on" : "");
+  d.style.background = hex;
+  d.onclick = () => { S.color = name; document.querySelectorAll(".sw").forEach((x) => x.classList.toggle("on", x === d)); status(); };
+  $("#swatches").appendChild(d);
+}
+document.querySelectorAll("[data-tool]").forEach((b) => (b.onclick = () => {
+  S.tool = b.dataset.tool;
+  document.querySelectorAll("[data-tool]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+  status();
+}));
+const cv = $("#cv"), ctx = cv.getContext("2d");
+function render() {
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  for (const s of S.shapes) {
+    ctx.fillStyle = COLORS[s.color];
+    ctx.beginPath();
+    if (s.kind === "ellipse") ctx.ellipse(s.x + s.w / 2, s.y + s.h / 2, s.w / 2, s.h / 2, 0, 0, Math.PI * 2);
+    else ctx.rect(s.x, s.y, s.w, s.h);
+    ctx.fill();
+    if (S.selected === s.id) { ctx.strokeStyle = "#2f6fd6"; ctx.setLineDash([5, 4]); ctx.lineWidth = 2; ctx.strokeRect(s.x - 6, s.y - 6, s.w + 12, s.h + 12); ctx.setLineDash([]); }
+  }
+  for (const st of S.strokes) {
+    ctx.strokeStyle = COLORS[st.color]; ctx.lineWidth = 4; ctx.lineCap = "round"; ctx.beginPath();
+    st.points.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.stroke();
+  }
+}
+function status() { $("#status").textContent = `${S.shapes.length + S.strokes.length} objects`; render(); }
+function pt(e) { const r = cv.getBoundingClientRect(); return [Math.round(e.clientX - r.left), Math.round(e.clientY - r.top)]; }
+function hit(x, y) {
+  for (const s of [...S.shapes].reverse()) {
+    if (s.kind === "ellipse") { const dx = (x - s.x - s.w / 2) / (s.w / 2), dy = (y - s.y - s.h / 2) / (s.h / 2); if (dx * dx + dy * dy <= 1) return s; }
+    else if (x >= s.x && x <= s.x + s.w && y >= s.y && y <= s.y + s.h) return s;
+  }
+  return null;
+}
+let drag = null;
+cv.addEventListener("mousedown", (e) => {
+  const [x, y] = pt(e);
+  if (S.tool === "select") { const s = hit(x, y); S.selected = s ? s.id : null; render(); return; }
+  if (S.tool === "eraser") {
+    const s = hit(x, y);
+    if (s) { const i = S.shapes.indexOf(s); S.shapes.splice(i, 1); S.erased = (S.erased || []).concat([s.id]); history.push(() => S.shapes.splice(i, 0, s)); status(); }
+    return;
+  }
+  drag = { start: [x, y], points: [[x, y]] };
+});
+cv.addEventListener("mousemove", (e) => {
+  if (!drag) return;
+  drag.points.push(pt(e));
+  if (S.tool === "pencil") { render(); ctx.strokeStyle = COLORS[S.color]; ctx.lineWidth = 4; ctx.beginPath(); drag.points.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.stroke(); }
+});
+window.addEventListener("mouseup", (e) => {
+  if (!drag) return;
+  const d = drag; drag = null;
+  const [x0, y0] = d.start, [x1, y1] = pt(e);
+  if (S.tool === "pencil") { d.points.push([x1, y1]); S.strokes.push({ tool: "pencil", color: S.color, points: d.points }); history.push(() => S.strokes.pop()); }
+  else if (Math.abs(x1 - x0) > 4 && Math.abs(y1 - y0) > 4) {
+    const s = { id: "s" + Date.now(), kind: S.tool, color: S.color, x: Math.min(x0, x1), y: Math.min(y0, y1), w: Math.abs(x1 - x0), h: Math.abs(y1 - y0) };
+    S.shapes.push(s); history.push(() => S.shapes.splice(S.shapes.indexOf(s), 1));
+  }
+  status();
+});
+function undo() { const f = history.pop(); if (f) { f(); S.undos = (S.undos || 0) + 1; } status(); }
+Kit.undo = undo;
+Kit.app("Sketch", $("#draw"), { title: () => "Untitled Sketch" });
+Kit.menubar("Sketch", {
+  Sketch: [{ t: "About Sketch" }, { t: "Settings…", k: "⌘," }],
+  File: [{ t: "New", k: "⌘N" }, { t: "Save…", k: "⌘S" }, { t: "Export as PNG…" }],
+  Edit: [{ t: "Undo", k: "⌘Z", run: undo }, { t: "Redo", k: "⇧⌘Z" }, "-",
+    { t: "Delete", k: "⌫", run: () => { const i = S.shapes.findIndex((s) => s.id === S.selected); if (i >= 0) { const s = S.shapes.splice(i, 1)[0]; history.push(() => S.shapes.splice(i, 0, s)); S.selected = null; status(); } } },
+    { t: "Select All", k: "⌘A" }],
+  View: [{ t: "Zoom In", k: "⌘+" }, { t: "Zoom Out", k: "⌘-" }],
+  Window: [{ t: "Minimize", k: "⌘M" }],
+});
+status(); Kit.show();
+</script>
+</body></html>

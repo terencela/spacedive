@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="base.css">
+<style>
+  /* Onboarding as a descent, from the app's own offscreen renders (shots/, apps/mac/scripts/snap-ui.sh). */
+  body { width: 1280px; height: 420px; position: relative; }
+  .row { position: absolute; left: 48px; top: 44px; width: 1184px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; }
+  .row img { display: block; width: 100%; border-radius: 12px; box-shadow: 0 0 0 1px rgba(255,255,255,.08), 0 20px 44px rgba(0,0,0,.35); }
+  body.light .row img { box-shadow: 0 0 0 1px rgba(13,21,52,.10), 0 18px 40px rgba(13,21,52,.18); }
+  .row h2 { margin-top: 14px; font-size: 16px; font-weight: 650; letter-spacing: -0.01em; }
+  .row p { margin-top: 2px; font-size: 14px; color: var(--on-sky-2); }
+</style></head>
+<body class="sky">
+  <div class="stars" data-n="40" data-seed="3"></div>
+  <div class="row">
+    <div><img src="shots/onboarding-2-permissions.png"><h2>30,000 m: three switches</h2><p>Each row checks itself the moment you turn it on</p></div>
+    <div><img src="shots/onboarding-5b-talk-ok.png"><h2>4,000 m: practice</h2><p>Hold ⌃Space and say “open Notes”</p></div>
+    <div><img src="shots/onboarding-6-ready.png"><h2>Ground: ready</h2><p>About two minutes from first launch</p></div>
+  </div>
+  <script src="brand.js"></script>
+</body></html>

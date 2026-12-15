@@ -1,0 +1,15 @@
+#!/bin/zsh
+# Turns Spacedive off completely: listener, buddy, whisper-server, BimCraft server and the Chrome windows Spacedive opened.
+ROOT="${0:A:h:h:h:h}"
+if [[ -x "$ROOT/.venv/bin/python" ]]; then
+  (cd "$ROOT" && "$ROOT/.venv/bin/python" -m spacedive.control stop >/dev/null 2>&1)
+fi
+pkill -f 'Spacedive.app/Contents/MacOS/Spacedive' 2>/dev/null
+pkill -f 'spacedive --shortcut' 2>/dev/null
+pkill -f 'bin/spacedive-buddy' 2>/dev/null
+pkill -f 'devshell/serve.mjs --offline' 2>/dev/null
+export PATH="$HOME/.local/bin:$PATH"
+agent-browser close --all >/dev/null 2>&1
+pkill -f '.agent-browser/browsers' 2>/dev/null
+pkill -f 'agent-browser-darwin' 2>/dev/null
+echo "Spacedive is off."

@@ -1,0 +1,139 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Maps</title>
+<style>
+.cols { flex: 1; display: flex; min-height: 0; }
+.side { width: 300px; border-right: 1px solid #ddd; display: flex; flex-direction: column; gap: 8px; padding: 10px; overflow-y: auto; }
+.side input { width: 100%; }
+.mapwrap { flex: 1; position: relative; background: #e9efe4; }
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.zoom { position: absolute; right: 14px; bottom: 14px; display: flex; flex-direction: column; gap: 4px; }
+.zoom button { width: 32px; height: 32px; font-size: 18px; padding: 0; }
+.card { border: 1px solid #e2e2e6; border-radius: 8px; padding: 10px; }
+.tabs { display: flex; gap: 4px; }
+.tabs [role=tab] { flex: 1; text-align: center; border: 1px solid #ccc; border-radius: 6px; padding: 4px 0; cursor: default; }
+.tabs [role=tab][aria-selected=true] { background: #2f6fd6; color: #fff; border-color: #2f6fd6; }
+#results [role=row] { border-bottom: 1px solid #eee; }
+#results .sub { font-size: 11px; color: #888; }
+#results [aria-selected=true] .sub { color: #dfe8ff; }
+</style></head>
+<body>
+<div class="win" id="maps">
+  <div class="titlebar">
+    <button id="dirbtn">Directions</button>
+    <span style="flex:1"></span>
+    <span class="muted" id="zl"></span>
+  </div>
+  <div class="cols">
+    <div class="side">
+      <input type="search" id="q" placeholder="Search Maps" aria-label="Search Maps">
+      <div role="grid" aria-label="Results" id="results"></div>
+      <div id="card"></div>
+      <div id="dirs" hidden class="card" role="group" aria-label="Directions">
+        <input id="from" aria-label="From" placeholder="From" value="My Location"><div style="height:6px"></div>
+        <input id="to" aria-label="To" placeholder="To"><div style="height:8px"></div>
+        <div class="tabs" role="tablist" aria-label="Travel mode" id="modes"></div><div style="height:8px"></div>
+        <button class="primary" id="go">Get Directions</button>
+        <div id="route" style="margin-top:8px"></div>
+      </div>
+    </div>
+    <div class="mapwrap" id="mapwrap"><canvas id="map" aria-label="Map"></canvas>
+      <div class="zoom"><button data-icon title="Zoom In" id="zin">+</button><button data-icon id="zout">−</button></div>
+    </div>
+  </div>
+</div>
+<script src="kit.js"></script>
+<script>
+const $ = (s) => document.querySelector(s);
+// [name, kind, address, x, y (map units), colour]
+const places = [
+  ["Zürich HB", "Train station", "Bahnhofplatz, 8001 Zürich", 0, 0, "#2f6fd6"],
+  ["Kunsthaus Zürich", "Art museum", "Heimplatz 1, 8001 Zürich", 150, 40, "#2f6fd6"],
+  ["ETH Zürich", "University", "Rämistrasse 101, 8092 Zürich", 140, -60, "#2f6fd6"],
+  ["Café Sprüngli", "Café", "Bahnhofstrasse 21, 8001 Zürich", 30, 110, "#e0412f"],
+  ["Lindt Home of Chocolate", "Chocolate museum", "Schokoladenplatz 1, 8802 Kilchberg", -60, 300, "#e0412f"],
+  ["Bürkliplatz", "Tram stop", "Bürkliplatz, 8001 Zürich", 40, 190, "#8e8e93"],
+  ["Uetliberg", "Mountain lookout", "Uetliberg, 8143 Stallikon", -280, 160, "#2fa84f"],
+  ["Zoo Zürich", "Zoo", "Zürichbergstrasse 221, 8044 Zürich", 330, -120, "#f39c12"],
+].map(([name, kind, addr, x, y, color]) => ({ name, kind, addr, x, y, color }));
+const modes = ["Car", "Walk", "Transit", "Bike"];
+S.zoom = 12; S.selected = null; S.pin = null; S.route = null; S.mode = "Car"; S.dirs = false;
+const cv = $("#map");
+const scale = () => Math.pow(1.35, S.zoom - 12);
+function pinXY(p) {
+  const r = cv.getBoundingClientRect();
+  return [r.left + r.width / 2 + p.x * scale(), r.top + r.height / 2 + p.y * scale()];
+}
+function draw() {
+  const r = cv.getBoundingClientRect();
+  cv.width = r.width; cv.height = r.height;
+  const g = cv.getContext("2d");
+  g.fillStyle = "#e9efe4"; g.fillRect(0, 0, r.width, r.height);
+  g.fillStyle = "#b9d6f2"; g.beginPath(); g.ellipse(r.width / 2 + 60 * scale(), r.height / 2 + 330 * scale(), 120 * scale(), 260 * scale(), -0.5, 0, 7); g.fill();
+  g.strokeStyle = "#fff"; g.lineWidth = 6;
+  for (const [a, b, c, d] of [[-400, 20, 500, -10], [20, -300, 60, 400], [-300, 200, 400, -200]]) {
+    g.beginPath(); g.moveTo(r.width / 2 + a * scale(), r.height / 2 + b * scale()); g.lineTo(r.width / 2 + c * scale(), r.height / 2 + d * scale()); g.stroke();
+  }
+  for (const p of places) {
+    const [x, y] = pinXY(p).map((v, i) => v - (i ? r.top : r.left));
+    g.fillStyle = p.color; g.beginPath(); g.arc(x, y - 14, 9, 0, 7); g.fill();
+    g.beginPath(); g.moveTo(x - 6, y - 9); g.lineTo(x + 6, y - 9); g.lineTo(x, y); g.fill();
+    g.fillStyle = "#fff"; g.beginPath(); g.arc(x, y - 14, 3.5, 0, 7); g.fill();
+    if (S.selected === p.name || S.pin === p.name) { g.strokeStyle = "#1d1d1f"; g.lineWidth = 2; g.beginPath(); g.arc(x, y - 14, 12, 0, 7); g.stroke(); }
+  }
+  $("#zl").textContent = "Zoom " + S.zoom;
+}
+cv.addEventListener("click", (e) => {
+  let best = null, bd = 18;
+  for (const p of places) { const [x, y] = pinXY(p); const dd = Math.hypot(e.clientX - x, e.clientY - (y - 12)); if (dd < bd) { bd = dd; best = p; } }
+  if (best) { S.pin = best.name; select(best); }
+});
+function select(p) {
+  S.selected = p.name;
+  $("#card").innerHTML = `<div class="card"><h3 style="margin:0">${Kit.esc(p.name)}</h3><div class="muted">${Kit.esc(p.kind)}</div><div>${Kit.esc(p.addr)}</div><div style="height:8px"></div><button id="cdir">Directions</button></div>`;
+  $("#cdir").onclick = () => openDirs(p.name);
+  renderResults(); draw();
+}
+function renderResults() {
+  const q = $("#q").value.trim().toLowerCase();
+  $("#results").innerHTML = "";
+  if (!q) return;
+  for (const p of places.filter((p) => (p.name + " " + p.kind + " " + p.addr).toLowerCase().includes(q))) {
+    const r = Kit.el(`<div role="row" aria-selected="${S.selected === p.name}"><div>${Kit.esc(p.name)}</div><div class="sub">${Kit.esc(p.kind)} · ${Kit.esc(p.addr)}</div></div>`);
+    r.onclick = () => select(p);
+    $("#results").appendChild(r);
+  }
+}
+function openDirs(to) { S.dirs = true; $("#dirs").hidden = false; if (to) $("#to").value = to; }
+function renderModes() {
+  $("#modes").innerHTML = "";
+  for (const m of modes) {
+    const t = Kit.el(`<div role="tab" aria-selected="${S.mode === m}">${m}</div>`);
+    t.onclick = () => { S.mode = m; renderModes(); if (S.route) go(); };
+    $("#modes").appendChild(t);
+  }
+}
+function go() {
+  const from = $("#from").value.trim(), to = $("#to").value.trim();
+  if (!from || !to) { $("#route").innerHTML = '<span class="muted">Enter a start and a destination.</span>'; return; }
+  const mins = { Car: 9, Walk: 27, Transit: 14, Bike: 11 }[S.mode];
+  S.route = { from, to, mode: S.mode };
+  $("#route").innerHTML = `<b>${mins} min</b> by ${S.mode.toLowerCase()} · ${Kit.esc(from)} → ${Kit.esc(to)}`;
+}
+$("#q").addEventListener("input", renderResults);
+$("#q").addEventListener("keydown", (e) => { if (e.key === "Enter") { const f = $("#results [role=row]"); if (f) f.click(); } });
+$("#to").addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
+$("#go").onclick = go;
+$("#dirbtn").onclick = () => openDirs(S.selected);
+$("#zin").onclick = () => { S.zoom = Math.min(18, S.zoom + 1); draw(); };
+$("#zout").onclick = () => { S.zoom = Math.max(3, S.zoom - 1); draw(); };
+Kit.app("Maps", $("#maps"), { title: () => S.selected || "Maps" });
+Kit.menubar("Maps", {
+  Maps: [{ t: "About Maps" }, { t: "Settings…", k: "⌘," }],
+  Edit: [{ t: "Find", k: "⌘F", run: () => $("#q").focus() }],
+  View: [{ t: "Zoom In", k: "⌘+", run: () => $("#zin").click() }, { t: "Zoom Out", k: "⌘-", run: () => $("#zout").click() }, "-",
+    { t: "Show Directions", k: "⌘R", run: () => openDirs(S.selected) }],
+});
+renderModes(); Kit.show(); draw();
+addEventListener("resize", draw);
+</script>
+</body></html>

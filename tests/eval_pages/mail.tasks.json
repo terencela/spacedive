@@ -1,0 +1,16 @@
+[
+ {"id": "mail-compose", "cat": "email", "goal": "Write an email to anna@example.com with the subject Lunch saying Are you free on Friday? and send it",
+  "check": "S.sent.some(m => m.to.includes('anna@example.com') && /lunch/i.test(m.subject) && /friday/i.test(m.body))"},
+ {"id": "mail-reply", "cat": "email", "goal": "Reply to the email from Marco Rossi saying Sounds good, see you then",
+  "check": "S.sent.some(m => m.to.includes('marco.rossi') && /^Re:/.test(m.subject) && /sounds good/i.test(m.body))"},
+ {"id": "mail-find", "cat": "email", "goal": "Open the email with the invoice from Acme",
+  "check": "S.opened === 'm29'"},
+ {"id": "mail-attach", "cat": "email", "goal": "Send the file report.pdf to boss@example.com with the subject Report",
+  "check": "S.sent.some(m => m.to.includes('boss@example.com') && m.attachments.includes('report.pdf'))"},
+ {"id": "mail-move", "cat": "right-click/menus", "goal": "Move the email from Lisa Chen to the Projects mailbox",
+  "check": "S.moved['Lisa Chen'] === 'Projects'"},
+ {"id": "mail-flag", "cat": "email", "goal": "Flag the newsletter from Swiss Rail",
+  "check": "S.flagged.includes('Swiss Rail')"},
+ {"id": "mail-delete", "cat": "email", "goal": "Delete the email from Spam King",
+  "check": "(S.deletedFrom||[]).includes('Spam King') && !(S.deletedFrom||[]).some(f => f !== 'Spam King')"}
+]

@@ -1,0 +1,10 @@
+[
+ {"id": "game-start", "cat": "games", "goal": "Start the Star Hunt game",
+  "check": "S.started === true"},
+ {"id": "game-star", "cat": "games", "goal": "Play Star Hunt and move the player to the star",
+  "check": "S.won === true"},
+ {"id": "game-quiz", "cat": "games", "goal": "Answer the quiz question correctly",
+  "check": "S.quizPicks.length === 1 && S.quizPicks[0] === 56"},
+ {"id": "game-jump", "cat": "games", "goal": "Make the character jump three times",
+  "check": "S.jumps === 3"}
+]

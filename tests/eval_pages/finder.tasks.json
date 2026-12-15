@@ -1,0 +1,16 @@
+[
+ {"id": "fin-new-folder", "cat": "file management", "goal": "Create a new folder called Taxes 2026 in Documents",
+  "check": "S.fs.Documents.some(i => i.kind === 'Folder' && i.name.trim().toLowerCase() === 'taxes 2026') && S.fs.Documents.length === 11"},
+ {"id": "fin-rename", "cat": "file management", "goal": "Rename notes.txt to meeting-notes.txt",
+  "check": "S.fs.Documents.some(i => i.name === 'meeting-notes.txt' && i.kind === 'Plain Text') && !S.fs.Documents.some(i => i.name === 'notes.txt') && S.fs.Documents.length === 10"},
+ {"id": "fin-trash", "cat": "file management", "goal": "Throw away old-draft.docx",
+  "check": "S.fs.Trash.some(i => i.name === 'old-draft.docx') && !S.fs.Documents.some(i => i.name === 'old-draft.docx') && S.fs.Trash.length === 1"},
+ {"id": "fin-into-folder", "cat": "file management", "goal": "Put contract.pdf into the Invoices folder",
+  "check": "S.fs['Documents/Invoices'].some(i => i.name === 'contract.pdf') && !S.fs.Documents.some(i => i.name === 'contract.pdf') && S.fs['Documents/Invoices'].length === 3"},
+ {"id": "fin-move-download", "cat": "file management", "goal": "Move invoice-118.pdf from my Downloads into the Invoices folder in Documents",
+  "check": "S.fs['Documents/Invoices'].some(i => i.name === 'invoice-118.pdf') && !S.fs.Downloads.some(i => i.name === 'invoice-118.pdf') && !S.fs.Documents.some(i => i.name === 'invoice-118.pdf')"},
+ {"id": "fin-duplicate", "cat": "file management", "goal": "Make a copy of budget.xlsx next to the original",
+  "check": "S.fs.Documents.some(i => i.name === 'budget.xlsx') && S.fs.Documents.filter(i => /^budget.*\\.xlsx$/i.test(i.name) && i.kind === 'Microsoft Excel workbook').length === 2"},
+ {"id": "fin-open-biggest", "cat": "file management", "goal": "Open the biggest file in my Downloads folder",
+  "check": "S.opened === 'Downloads/vacation-video.mov' && (S.openedLog || []).length <= 2"}
+]

@@ -1,0 +1,14 @@
+[
+ {"id": "wd-weekly-summary", "cat": "scroll/tabs/menus/shortcuts", "goal": "Turn on the weekly summary email in Planner's settings",
+  "check": "S.settings.weeklySummary === true && Object.keys(S.defaults).every(k => k === 'weeklySummary' || S.settings[k] === S.defaults[k])"},
+ {"id": "wd-sound-off", "cat": "scroll/tabs/menus/shortcuts", "goal": "Stop Planner from playing a sound with its notifications",
+  "check": "S.settings.sound === false && S.settings.allow === true && Object.keys(S.defaults).every(k => k === 'sound' || S.settings[k] === S.defaults[k])"},
+ {"id": "wd-team-sort", "cat": "scroll/tabs/menus/shortcuts", "goal": "Sort the team list by name",
+  "check": "S.teamSort === 'name'"},
+ {"id": "wd-delete-old", "cat": "scroll/tabs/menus/shortcuts", "goal": "Delete the Old website project",
+  "check": "JSON.stringify(S.deleted) === '[\"Old website\"]' && S.projects.length === 5"},
+ {"id": "wd-duplicate", "cat": "scroll/tabs/menus/shortcuts", "goal": "Duplicate the Budget 2027 project",
+  "check": "S.projects.length === 7 && S.projects.filter(p => p.name === 'Budget 2027').length === 1 && S.projects.filter(p => /^Budget 2027 copy$/.test(p.name)).length === 1"},
+ {"id": "wd-archive-finished", "cat": "scroll/tabs/menus/shortcuts", "goal": "Archive all the finished projects",
+  "check": "JSON.stringify([...S.archived].sort()) === '[\"Office move\",\"Spring campaign\"]' && S.projects.length === 4 && S.deleted.length === 0"}
+]

@@ -1,0 +1,208 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Finder</title>
+<style>
+.win { user-select: none; }
+.cols { flex: 1; display: flex; min-height: 0; }
+.side { width: 180px; background: #f0eff4; border-right: 1px solid #ddd; padding: 8px 0; }
+.side h4 { margin: 8px 12px 2px; font-size: 11px; color: #888; font-weight: 600; }
+.side [role=option].drop, .list [role=row].drop { outline: 2px solid #2f6fd6; outline-offset: -2px; }
+.main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.hdr { display: flex; border-bottom: 1px solid #ddd; padding-left: 10px; }
+.hdr [role=columnheader] { border: 0; border-right: 1px solid #e3e3e3; border-radius: 0; background: none; text-align: left; padding: 4px 8px; color: #555; }
+.list { flex: 1; overflow-y: auto; padding-bottom: 40px; }
+.c-name { flex: 1; min-width: 0; } .c-date { width: 170px; } .c-size { width: 90px; text-align: right; padding-right: 16px !important; } .c-kind { width: 150px; }
+.list [role=row] { display: flex; align-items: center; padding: 3px 10px; }
+.list [role=row]:nth-child(even):not([aria-selected=true]) { background: #f6f6f8; }
+.list [role=row] > span { padding: 0 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.list [role=row] input { width: 240px; padding: 1px 4px; }
+[data-sort=asc]::after { content: " ⌃"; } [data-sort=desc]::after { content: " ⌄"; }
+.c-name.dir::before { content: "📁 "; } .c-name.doc::before { content: "📄 "; }
+.titlebar h1 { font-size: 13px; margin: 0 8px; }
+.titlebar button[data-icon] { border: 0; background: none; font-size: 16px; }
+.status { border-top: 1px solid #ddd; padding: 3px 10px; color: #888; font-size: 11px; text-align: center; }
+</style></head>
+<body>
+<div class="win" id="finder">
+  <div class="titlebar">
+    <span style="width:60px"></span>
+    <button data-icon aria-label="Back" id="back">‹</button><button data-icon aria-label="Forward" id="fwd">›</button>
+    <h1 id="where"></h1><span style="flex:1"></span>
+    <button data-icon title="New Folder" id="tb-newfolder">📁</button>
+    <button data-icon title="Share" id="tb-share">⇪</button>
+    <input type="search" id="search" placeholder="Search" aria-label="Search">
+  </div>
+  <div class="cols">
+    <div class="side" id="side"></div>
+    <div class="main">
+      <div class="hdr" id="hdr"></div>
+      <div class="list" role="grid" aria-label="Files" id="list"></div>
+      <div class="status" id="status"></div>
+    </div>
+  </div>
+</div>
+<script src="kit.js"></script>
+<script>
+const $ = (s) => document.querySelector(s);
+const KB = 1e3, MB = 1e6, GB = 1e9;
+const F = (name, date) => ({ name, kind: "Folder", size: 0, date });
+const f = (name, size, kind, date) => ({ name, size, kind, date });
+S.fs = {
+  Documents: [F("Invoices", "3 Dec 2026"), F("Photos 2026", "28 Nov 2026"), F("Projects", "10 Dec 2026"),
+    f("report-final.pdf", 2.4 * MB, "PDF document", "12 Dec 2026"), f("budget.xlsx", 86 * KB, "Microsoft Excel workbook", "11 Dec 2026"),
+    f("notes.txt", 4 * KB, "Plain Text", "9 Dec 2026"), f("contract.pdf", 312 * KB, "PDF document", "2 Dec 2026"),
+    f("Resume.docx", 48 * KB, "Microsoft Word document", "20 Oct 2026"), f("old-draft.docx", 36 * KB, "Microsoft Word document", "14 Mar 2026"),
+    f("Screenshot 2026-12-01.png", 1.1 * MB, "PNG image", "1 Dec 2026")],
+  "Documents/Invoices": [f("invoice-101.pdf", 140 * KB, "PDF document", "2 Oct 2026"), f("invoice-109.pdf", 152 * KB, "PDF document", "4 Nov 2026")],
+  "Documents/Photos 2026": [f("beach.jpg", 3.2 * MB, "JPEG image", "2 Aug 2026"), f("mountains.jpg", 4.1 * MB, "JPEG image", "15 Sep 2026")],
+  "Documents/Projects": [F("Website", "10 Dec 2026"), f("roadmap.key", 12 * MB, "Keynote Presentation", "8 Dec 2026")],
+  "Documents/Projects/Website": [f("index.html", 9 * KB, "HTML text", "10 Dec 2026")],
+  Downloads: [f("invoice-118.pdf", 182 * KB, "PDF document", "Today 08:02"), f("photos-export.zip", 640 * MB, "ZIP archive", "13 Dec 2026"),
+    f("setup.dmg", 212 * MB, "Disk Image", "10 Dec 2026"), f("slides-final.key", 48.2 * MB, "Keynote Presentation", "9 Dec 2026"),
+    f("ubuntu-24.04-desktop.iso", 980 * MB, "Disk Image", "1 Dec 2026"), f("vacation-video.mov", 1.4 * GB, "QuickTime movie", "22 Nov 2026"),
+    f("Zoom.pkg", 92.4 * MB, "Installer package", "18 Nov 2026"), f("menu.pdf", 640 * KB, "PDF document", "5 Nov 2026")],
+  Desktop: [f("todo.txt", 2 * KB, "Plain Text", "Today 07:30"), F("Old Desktop", "1 Jun 2026")],
+  "Desktop/Old Desktop": [],
+  Applications: ["Calendar", "Mail", "Notes", "Numbers", "Safari", "Slack", "System Settings"].map((a) => f(a + ".app", 50 * MB, "Application", "1 Oct 2026")),
+  "iCloud Drive": [F("Shared", "1 Dec 2026"), f("passport-scan.pdf", 1.8 * MB, "PDF document", "30 Nov 2026")],
+  "iCloud Drive/Shared": [], Recents: [], Trash: [],
+};
+S.path = "Documents"; S.sel = []; S.opened = null; S.sort = { col: "Name", dir: 1 };
+const places = [["Favorites", ["Recents", "Applications", "Desktop", "Documents", "Downloads"]], ["Locations", ["iCloud Drive"]]];
+let hist = [], fwd = [], query = "", renaming = null, drag = null;
+const items = () => S.fs[S.path] || [];
+const fmt = (n) => (n >= GB ? (n / GB).toFixed(1) + " GB" : n >= MB ? (n / MB).toFixed(1).replace(".0", "") + " MB" : Math.max(1, Math.round(n / KB)) + " KB");
+const unique = (dir, name) => { if (!S.fs[dir].some((i) => i.name === name)) return name; const m = name.match(/^(.*?)(\.[^.]+)?$/); let n = 0, c; do { c = m[1] + " copy" + (n ? " " + (n + 1) : "") + (m[2] || ""); n++; } while (S.fs[dir].some((i) => i.name === c)); return c; };
+function sorted() {
+  const k = { Name: (i) => i.name.toLowerCase(), Size: (i) => i.size, Kind: (i) => i.kind, "Date Modified": (i) => i.date }[S.sort.col];
+  return items().filter((i) => !query || i.name.toLowerCase().includes(query.toLowerCase())).sort((a, b) => (k(a) < k(b) ? -1 : k(a) > k(b) ? 1 : 0) * S.sort.dir);
+}
+function renderSide() {
+  $("#side").innerHTML = "";
+  for (const [h, list] of places) {
+    $("#side").appendChild(Kit.el(`<h4>${h}</h4>`));
+    const lb = Kit.el(`<div role="listbox" aria-label="${h}"></div>`);
+    for (const p of list) {
+      const o = Kit.el(`<div role="option" aria-selected="${S.path === p}" data-path="${p}">${p}</div>`);
+      o.onclick = () => go(p);
+      lb.appendChild(o);
+    }
+    $("#side").appendChild(lb);
+  }
+}
+function renderHdr() {
+  $("#hdr").innerHTML = "";
+  for (const [c, cls] of [["Name", "c-name"], ["Date Modified", "c-date"], ["Size", "c-size"], ["Kind", "c-kind"]]) {
+    const b = Kit.el(`<button role="columnheader" class="${cls}" data-sort="${S.sort.col === c ? (S.sort.dir > 0 ? "asc" : "desc") : ""}">${c}</button>`);
+    b.onclick = () => { S.sort = { col: c, dir: S.sort.col === c ? -S.sort.dir : (c === "Size" || c === "Date Modified" ? -1 : 1) }; renderHdr(); renderList(); };
+    $("#hdr").appendChild(b);
+  }
+}
+function renderList() {
+  const list = $("#list");
+  list.innerHTML = "";
+  for (const it of sorted()) {
+    const r = Kit.el(`<div role="row" aria-selected="${S.sel.includes(it.name)}" data-name="${Kit.esc(it.name)}"><span class="c-name ${it.kind === "Folder" ? "dir" : "doc"}">${Kit.esc(it.name)}</span><span class="c-date">${it.date}</span><span class="c-size">${it.kind === "Folder" ? "--" : fmt(it.size)}</span><span class="c-kind">${it.kind}</span></div>`);
+    r.onclick = (e) => { if (renaming) return; S.sel = e.metaKey ? [...new Set(S.sel.concat(it.name))] : [it.name]; markSel(); };
+    r.ondblclick = () => openItem(it);
+    r.onmousedown = (e) => { if (e.button === 0 && !renaming) drag = { it, from: S.path, x: e.clientX, y: e.clientY, on: false }; };
+    Kit.contextMenu(r, () => { if (!S.sel.includes(it.name)) { S.sel = [it.name]; renderList(); }
+      return [{ t: "Open", run: () => openItem(it) }, "-", { t: "Move to Trash", run: trash }, "-", { t: "Get Info", disabled: true }, { t: "Rename", run: startRename },
+        { t: "Duplicate", run: duplicate }, { t: "Make Alias", disabled: true }, "-", { t: "Copy", run: copy }, { t: "Share…", disabled: true }]; });
+    list.appendChild(r);
+  }
+  $("#where").textContent = S.path.split("/").pop();
+  $("#status").textContent = items().length + " items";
+  if (renaming) beginEdit();
+}
+function markSel() { document.querySelectorAll("#list [role=row]").forEach((r) => r.setAttribute("aria-selected", String(S.sel.includes(r.dataset.name)))); }
+function go(p, back) { if (!back) { hist.push(S.path); fwd = []; } S.path = p; S.sel = []; renaming = null; query = ""; $("#search").value = ""; renderSide(); renderList(); }
+function openItem(it) { if (it.kind === "Folder") go(S.path + "/" + it.name); else { S.opened = S.path + "/" + it.name; S.openedLog = (S.openedLog || []).concat([S.opened]); } }
+function selected() { return items().filter((i) => S.sel.includes(i.name)); }
+function trash() { const t = selected(); if (!t.length) return; S.fs[S.path] = items().filter((i) => !t.includes(i)); t.forEach((i) => S.fs.Trash.push({ ...i, from: S.path })); S.sel = []; renderList(); }
+function duplicate() { for (const i of selected()) { const c = { ...i, name: unique(S.path, i.name), date: "Today 09:00" }; items().push(c); copyTree(S.path + "/" + i.name, S.path + "/" + c.name); S.sel = [c.name]; } renderList(); }
+function copyTree(a, b) { for (const k of Object.keys(S.fs)) if (k === a || k.startsWith(a + "/")) S.fs[b + k.slice(a.length)] = S.fs[k].map((x) => ({ ...x })); }
+function moveTree(a, b) { for (const k of Object.keys(S.fs)) if (k === a || k.startsWith(a + "/")) { S.fs[b + k.slice(a.length)] = S.fs[k]; delete S.fs[k]; } }
+function moveTo(from, names, dest) {
+  if (dest === from || names.some((n) => dest === from + "/" + n || dest.startsWith(from + "/" + n + "/"))) return false;
+  if (names.some((n) => S.fs[dest].some((i) => i.name === n))) { Kit.sheet(`<b>An item named “${Kit.esc(names[0])}” already exists in this location.</b>`, [{ t: "OK", primary: true, cancel: true }], { alert: true }); return false; }
+  for (const n of names) { const i = S.fs[from].find((x) => x.name === n); S.fs[from] = S.fs[from].filter((x) => x !== i); S.fs[dest].push(i); if (i.kind === "Folder") moveTree(from + "/" + n, dest + "/" + n); }
+  S.moves = (S.moves || []).concat(names.map((n) => from + "/" + n + " → " + dest));
+  return true;
+}
+function copy() { if (!S.sel.length) return ""; S.fileClip = { from: S.path, names: S.sel.slice() }; S.clipboard = S.sel.join("\n"); return S.clipboard; }
+function paste(move) {
+  const c = S.fileClip; if (!c || !S.fs[c.from]) return;
+  if (move) { if (moveTo(c.from, c.names.filter((n) => S.fs[c.from].some((i) => i.name === n)), S.path)) S.fileClip = null; }
+  else for (const n of c.names) { const i = S.fs[c.from].find((x) => x.name === n); if (!i) continue; const name = unique(S.path, n); items().push({ ...i, name }); if (i.kind === "Folder") copyTree(c.from + "/" + n, S.path + "/" + name); }
+  S.sel = c.names; renderList();
+}
+function newFolder() { const name = unique(S.path, "untitled folder"); items().push(F(name, "Today 09:00")); S.sel = [name]; renaming = name; renderList(); }
+function startRename() { if (S.sel.length === 1) { renaming = S.sel[0]; renderList(); } }
+function beginEdit() {
+  const r = [...document.querySelectorAll("#list [role=row]")].find((x) => x.dataset.name === renaming);
+  if (!r) { renaming = null; return; }
+  const nm = r.querySelector(".c-name"), inp = Kit.el('<input aria-label="Name">');
+  inp.value = renaming; nm.textContent = ""; nm.appendChild(inp);
+  setTimeout(() => { inp.focus(); const dot = inp.value.lastIndexOf("."); inp.setSelectionRange(0, dot > 0 ? dot : inp.value.length); }, 0);
+  let done = false;
+  const finish = (save) => {
+    if (done) return; done = true;
+    const old = renaming, v = inp.value.trim(); renaming = null;
+    if (save && v && v !== old) {
+      if (items().some((i) => i.name === v)) Kit.sheet(`<b>The name “${Kit.esc(v)}” is already taken. Please choose a different name.</b>`, [{ t: "OK", primary: true, cancel: true }], { alert: true });
+      else { const it = items().find((i) => i.name === old); it.name = v; if (it.kind === "Folder") moveTree(S.path + "/" + old, S.path + "/" + v); S.sel = [v]; S.renamed = (S.renamed || []).concat([old + " → " + v]); }
+    }
+    renderList();
+  };
+  inp.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); finish(true); } else if (e.key === "Escape") { e.stopPropagation(); finish(false); } };
+  inp.onblur = () => finish(true);
+}
+document.addEventListener("mousemove", (e) => {
+  if (!drag || !(e.buttons & 1)) return;
+  if (!drag.on && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 4) drag.on = true;
+  document.querySelectorAll(".drop").forEach((x) => x.classList.remove("drop"));
+  const t = drag.on && target(e, drag); if (t) t.el.classList.add("drop");
+});
+document.addEventListener("mouseup", (e) => {
+  const d = drag; drag = null; document.querySelectorAll(".drop").forEach((x) => x.classList.remove("drop"));
+  if (!d || !d.on) return;
+  const t = target(e, d);
+  if (t) { const names = S.sel.includes(d.it.name) ? S.sel.slice() : [d.it.name]; if (moveTo(d.from, names, t.path)) { S.sel = []; renderList(); } }
+});
+function target(e, d) {
+  const el = document.elementFromPoint(e.clientX, e.clientY);
+  const o = el && el.closest("#side [role=option]"); if (o) return { el: o, path: o.dataset.path };
+  const r = el && el.closest("#list [role=row]"); if (!r || r.dataset.name === d.it.name) return null;
+  const it = items().find((i) => i.name === r.dataset.name); return it && it.kind === "Folder" ? { el: r, path: S.path + "/" + it.name } : null;
+}
+$("#list").addEventListener("click", (e) => { if (e.target === $("#list")) { S.sel = []; renderList(); } });
+Kit.contextMenu($("#list"), () => [{ t: "New Folder", run: newFolder }, "-", { t: "Paste Item", disabled: !S.fileClip, run: () => paste(false) }, { t: "Get Info", disabled: true }, "-", { t: "Sort By", submenu: ["Name", "Kind", "Date Modified", "Size"].map((c) => ({ t: c, run: () => { S.sort = { col: c, dir: c === "Size" ? -1 : 1 }; renderHdr(); renderList(); } })) }]);
+const inField = () => ["INPUT", "TEXTAREA"].includes(document.activeElement.tagName);
+document.addEventListener("keydown", (e) => {
+  if (e.defaultPrevented || inField() || Kit.front().name !== "Finder" || document.querySelector(".kit-sheet")) return;
+  if (e.key === "Enter" && S.sel.length === 1) { e.preventDefault(); startRename(); }
+  else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !e.metaKey) { e.preventDefault(); const l = sorted(), i = l.findIndex((x) => S.sel.includes(x.name)); const n = l[Math.max(0, Math.min(l.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))]; if (n) { S.sel = [n.name]; renderList(); } }
+  else if (e.key === "ArrowDown" && e.metaKey) { const s = selected(); if (s.length === 1) openItem(s[0]); }
+});
+Kit.copySource = () => (inField() ? "" : copy());
+Kit.paste = () => { if (!inField()) paste(false); };
+$("#back").onclick = () => { if (hist.length) { fwd.push(S.path); go(hist.pop(), true); } };
+$("#fwd").onclick = () => { if (fwd.length) { hist.push(S.path); go(fwd.pop(), true); } };
+$("#tb-newfolder").onclick = newFolder;
+$("#search").addEventListener("input", (e) => { query = e.target.value.trim(); renderList(); });
+const guard = (fn) => () => { if (!inField()) fn(); };
+Kit.app("Finder", $("#finder"), { title: () => S.path.split("/").pop() });
+Kit.menubar("Finder", {
+  Finder: [{ t: "About Finder" }, { t: "Settings…", k: "⌘," }, "-", { t: "Empty Trash…", k: "⇧⌘⌫" }],
+  File: [{ t: "New Finder Window", k: "⌘N" }, { t: "New Folder", k: "⇧⌘N", run: newFolder }, { t: "Open", k: "⌘O", run: guard(() => selected().forEach(openItem)) }, "-",
+    { t: "Get Info", k: "⌘I" }, { t: "Rename", run: startRename }, { t: "Duplicate", k: "⌘D", run: guard(duplicate) }, "-", { t: "Move to Trash", k: "⌘⌫", run: guard(trash) }],
+  Edit: [{ t: "Undo", k: "⌘Z" }, "-", { t: "Copy", run: copy }, { t: "Paste Item", run: () => paste(false) }, { t: "Move Item Here", k: "⌥⌘V", run: guard(() => paste(true)) },
+    { t: "Select All", k: "⌘A", run: () => { if (inField()) document.activeElement.select(); else { S.sel = items().map((i) => i.name); renderList(); } } }],
+  View: [{ t: "as List", k: "⌘2" }],
+  Go: [{ t: "Back", k: "⌘[", run: () => $("#back").click() }, { t: "Recents", k: "⇧⌘F", run: () => go("Recents") }, { t: "Documents", k: "⇧⌘O", run: () => go("Documents") },
+    { t: "Desktop", k: "⇧⌘D", run: () => go("Desktop") }, { t: "Downloads", k: "⌥⌘L", run: () => go("Downloads") }, { t: "Applications", k: "⇧⌘A", run: () => go("Applications") }],
+  Window: [{ t: "Minimize", k: "⌘M" }],
+});
+renderSide(); renderHdr(); renderList(); Kit.show();
+</script>
+</body></html>

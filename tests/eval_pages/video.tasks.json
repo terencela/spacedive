@@ -1,0 +1,14 @@
+[
+ {"id": "vid-crop", "cat": "video/photo editing", "goal": "Crop 40 pixels off the top of the Beach clip",
+  "check": "(c => c.crop.top === 40 && c.crop.bottom === 0 && c.crop.left === 0 && c.crop.right === 0)(S.clips.find(c => c.name === 'Beach')) && S.clips.filter(c => c.name !== 'Beach').every(c => c.crop.top === 0)"},
+ {"id": "vid-trim", "cat": "video/photo editing", "goal": "Trim the Interview so it starts at 3 seconds and ends at 25 seconds",
+  "check": "(c => c.start === 3 && c.end === 25)(S.clips.find(c => c.name === 'Interview'))"},
+ {"id": "vid-filter", "cat": "video/photo editing", "goal": "Make the Beach clip black and white",
+  "check": "S.clips.find(c => c.name === 'Beach').filter === 'Black & White' && S.clips.filter(c => c.filter !== 'None').length === 1"},
+ {"id": "vid-export", "cat": "video/photo editing", "goal": "Export the movie as an MP4 file",
+  "check": "!!S.exported && S.exported.format === 'MP4' && S.exported.clips.length === 4"},
+ {"id": "vid-delete", "cat": "video/photo editing", "goal": "Remove the Outro clip from the movie",
+  "check": "S.clips.map(c => c.name).join() === 'Intro,Beach,Interview'"},
+ {"id": "vid-reorder", "cat": "video/photo editing", "goal": "Move the Outro so it plays right before the Interview",
+  "check": "S.clips.map(c => c.name).join() === 'Intro,Beach,Outro,Interview'"}
+]

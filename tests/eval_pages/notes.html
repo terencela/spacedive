@@ -1,0 +1,142 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Notes</title>
+<style>
+.cols { flex: 1; display: flex; min-height: 0; }
+.side { width: 180px; background: #f0eff4; border-right: 1px solid #ddd; padding: 8px 0; }
+.side h4 { margin: 4px 12px; font-size: 11px; color: #888; font-weight: 600; }
+.list { width: 280px; border-right: 1px solid #ddd; overflow-y: auto; }
+.list h4 { margin: 10px 12px 4px; font-size: 12px; color: #555; }
+.list [role=row] { border-bottom: 1px solid #eee; padding: 7px 12px; margin: 0 6px; border-radius: 6px; }
+.list .t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.list .p { color: #777; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.list [aria-selected=true] .p { color: #e6ecfa; }
+.list .pin { color: #f0a500; margin-right: 4px; }
+.edwrap { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.edwrap .date { text-align: center; color: #999; font-size: 11px; padding: 8px; }
+#ed { flex: 1; border: 0; padding: 4px 28px 20px; font-size: 14px; line-height: 1.5; overflow-y: auto; white-space: pre-wrap; }
+#ed > div:first-child { font-size: 20px; font-weight: 700; }
+#ed.checklist > div:not(:first-child):not(:empty)::before { content: "○  "; color: #999; }
+.titlebar button[data-icon] { border: 0; background: none; font-size: 15px; }
+</style></head>
+<body>
+<div class="win" id="notes">
+  <div class="titlebar">
+    <span style="width:150px"></span>
+    <button data-icon title="New Note" id="tb-new">✎</button>
+    <button data-icon aria-label="Delete" id="tb-del">🗑</button>
+    <button data-icon aria-label="Format" id="tb-format">Aa</button>
+    <button data-icon title="Make a checklist" id="tb-check">☑</button>
+    <button data-icon title="Table" id="tb-table">⊞</button>
+    <span style="flex:1"></span>
+    <input type="search" id="search" placeholder="Search" aria-label="Search">
+  </div>
+  <div class="cols">
+    <div class="side"><h4>iCloud</h4><div role="listbox" aria-label="Folders" id="folders"></div></div>
+    <div class="list" role="grid" aria-label="Notes" id="list"></div>
+    <div class="edwrap"><div class="date" id="date"></div><div contenteditable="true" id="ed" aria-label="Note"></div></div>
+  </div>
+</div>
+<script src="kit.js"></script>
+<script>
+const $ = (s) => document.querySelector(s);
+const seed = [
+  ["todo", "Notes", "Today 08:12", "Todo\nBuy milk\nCall the dentist\nPick up dry cleaning"],
+  ["meeting", "Work", "Today 07:40", "Meeting notes – 12 December\nAttendees: Anna, Tom, Lisa\nDecision: launch on 14 January\nTom sends the slides by Friday"],
+  ["pancake", "Recipes", "Yesterday", "Pancake recipe\nServes 4\n\nIngredients:\n- 200 g flour\n- 2 eggs\n- 300 ml milk\n- 1 tbsp sugar\n- 1 pinch of salt\n- 30 g butter\n\nSteps:\n1. Whisk flour, sugar and salt.\n2. Add eggs and milk, whisk until smooth.\n3. Melt the butter in a pan and fry each pancake 2 minutes per side."],
+  ["passport", "Notes", "Yesterday", "Passport renewal\nAppointment at the passport office on 8 January, 9:30\nBring: old passport, one photo, CHF 145"],
+  ["books", "Notes", "Monday", "Books to read\nThe Overstory\nKlara and the Sun\nProject Hail Mary"],
+  ["gifts", "Notes", "Sunday", "Christmas gifts\nMum: scarf\nDad: coffee grinder\nLisa: board game"],
+  ["standup", "Work", "Friday", "Standup 5 December\nAPI migration is done\nDesign review moved to Thursday"],
+  ["ideas", "Notes", "Thursday", "Old ideas\nA podcast about bikes\nA shop for used ski gear\nAn app that reminds you to water plants"],
+  ["packing", "Notes", "1 December", "Packing list Zermatt\nSki socks\nGoggles\nCharger\nSunscreen"],
+  ["soup", "Recipes", "28 November", "Pumpkin soup\n1 pumpkin, 1 onion, 500 ml stock, cream"],
+  ["car", "Notes", "25 November", "Car service\nWinter tyres booked for 3 December at Garage Huber"],
+  ["q4", "Work", "20 November", "Q4 goals\nShip the new onboarding\nHire two engineers"],
+  ["quotes", "Notes", "14 November", "Quotes\nSimple is hard."],
+  ["bike", "Notes", "2 November", "Bike repair\nNew chain and brake pads, about CHF 90"],
+  ["plants", "Notes", "30 October", "Plants\nWater the fern on Sundays\nRepot the ficus in spring"],
+  ["running", "Notes", "12 October", "Running plan\nMon 5 km easy\nWed intervals\nSat 12 km long run"],
+  ["movies", "Notes", "3 October", "Movies to watch\nPerfect Days\nPast Lives"],
+  ["home", "Notes", "18 September", "Home\nGuest Wi-Fi: blue-otter-42\nHeating service: call Meier AG in March\nBin day: Tuesday"],
+  ["tax", "Notes", "2 September", "Tax return\nSend the forms to the accountant by 31 March"],
+];
+S.notes = seed.map(([id, folder, date, body]) => ({ id, folder, date, body, pinned: false, checklist: false, deleted: false }));
+S.opened = "todo"; S.deleted = [];
+const folders = ["All iCloud", "Notes", "Recipes", "Work", "Recently Deleted"];
+let folder = "All iCloud", query = "", seq = 0;
+const cur = () => S.notes.find((n) => n.id === S.opened);
+const title = (n) => (n.body.split("\n").find((l) => l.trim()) || "New Note").trim();
+const preview = (n) => (n.body.split("\n").filter((l) => l.trim())[1] || "No additional text").trim();
+function shown() {
+  return S.notes.filter((n) => (query ? !n.deleted && n.body.toLowerCase().includes(query.toLowerCase())
+    : folder === "Recently Deleted" ? n.deleted : !n.deleted && (folder === "All iCloud" || n.folder === folder)));
+}
+function renderFolders() {
+  $("#folders").innerHTML = "";
+  for (const f of folders) {
+    const r = Kit.el(`<div role="option" aria-selected="${f === folder}">${f}</div>`);
+    r.onclick = () => { folder = f; query = ""; $("#search").value = ""; renderFolders(); renderList(); };
+    $("#folders").appendChild(r);
+  }
+}
+function row(n) {
+  const r = Kit.el(`<div role="row" aria-selected="${n.id === S.opened}"><div class="t">${n.pinned ? '<span class="pin">📌</span>' : ""}${Kit.esc(title(n))}</div><div class="p">${n.date}  ${Kit.esc(preview(n))}</div></div>`);
+  r.onclick = () => open(n.id);
+  Kit.contextMenu(r, () => [
+    { t: n.pinned ? "Unpin Note" : "Pin Note", run: () => pin(n) }, { t: "Lock Note", disabled: true }, "-",
+    { t: "Move to", submenu: folders.slice(1, 4).map((f) => ({ t: f, run: () => { n.folder = f; renderList(); } })) },
+    { t: "Duplicate", run: () => duplicate(n) }, "-", { t: "Delete", run: () => del(n) }]);
+  return r;
+}
+function renderList() {
+  const list = $("#list"), all = shown(), pinned = all.filter((n) => n.pinned), rest = all.filter((n) => !n.pinned);
+  list.innerHTML = "";
+  if (pinned.length) { list.appendChild(Kit.el("<h4>Pinned</h4>")); pinned.forEach((n) => list.appendChild(row(n))); list.appendChild(Kit.el("<h4>Notes</h4>")); }
+  rest.forEach((n) => list.appendChild(row(n)));
+  if (!all.length) list.appendChild(Kit.el('<p class="muted" style="padding:12px">No Notes</p>'));
+}
+function renderEditor() {
+  const n = cur(), ed = $("#ed");
+  ed.style.visibility = n ? "" : "hidden";
+  $("#date").textContent = n ? n.date : "";
+  if (!n) return;
+  ed.innerHTML = n.body.split("\n").map((l) => `<div>${l ? Kit.esc(l) : "<br>"}</div>`).join("");
+  ed.classList.toggle("checklist", n.checklist);
+}
+function open(id) { S.opened = id; renderList(); renderEditor(); }
+function pin(n) { n.pinned = !n.pinned; renderList(); }
+function del(n) {
+  if (!n) return;
+  n.deleted = true; S.deleted.push(title(n));
+  if (S.opened === n.id) { const next = shown()[0]; S.opened = next ? next.id : null; renderEditor(); }
+  renderList();
+}
+function duplicate(n) { const c = { ...n, id: "dup" + ++seq, date: "Today 09:00", pinned: false }; S.notes.unshift(c); open(c.id); }
+function newNote() {
+  const n = { id: "new" + ++seq, folder: ["All iCloud", "Recently Deleted"].includes(folder) ? "Notes" : folder, date: "Today 09:00", body: "", pinned: false, checklist: false, deleted: false };
+  S.notes.unshift(n); query = ""; $("#search").value = ""; open(n.id); setTimeout(() => $("#ed").focus(), 0);
+}
+function checklist() { const n = cur(); if (n) { n.checklist = !n.checklist; $("#ed").classList.toggle("checklist", n.checklist); } }
+function fmt(cmd) { if (document.activeElement === $("#ed")) document.execCommand(cmd); }
+$("#ed").addEventListener("input", () => { const n = cur(); if (!n) return; n.body = $("#ed").innerText.replace(/\n$/, ""); n.date = "Today 09:00"; renderList(); });
+$("#search").addEventListener("input", (e) => { query = e.target.value.trim(); renderList(); });
+$("#tb-new").onclick = newNote;
+$("#tb-del").onclick = () => del(cur());
+$("#tb-check").onclick = checklist;
+$("#tb-format").onclick = (e) => { e.stopPropagation(); const r = e.target.getBoundingClientRect(); Kit.menu(formatItems, r.left, r.bottom); };
+const formatItems = [{ t: "Title", k: "⇧⌘T" }, { t: "Heading", k: "⇧⌘H" }, { t: "Body", k: "⇧⌘B" }, "-",
+  { t: "Checklist", k: "⇧⌘L", run: checklist }, { t: "Bulleted List", k: "⇧⌘7" }, "-",
+  { t: "Bold", k: "⌘B", run: () => fmt("bold") }, { t: "Italic", k: "⌘I", run: () => fmt("italic") }, { t: "Underline", k: "⌘U", run: () => fmt("underline") }];
+Kit.app("Notes", $("#notes"), { title: () => (query ? "Search" : folder) });
+Kit.menubar("Notes", {
+  Notes: [{ t: "About Notes" }, { t: "Settings…", k: "⌘," }],
+  File: [{ t: "New Note", k: "⌘N", run: newNote }, { t: "New Folder", k: "⇧⌘N" }, "-", { t: "Pin Note", run: () => cur() && pin(cur()) },
+    { t: "Duplicate Note", run: () => cur() && duplicate(cur()) }, { t: "Close", k: "⌘W" }],
+  Edit: [{ t: "Undo", k: "⌘Z" }, "-", { t: "Delete", run: () => del(cur()) }, { t: "Search", k: "⌥⌘F", run: () => $("#search").focus() }],
+  Format: formatItems,
+  View: [{ t: "Show Folders" }, { t: "Zoom In", k: "⌘+" }],
+  Window: [{ t: "Minimize", k: "⌘M" }],
+});
+renderFolders(); renderList(); renderEditor(); Kit.show();
+</script>
+</body></html>

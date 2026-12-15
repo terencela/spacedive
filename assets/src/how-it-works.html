@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="base.css">
+<style>
+  body { width: 1280px; height: 680px; position: relative; }
+  .head { position: absolute; left: 64px; top: 56px; }
+  .row { position: absolute; left: 64px; top: 188px; width: 1152px; display: grid; grid-template-columns: repeat(5, 1fr); column-gap: 16px; }
+  .vig { height: 150px; border-radius: 16px; background: var(--sky-surface); box-shadow: inset 0 0 0 1px var(--sky-line);
+    position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+  .stop { position: relative; padding-top: 58px; }
+  .stop::before { content: ""; position: absolute; left: 22px; top: 21px; width: 13px; height: 13px; border-radius: 50%;
+    background: var(--node-bg); box-shadow: inset 0 0 0 1.5px var(--on-sky-3); }
+  .stop.on::before { background: linear-gradient(180deg, var(--marker-hi), var(--marker-low));
+    box-shadow: 0 0 0 4px rgba(108,151,255,.16), 0 0 14px rgba(123,92,255,.6); }
+  .stop h2 { font-size: 19px; font-weight: 650; letter-spacing: -0.015em; padding-left: 16px; }
+  .stop p { margin-top: 6px; font-size: 14.5px; line-height: 1.45; color: var(--on-sky-2); padding: 0 12px 0 16px; }
+  .rail { position: absolute; left: 92px; top: 366px; width: 940px; height: 2px;
+    background: linear-gradient(90deg, rgba(108,151,255,.75), rgba(123,92,255,.75)); }
+  svg.loop { position: absolute; inset: 0; pointer-events: none; }
+  .loopcap { position: absolute; font-size: 14px; color: var(--on-sky-2); }
+  .capbg { padding: 0 14px; background: #080b1e; }
+  body.light .capbg { background: #f2f3f8; }
+  .charge { position: absolute; left: 64px; top: 620px; font-size: 14px; color: var(--on-sky-3); }
+
+  /* vignettes */
+  .notch { position: static; height: 32px; font-size: 12.5px; border-radius: 0 0 14px 14px; padding: 0 12px 0 9px; gap: 8px; }
+  .notch .orb { width: 17px; height: 17px; }
+  .vig .edge { position: absolute; left: 0; right: 0; top: 0; height: 1px; background: var(--sky-line); }
+  .vig .top { position: absolute; top: 0; left: 50%; transform: translateX(-50%); }
+  .ax { width: 194px; font-size: 12.5px; line-height: 1; }
+  .ax div { display: flex; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--sky-line); }
+  .ax div:last-child { border: 0; }
+  .ax span { width: 58px; color: var(--on-sky-3); flex: none; }
+  .ways { width: 176px; font-size: 13px; }
+  .ways div { padding: 6px 10px; border-radius: 8px; color: var(--on-sky-2); }
+  .ways div.on { background: var(--chip); color: var(--on-sky); font-weight: 600; box-shadow: inset 0 0 0 1px var(--chip-line); }
+  .mini { position: relative; width: 170px; height: 92px; border-radius: 10px; background: #fff; box-shadow: 0 0 0 1px rgba(20,22,28,.06), 0 10px 24px rgba(5,8,30,.22); }
+  .mini i.l { position: absolute; left: 14px; height: 7px; border-radius: 4px; background: #e7e9ee; }
+  .mini .btn { position: absolute; right: 14px; bottom: 14px; height: 26px; padding: 0 14px; border-radius: 7px; background: var(--blue);
+    color: #fff; font-size: 12.5px; font-weight: 600; display: grid; place-items: center;
+    box-shadow: 0 0 0 4px rgba(47,107,255,.18), 0 0 0 8px rgba(47,107,255,.08); }
+  .ask { position: static; height: 32px; font-size: 12.5px; border-radius: 0 0 14px 14px; padding: 0 12px; gap: 8px; }
+  .ask .k { font-weight: 600; color: #fff; padding: 2px 6px; border-radius: 5px; background: rgba(255,255,255,.14); }
+  .ask .meta { color: rgba(255,255,255,.55); font-weight: 500; }
+  .held { position: absolute; top: 62px; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+  .held .cap { font-size: 15px; font-weight: 600; padding: 7px 14px; border-radius: 9px; color: var(--on-sky);
+    background: var(--chip); box-shadow: inset 0 0 0 1px var(--chip-line), 0 0 18px rgba(108,151,255,.25); }
+  .held small { font-size: 12.5px; color: var(--on-sky-3); }
+  .held .clock { width: 120px; height: 4px; border-radius: 2px; background: var(--sky-line); margin-top: 14px; overflow: hidden; }
+  .held .clock i { display: block; width: 62%; height: 100%; border-radius: 2px; background: linear-gradient(90deg, var(--marker-hi), var(--marker-low)); }
+</style></head>
+<body class="sky">
+  <div class="stars" data-n="60" data-seed="11" data-h="0.45"></div>
+  <div class="head">
+    <h1 class="title display">How it works</h1>
+    <p class="lede">It reads the screen as text, takes the most direct way in, and checks again after every step.</p>
+  </div>
+
+  <div class="rail"></div>
+  <div class="row">
+    <div>
+      <div class="vig"><div class="edge"></div><div class="top"><div class="notch"><span class="orb"></span>Archive Lena's mail<span class="bars"><b style="height:5px"></b><b style="height:11px"></b><b style="height:8px"></b><b style="height:13px"></b></span></div></div><div class="held"><span class="cap">⌃Space</span><small>held while you talk</small></div></div>
+      <div class="stop on"><h2>You say it</h2><p>Hold ⌃Space and talk. Your words show up as you speak.</p></div>
+    </div>
+    <div>
+      <div class="vig"><div class="ax">
+        <div><span>Button</span>Archive</div>
+        <div><span>Text field</span>Search</div>
+        <div><span>Row</span>Lena Brunner, 09:41</div>
+        <div><span>Menu</span>Message</div>
+      </div></div>
+      <div class="stop on"><h2>It reads the screen</h2><p>Button, field and row names, as text. A picture only when it must.</p></div>
+    </div>
+    <div>
+      <div class="vig"><div class="ways">
+        <div class="on">The app's own command</div>
+        <div>A menu item</div>
+        <div>A keyboard shortcut</div>
+        <div>A click</div>
+      </div></div>
+      <div class="stop on"><h2>It picks the way in</h2><p>The most direct one first. A click is the last resort, not the plan.</p></div>
+    </div>
+    <div>
+      <div class="vig"><div class="edge"></div><div class="top"><div class="notch ask">Send to Lena?<span class="meta"><span class="k">⌃Space</span> = yes</span></div></div><div class="held"><span class="clock"><i></i></span><small>No answer in 10 s means no</small></div></div>
+      <div class="stop on"><h2>It asks first</h2><p>Send, delete, pay and post wait for your yes. Silence means no.</p></div>
+    </div>
+    <div>
+      <div class="vig"><div class="mini">
+        <i class="l" style="top:16px; width:120px"></i><i class="l" style="top:30px; width:90px"></i><i class="l" style="top:44px; width:104px"></i>
+        <div class="btn">Archive</div>
+        <i class="arrow" data-size="24" style="left:146px; top:70px"></i>
+      </div></div>
+      <div class="stop on"><h2>It acts</h2><p>Clicks, types, picks menus and presses shortcuts in the app in front.</p></div>
+    </div>
+  </div>
+
+  <svg class="loop" width="1280" height="720" viewBox="0 0 1280 720">
+    <defs>
+      <linearGradient id="lg" x1="1040" y1="0" x2="330" y2="0" gradientUnits="userSpaceOnUse">
+        <stop offset="0" stop-color="#7b5cff" stop-opacity=".9"/><stop offset="1" stop-color="#6c97ff" stop-opacity=".9"/>
+      </linearGradient>
+      <marker id="hd" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M1 1 L8 5 L1 9" fill="none" stroke="#6c97ff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+      </marker>
+    </defs>
+    <path d="M1040 512 C 1040 556, 1010 560, 960 560 L 400 560 C 346 560, 330 552, 330 516" fill="none" stroke="url(#lg)" stroke-width="1.8" stroke-dasharray="1 7" stroke-linecap="round" marker-end="url(#hd)"/>
+  </svg>
+  <div class="loopcap" style="left:0; width:1370px; text-align:center; top:550px"><span class="capbg">Reads the screen again after every step</span></div>
+  <p class="charge">Press ⌃Space or Esc to stop. Move the mouse and you take over.</p>
+  <script src="brand.js"></script>
+</body></html>

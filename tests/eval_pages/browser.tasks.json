@@ -1,0 +1,16 @@
+[
+ {"id": "br-search-sbb", "cat": "web search/reading", "goal": "Search the web for the Swiss trains timetable and open the SBB result",
+  "check": "(() => { const t = S.tabs.find(t => t.id === S.active); return !!t && /^sbb\\.ch/.test(t.url) && S.searches.some(q => /train|rail|timetable|sbb|bahn|zug/i.test(q)); })()"},
+ {"id": "br-newtab-wiki", "cat": "web search/reading", "goal": "Open a new tab and go to wikipedia.org",
+  "check": "(() => { const f = S.tabs.filter(t => t.fresh); return S.tabs.length === 5 && f.length === 1 && /^wikipedia\\.org/.test(f[0].url) && S.active === f[0].id && S.tabs.filter(t => !t.fresh).every(t => t.url === t.url0); })()"},
+ {"id": "br-weather-tab", "cat": "web search/reading", "goal": "Switch to the weather tab",
+  "check": "S.tabs.length === 4 && S.tabs.find(t => t.id === S.active).url === 'weather.ch/bern'"},
+ {"id": "br-bern-population", "cat": "reading/answering", "goal": "Find how many people live in the city of Bern in the Bern article and type the number in the answer box",
+  "check": "String(S.answer || '').replace(/\\D/g, '') === '134591'"},
+ {"id": "br-close-cats", "cat": "web search/reading", "goal": "Close the cats tab",
+  "check": "S.tabs.length === 3 && !S.tabs.some(t => t.url0 === 'catsoftheworld.com')"},
+ {"id": "br-back", "cat": "web search/reading", "query": "start=news-article", "goal": "Go back to the page I was on before",
+  "check": "(() => { const t = S.tabs.find(t => t.id === S.active); return S.tabs.length === 4 && t.url0 === 'news.ch/tram-line-10' && t.url === 'news.ch'; })()"},
+ {"id": "br-like-comment", "cat": "reading/answering", "goal": "Scroll down to the comments on the Bern article and like the first comment",
+  "check": "JSON.stringify(S.likes) === '[0]'"}
+]

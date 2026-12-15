@@ -1,0 +1,16 @@
+{
+ "size": [
+  1280,
+  800
+ ],
+ "crit_center": {
+  "x": 433.0,
+  "y": 472.0
+ },
+ "wednesday_same_time": {
+  "x": 675.0,
+  "y": 472.0
+ },
+ "column_width": 242.0,
+ "hour_height": 64
+}

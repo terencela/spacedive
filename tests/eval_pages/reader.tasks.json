@@ -1,0 +1,8 @@
+[
+ {"id": "rd-invoice-total", "cat": "reading/answering", "goal": "What's the total on the invoice? Type it into the answer field.",
+  "check": "Math.abs(parseFloat(String(S.total).replace(/[^\\d.,]/g, '').replace(/,(?=\\d{3}(\\D|$))/g, '').replace(',', '.')) - 2529.54) < 0.006"},
+ {"id": "rd-ingredients", "cat": "lists from content", "goal": "List the ingredients of the Rösti recipe in the list box, one per line",
+  "check": "(() => { const L = S.ingredients.split('\\n').map(l => l.trim()).filter(Boolean); const at = [/potato/i, /onion/i, /butter/i, /salt/i, /pepper/i].map(r => L.findIndex(l => r.test(l))); return L.length === 5 && at.every(i => i >= 0) && new Set(at).size === 5; })()"},
+ {"id": "rd-most-expensive", "cat": "reading/answering", "goal": "Which line item on the invoice is the most expensive? Pick it in the answers panel.",
+  "check": "S.expensive === 'Website redesign'"}
+]

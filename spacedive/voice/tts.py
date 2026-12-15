@@ -1,0 +1,836 @@
+"""Text to speech: how Spacedive talks back.
+
+Pick the engine with SPACEDIVE_TTS (or TTS_ENGINE; SPACEDIVE_VOICE also works when it names an engine):
+
+  auto        default. ElevenLabs if ELEVENLABS_API_KEY is set, else Kokoro if installed, else Piper if
+              installed, else `say`. Each reply goes to the first of these that speaks its language.
+  say         macOS built-in voices. Free, offline, every language you have a voice for.
+  kokoro      Kokoro-82M (Apache-2.0), on this Mac. English, French, Italian, Spanish, Portuguese, Hindi.
+              No German: German replies use `say` (or Piper). `spacedive voice install kokoro`.
+  piper       Piper (GPL-3.0 program, MIT/CC0 voices), on this Mac. German, French, Italian, English, Spanish.
+              `spacedive voice install piper`.
+  openrouter  Hosted, uses the OpenRouter key you already have. Default model Microsoft MAI-Voice-2.1-Flash,
+              $15 per million characters, native voices for German, French, Italian and 20 more.
+  elevenlabs  Hosted ElevenLabs Flash v2.5, needs ELEVENLABS_API_KEY.
+
+Local mode (SPACEDIVE_LOCAL=1) never uses a hosted engine: replies stay on this Mac.
+Replies are cleaned for the ear (spacedive/voice/speech_text.py) and spoken sentence by sentence: the first sentence
+plays while the next ones are made (`Speaker.say_stream` also takes a reply that is still being written).
+A hosted engine gets SPACEDIVE_TTS_TIMEOUT (4 s); on a timeout or an error it is off for the session and the
+on-device voice takes over (or, with only robotic voices, the caption and a chime). Errors go to the app log.
+Anything that fails falls back to `say`. A basic (robotic) macOS voice stays silent unless SPACEDIVE_TALK=all
+(spacedive/voice/talk.py): the caption shows the reply. Premium/Enhanced macOS voices, Kokoro, Piper and hosted ones speak.
+
+Every synthesized phrase is cached on disk keyed by (engine, voice, language, model, speed, text),
+so repeats ("Done.", "Opening Chrome.") play instantly. `interrupt()` stops a reply (barge-in).
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+import queue
+import re
+import shutil
+import subprocess
+import threading
+import time
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+from typing import Iterable, Iterator
+
+import httpx
+
+from spacedive import applog, config
+from spacedive.voice import speech_text
+
+CACHE_DIR = Path(os.environ.get("SPACEDIVE_TTS_CACHE", Path.home() / ".cache" / "spacedive" / "tts"))
+
+ENGINES = ("say", "kokoro", "piper", "openrouter", "elevenlabs")
+HOSTED = frozenset({"openrouter", "elevenlabs"})
+
+# ------------------------------------------------------------------ settings
+
+KOKORO_DIR = Path(os.environ.get("KOKORO_DIR", config.DATA / "models" / "kokoro"))
+KOKORO_MODEL = "kokoro-v1.0.onnx"
+KOKORO_VOICES_FILE = "voices-v1.0.bin"
+KOKORO_VOICE = os.environ.get("KOKORO_VOICE", "af_heart")  # English voice; others in KOKORO_BY_LANG
+KOKORO_SPEED = float(os.environ.get("KOKORO_SPEED", "1.05"))
+# language → (espeak language for kokoro_onnx, default voice). German is not in Kokoro v1.0.
+KOKORO_BY_LANG = {
+    "fr": ("fr-fr", "ff_siwis"),
+    "it": ("it", "if_sara"),
+    "es": ("es", "ef_dora"),
+    "pt": ("pt-br", "pf_dora"),
+    "hi": ("hi", "hf_alpha"),
+}
+
+PIPER_DIR = Path(os.environ.get("PIPER_DIR", config.DATA / "models" / "piper"))
+PIPER_TOOLS = config.DATA / "tools"  # `spacedive voice install piper` puts the piper program here
+# language → voice file name (rhasspy/piper-voices). Override one with PIPER_VOICE_<LANG>.
+PIPER_BY_LANG = {
+    "de": "de_DE-thorsten-medium",
+    "fr": "fr_FR-siwis-medium",
+    "it": "it_IT-paola-medium",
+    "en": "en_GB-alan-medium",
+    "es": "es_ES-davefx-medium",
+}
+
+ELEVEN_KEY = os.environ.get("ELEVENLABS_API_KEY", "")
+PERSONA = os.environ.get("PERSONA", "plain")  # plain (default) | alfred | cowboy
+# ElevenLabs premade voices: George = warm British narrator (Alfred), Bill = old American male (cowboy)
+_ELEVEN_DEFAULTS = {"alfred": "JBFqnCBsd6RMkjVDRZzb", "cowboy": "pqHfZKP75CvOlQylNhV4", "plain": "JBFqnCBsd6RMkjVDRZzb"}
+ELEVEN_VOICE = os.environ.get("ELEVENLABS_VOICE_ID", _ELEVEN_DEFAULTS.get(PERSONA, _ELEVEN_DEFAULTS["alfred"]))
+ELEVEN_MODEL = os.environ.get("ELEVENLABS_MODEL", "eleven_flash_v2_5")  # multilingual, 32 languages
+ELEVEN_SPEED = os.environ.get("ELEVENLABS_SPEED", "1.1")
+
+OPENROUTER_URL = "https://openrouter.ai/api/v1/audio/speech"
+OPENROUTER_MODEL = os.environ.get("SPACEDIVE_OPENROUTER_TTS_MODEL", "microsoft/mai-voice-2.1-flash")
+_MAI = ":MAI-Voice-2.1-Flash"
+# One native voice per language for the default model (checked against GET /audio/speech/models, 14 Dec 2026).
+OPENROUTER_VOICES = {
+    "microsoft/mai-voice-2.1-flash": {
+        "en": "en-GB-Harry" + _MAI, "de": "de-DE-Klaus" + _MAI, "fr": "fr-FR-Marc" + _MAI, "it": "it-IT-Luca" + _MAI,
+        "es": "es-ES-Marta" + _MAI, "pt": "pt-PT-Rui" + _MAI, "nl": "nl-NL-Sander" + _MAI, "pl": "pl-PL-Grant" + _MAI,
+        "sv": "sv-SE-Grant" + _MAI, "da": "da-DK-Grant" + _MAI, "fi": "fi-FI-Grant" + _MAI, "nb": "nb-NO-Grant" + _MAI,
+        "cs": "cs-CZ-Grant" + _MAI, "hu": "hu-HU-Bence" + _MAI, "ro": "ro-RO-Andrei" + _MAI, "ru": "ru-RU-Lev" + _MAI,
+        "tr": "tr-TR-Aydin" + _MAI, "hi": "hi-IN-Arjun" + _MAI, "id": "id-ID-Grant" + _MAI, "ko": "ko-KR-Junho" + _MAI,
+        "th": "th-TH-Krit" + _MAI, "vi": "vi-VN-Grant" + _MAI, "zh": "zh-CN-Wei" + _MAI,
+    },
+    "x-ai/grok-voice-tts-1.0": {"*": "rex"},  # one voice, detects the language itself
+    "elevenlabs/eleven-flash-v2.5": {"*": "george"},
+    "deepgram/aura-2": {"en": "aura-2-arcas-en", "de": "aura-2-julius-de", "fr": "aura-2-hector-fr", "it": "aura-2-cesare-it",
+                        "es": "aura-2-alvaro-es", "nl": "aura-2-sander-nl"},
+    "hexgrad/kokoro-82m": {"en": "bm_george", "fr": "ff_siwis", "it": "im_nicola", "es": "em_alex", "pt": "pm_alex", "hi": "hm_omega"},
+}
+
+# Phrases worth having on disk before the first command (hosted engines only; they cost a request).
+PREWARM = ["At your service, sir.", "Ready when you are, sir.", "Done, sir.", "Very good, sir.", "As you wish.", "Quite so.",
+           "I'm afraid I didn't quite catch that, sir.", "Beg your pardon, sir?", "Ready.", "Done.", "Bye.", "Not sure what you meant.", "That failed.",
+           "I don't see that app.", "Louder.", "Quieter.", "Muted.", "Unmuted.",
+           "Screenshot saved to the desktop.", "Opening Google Chrome.", "Opening Cursor.",
+           "Opening youtube.", "Opening Finder.", "Close tab or window.", "Copy.", "Paste.",
+           "Undo.", "Select all.", "Enter.", "Reload.", "New tab.", "Locking."]
+
+# What `spacedive voice` shows. Prices from the official pages, latency measured on an M4 Pro, 14 Dec 2026
+# (see docs/round3/voice.md for the sources and the method).
+ENGINE_INFO = {
+    "say": {"where": "this Mac (built in)", "price": "free", "languages": "every language you have a macOS voice for",
+            "latency": "speaks live, no file (0.4-0.75 s to render a whole reply)", "size": "built in"},
+    "kokoro": {"where": "this Mac, open source (Apache-2.0)", "price": "free", "languages": "en fr it es pt hi (no German)",
+               "latency": "0.3-0.6 s per short sentence, 0.9-1.2 s for the first", "size": "354 MB"},
+    "piper": {"where": "this Mac, open source (GPL-3.0 program, MIT/CC0 voices)", "price": "free",
+              "languages": "de fr it en es (one voice file each)", "latency": "0.3 s per short sentence", "size": "60 MB + 63 MB per language"},
+    "openrouter": {"where": "hosted, your OpenRouter key", "price": "$15 per 1M characters (about 45 cents per 1000 short replies)",
+                   "languages": "23 incl. de fr it", "latency": "0.35 s to first audio, 0.5 s for a whole reply", "size": "none"},
+    "elevenlabs": {"where": "hosted, ELEVENLABS_API_KEY", "price": "$40 per 1M characters (Flash v2.5)",
+                   "languages": "32 incl. de fr it", "latency": "0.2 s to first audio (via OpenRouter)", "size": "none"},
+}
+
+_kokoro = None
+_kokoro_lock = threading.Lock()
+
+# ------------------------------------------------------------------ language
+
+
+def norm_lang(code: str | None) -> str | None:
+    """'de-CH' / 'de_DE' / 'German' → 'de'. None stays None."""
+    if not code:
+        return None
+    c = code.strip().lower().replace("_", "-")
+    names = {"german": "de", "deutsch": "de", "english": "en", "french": "fr", "français": "fr", "italian": "it",
+             "italiano": "it", "spanish": "es", "portuguese": "pt"}
+    if c in names:
+        return names[c]
+    c = c.split("-")[0]
+    return {"nb": "nb", "no": "nb"}.get(c, c) if re.fullmatch(r"[a-z]{2,3}", c) else None
+
+
+GERMAN = re.compile(r"[äöüÄÖÜ]|\b(ich|du|ist|nicht|und|der|die|das|ein|eine|habe|läuft|fertig|gemerkt|klicke|auf|mit|für|im)\b", re.I)
+
+
+def is_german(text: str) -> bool:
+    return len(GERMAN.findall(text)) >= 2 or bool(re.search(r"[äöüÄÖÜ]", text))
+
+
+# Small words that mark French, Italian or Spanish (spacedive.lang only tells German from English).
+_ROMANCE = {
+    "fr": {"je", "j", "tu", "il", "elle", "nous", "vous", "le", "la", "les", "un", "une", "des", "du", "est", "et", "c", "ce",
+           "l", "ai", "pas", "pour", "avec", "sur", "dans", "qui", "que", "oui", "voilà", "fichier", "ouvert", "fait"},
+    "it": {"io", "il", "lo", "la", "gli", "le", "un", "una", "è", "e", "di", "del", "della", "che", "non", "per", "con", "ho",
+           "ha", "sono", "l", "fatto", "aperto", "pronto", "salvato", "sì"},
+    "es": {"yo", "el", "la", "los", "las", "un", "una", "es", "está", "y", "de", "del", "que", "no", "para", "con", "he",
+           "ha", "lo", "listo", "abierto", "guardado", "sí", "hecho"},
+}
+_ROMANCE_WORD = re.compile(r"[a-zàâçéèêëîïôûùüÿñæœìòóúí]+", re.I)
+
+
+def romance_of(text: str) -> str | None:
+    """'fr', 'it' or 'es' when at least two small words clearly point to one of them, else None."""
+    words = [w.lower() for w in _ROMANCE_WORD.findall(text)]
+    scores = {code: sum(w in vocab for w in words) for code, vocab in _ROMANCE.items()}
+    best = max(scores, key=scores.get)
+    ranked = sorted(scores.values(), reverse=True)
+    return best if ranked[0] >= 2 and ranked[0] > ranked[1] else None
+
+
+def language_of(text: str, lang: str | None = None) -> str:
+    """The language a reply is spoken in: the one given, else what the text looks like, else English.
+
+    Text with no clear signal ("Opening Safari.", "Done.") is the fixed English wording in main.py, so it stays
+    English. A third language set for the session (e.g. French) is used for such text too.
+    """
+    code = norm_lang(lang)
+    if code:
+        return code
+    try:
+        from spacedive import lang as jlang
+
+        code = norm_lang(jlang.detect(text)) or romance_of(text)
+        if code:
+            return code
+        cur = norm_lang(jlang.current())
+        if cur and cur not in ("de", "en"):
+            return cur
+    except Exception:  # noqa: BLE001
+        pass
+    return "de" if is_german(text) else "en"
+
+
+# ------------------------------------------------------------------ macOS say voices
+
+_NOVELTY = {"Albert", "Bad News", "Bahh", "Bells", "Boing", "Bubbles", "Cellos", "Wobble", "Fred", "Good News", "Jester",
+            "Junior", "Kathy", "Organ", "Superstar", "Ralph", "Trinoids", "Whisper", "Zarvox"}
+_SAY_LINE = re.compile(r"^(?P<name>.+?)\s+(?P<loc>[a-z]{2,3}_[A-Za-z0-9]{2,4})\s+#")
+# Usual good voices per language that ship with macOS (ranked after Premium/Enhanced downloads).
+_SAY_PREFERRED = {"en": ("Daniel",), "de": ("Anna",), "fr": ("Thomas", "Jacques"), "it": ("Alice",), "es": ("Mónica",),
+                  "pt": ("Joana", "Luciana"), "nl": ("Xander", "Ellen")}
+# Preferred region per language (Swiss German first, then Germany; British English first).
+_SAY_REGION = {"en": ("en_GB", "en_IE"), "de": ("de_CH", "de_DE"), "fr": ("fr_CH", "fr_FR"), "it": ("it_CH", "it_IT"),
+               "es": ("es_ES",), "pt": ("pt_PT", "pt_BR")}
+
+
+@lru_cache(maxsize=1)
+def say_voices() -> tuple[tuple[str, str], ...]:
+    """(name, locale) of every installed macOS voice."""
+    try:
+        out = subprocess.run(["say", "-v", "?"], capture_output=True, text=True, timeout=5).stdout
+    except Exception:  # noqa: BLE001
+        return ()
+    found = []
+    for line in out.splitlines():
+        m = _SAY_LINE.match(line)
+        if m:
+            found.append((m.group("name").strip(), m.group("loc")))
+    return tuple(found)
+
+
+def say_voice_for_lang(lang: str) -> str | None:
+    """Best installed voice for a language: Premium > Enhanced > the usual one > any other. None when there is none."""
+    env = os.environ.get(f"TTS_VOICE_{lang.upper()}") or (os.environ.get("TTS_VOICE") if lang == "en" else None)
+    if env:
+        return env
+    regions = _SAY_REGION.get(lang, ())
+    ranked = []
+    for name, loc in say_voices():
+        if not loc.lower().startswith(lang + "_") or name in _NOVELTY or "(" in name and "(Premium)" not in name and "(Enhanced)" not in name:
+            continue
+        preferred = _SAY_PREFERRED.get(lang, ())
+        short = name.split(" (")[0]
+        base = 0 if "(Premium)" in name else 2 if "(Enhanced)" in name else 4 if short in preferred else 6
+        region = regions.index(loc) if loc in regions else len(regions)
+        order = preferred.index(short) if short in preferred else len(preferred)
+        ranked.append((base, region, order, name))
+    return sorted(ranked)[0][3] if ranked else None
+
+
+def best_say_voice() -> str:
+    """English voice for `say` (kept for callers that print it)."""
+    return say_voice_for_lang("en") or config.TTS_VOICE
+
+
+def best_german_voice() -> str:
+    return say_voice_for_lang("de") or "Anna"
+
+
+def say_voice_for(text: str, lang: str | None = None) -> str:
+    return say_voice_for_lang(language_of(text, lang)) or best_say_voice()
+
+
+# ------------------------------------------------------------------ engine availability
+
+
+def kokoro_available() -> bool:
+    try:
+        import kokoro_onnx  # noqa: F401
+    except ImportError:
+        return False
+    return (KOKORO_DIR / KOKORO_MODEL).exists() and (KOKORO_DIR / KOKORO_VOICES_FILE).exists()
+
+
+def piper_bin() -> str | None:
+    for cand in (os.environ.get("PIPER_BIN"), str(PIPER_TOOLS / "bin" / "piper")):
+        if cand and Path(cand).is_file() and os.access(cand, os.X_OK):
+            return cand
+    return shutil.which("piper")
+
+
+def piper_voice(lang: str) -> Path | None:
+    name = os.environ.get(f"PIPER_VOICE_{lang.upper()}") or PIPER_BY_LANG.get(lang)
+    if not name:
+        return None
+    p = Path(name) if name.endswith(".onnx") else PIPER_DIR / f"{name}.onnx"
+    return p if p.exists() and Path(str(p) + ".json").exists() else None
+
+
+def piper_languages() -> list[str]:
+    langs = {lang for lang in PIPER_BY_LANG if piper_voice(lang)}
+    langs |= {k[len("PIPER_VOICE_"):].lower() for k in os.environ if k.startswith("PIPER_VOICE_") and piper_voice(k[len("PIPER_VOICE_"):].lower())}
+    return sorted(langs)
+
+
+def piper_available() -> bool:
+    return piper_bin() is not None and bool(piper_languages())
+
+
+def openrouter_key() -> str:
+    return os.environ.get("OPENROUTER_API_KEY", "")
+
+
+def _local() -> bool:
+    from spacedive import local
+
+    return local.enabled()
+
+
+def available(engine: str) -> tuple[bool, str]:
+    """(usable now, reason in plain words)."""
+    if engine == "say":
+        return (shutil.which("say") is not None, "ready" if shutil.which("say") else "say not found (not a Mac?)")
+    if engine in HOSTED and _local():
+        return False, "off in local mode (replies stay on this Mac)"
+    if engine == "kokoro":
+        return (True, "ready") if kokoro_available() else (False, "not installed: spacedive voice install kokoro")
+    if engine == "piper":
+        if piper_bin() is None:
+            return False, "not installed: spacedive voice install piper"
+        langs = piper_languages()
+        return (True, "ready: " + " ".join(langs)) if langs else (False, "no voice files: spacedive voice install piper")
+    if engine == "openrouter":
+        return (True, "ready (" + OPENROUTER_MODEL + ")") if openrouter_key() else (False, "needs OPENROUTER_API_KEY")
+    if engine == "elevenlabs":
+        return (True, "ready") if ELEVEN_KEY else (False, "needs ELEVENLABS_API_KEY")
+    return False, "unknown engine"
+
+
+def supports(engine: str, lang: str) -> bool:
+    """Can this engine speak this language well (native voice, not an accent)?"""
+    if engine == "say":
+        return True  # last resort: speaks every reply, with the language's voice when there is one
+    if engine == "kokoro":
+        return lang == "en" or lang in KOKORO_BY_LANG
+    if engine == "piper":
+        return piper_voice(lang) is not None
+    if engine == "openrouter":
+        voices = OPENROUTER_VOICES.get(OPENROUTER_MODEL)
+        return voices is None or "*" in voices or lang in voices or bool(os.environ.get("SPACEDIVE_OPENROUTER_VOICE"))
+    if engine == "elevenlabs":
+        return True  # Flash v2.5 is multilingual
+    return False
+
+
+def configured() -> str:
+    """The engine name the user set, or 'auto'."""
+    for name in ("SPACEDIVE_TTS", "AUTODO_TTS", "SPACEDIVE_TTS", "TTS_ENGINE"):
+        v = os.environ.get(name, "").strip().lower()
+        if v in ENGINES or v == "auto":
+            return v
+    for name in ("SPACEDIVE_VOICE", "AUTODO_VOICE", "SPACEDIVE_VOICE"):  # these are on/off, but accept an engine name too
+        v = os.environ.get(name, "").strip().lower()
+        if v in ENGINES:
+            return v
+    return "auto"
+
+
+def chain(engine: str | None = None) -> list[str]:
+    """Engines to try for a reply, best first. Always ends with `say`."""
+    e = (engine or configured()).strip().lower()
+    local = _local()
+    out: list[str] = []
+    if e == "auto":
+        if not local and ELEVEN_KEY:
+            out.append("elevenlabs")
+        if kokoro_available():
+            out.append("kokoro")
+        if piper_available():
+            out.append("piper")
+    elif e in ENGINES and e != "say":
+        if e in HOSTED and local:
+            pass  # local mode: the reply is made on this Mac
+        elif available(e)[0]:
+            out.append(e)
+        else:
+            print(f"  (tts: {e} {available(e)[1]}; using say)")
+    out.append("say")
+    return out
+
+
+def pick(lang: str, engines: list[str]) -> str:
+    return next(e for e in engines if supports(e, lang))
+
+
+# ------------------------------------------------------------------ synthesis (to a file, no playback)
+
+
+def kokoro_model():
+    global _kokoro
+    with _kokoro_lock:
+        if _kokoro is None:
+            from kokoro_onnx import Kokoro
+
+            _kokoro = Kokoro(str(KOKORO_DIR / KOKORO_MODEL), str(KOKORO_DIR / KOKORO_VOICES_FILE))
+        return _kokoro
+
+
+def kokoro_voice(lang: str) -> tuple[str, str]:
+    """(espeak language, voice) for Kokoro."""
+    if lang == "en":
+        v = KOKORO_VOICE
+        return ("en-gb" if v.startswith("b") else "en-us"), v
+    espeak, voice = KOKORO_BY_LANG[lang]
+    return espeak, os.environ.get(f"KOKORO_VOICE_{lang.upper()}", voice)
+
+
+def kokoro_synthesize(text: str, path: Path, speed: float = KOKORO_SPEED, lang: str = "en") -> Path | None:
+    """Kokoro-82M (Apache-2.0) on CPU: about 5x faster than real time on Apple Silicon, nothing leaves the Mac."""
+    try:
+        import soundfile as sf
+
+        espeak, voice = kokoro_voice(lang)
+        k = kokoro_model()
+        with _kokoro_lock:
+            samples, rate = k.create(text, voice=voice, speed=speed, lang=espeak)
+        tmp = path.with_suffix(".part.wav")
+        sf.write(str(tmp), samples, rate)
+        tmp.replace(path)
+        return path
+    except Exception as e:  # noqa: BLE001
+        print(f"  (tts: kokoro failed, using say: {e})")
+        return None
+
+
+def piper_synthesize(text: str, path: Path, lang: str) -> Path | None:
+    exe, model = piper_bin(), piper_voice(lang)
+    if not exe or not model:
+        return None
+    tmp = path.with_suffix(".part.wav")
+    try:
+        r = subprocess.run([exe, "-m", str(model), "-f", str(tmp), "--", text], capture_output=True, text=True, timeout=20)
+        if r.returncode or not tmp.exists() or tmp.stat().st_size == 0:
+            print(f"  (tts: piper failed, using say: {(r.stderr or '').strip()[-200:]})")
+            return None
+        tmp.replace(path)
+        return path
+    except Exception as e:  # noqa: BLE001
+        print(f"  (tts: piper failed, using say: {e})")
+        return None
+
+
+def say_synthesize(text: str, path: Path, voice: str, rate: int) -> Path | None:
+    try:
+        subprocess.run(["say", "-v", voice, "-r", str(rate), "-o", str(path), text], check=True, capture_output=True, timeout=30)
+        return path if path.exists() and path.stat().st_size > 0 else None
+    except Exception as e:  # noqa: BLE001
+        print(f"  (tts: say failed: {e})")
+        return None
+
+
+# ------------------------------------------------------------------ speaker
+
+# A hosted voice gets this long (connect + whole sentence) before the on-device voice takes over for the session.
+CLOUD_TIMEOUT = float(os.environ.get("SPACEDIVE_TTS_TIMEOUT", "4.0"))
+# How long the player waits for the next sentence (the reply may still be being written).
+NEXT_SENTENCE_WAIT = float(os.environ.get("SPACEDIVE_TTS_NEXT_WAIT", "30"))
+_END = object()
+
+
+@dataclass
+class Clip:
+    """One sentence ready to play: a file (afplay) or live text for `say`."""
+
+    engine: str
+    path: Path | None
+    voice: str
+    text: str
+
+
+class Speaker:
+    def __init__(self, enabled: bool = True, engine: str | None = None) -> None:
+        self.enabled = enabled
+        self.engines = chain(engine)
+        self.engine = self.engines[0]
+        self.voice = self.voice_for(self.engine, "en")
+        self.rate = config.TTS_RATE
+        self.proc: subprocess.Popen | None = None
+        self.last_engine = self.engine
+        self.http = httpx.Client(timeout=httpx.Timeout(CLOUD_TIMEOUT))
+        self.failed: set[str] = set()  # hosted engines that timed out or failed: not tried again this session
+        self.first_sound_s: float | None = None  # reply → first sound started, last reply (seconds)
+        self._errors: dict[str, BaseException] = {}
+        self._gen = 0  # bumped by interrupt(): a running reply stops at its next step
+        self._pipe: threading.Thread | None = None
+        self._pipe_gen = -1
+        self._lock = threading.Lock()
+        self.level_sink = None  # optional callback(0..1): the reply's level while it plays (buddy), ~30 Hz
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        if self.enabled and self.engine in HOSTED:
+            threading.Thread(target=self._prewarm, daemon=True).start()
+        if self.enabled and "kokoro" in self.engines:
+            threading.Thread(target=self._warm_kokoro, daemon=True).start()
+
+    # ------------------------------------------------------------ public
+
+    def say(self, text: str, wait: bool = False, lang: str | None = None, kind: str = "answer") -> float:
+        """Speak asynchronously in the reply's language. Returns an estimated duration in seconds, 0.0 when silent.
+
+        kind: answer | fail | ask | action | chatter; spacedive.voice.talk decides what is spoken. A reply that would go to
+        a basic (robotic) macOS voice stays silent unless SPACEDIVE_TALK=all: the caption shows it instead.
+        The text is cleaned for the ear first (no markdown, links, emoji, code or long IDs; units spelled out), then
+        spoken sentence by sentence: the first sentence plays while the next ones are made.
+        """
+        from spacedive.voice import talk
+
+        if not text or not self.enabled or not talk.allowed(kind):
+            return 0.0
+        start = self._gen  # an interrupt() while the first sentence is being made cancels this reply
+        code = language_of(text, lang)
+        spoken = speech_text.clean(text, code)
+        if not spoken:
+            return 0.0
+        parts = speech_text.sentences(spoken)
+        return self._speak(parts[0], parts[1:], code, wait, whole=spoken, start=start)
+
+    speak = say
+
+    def say_stream(self, deltas: Iterable[str], wait: bool = False, lang: str | None = None, kind: str = "answer") -> float:
+        """Speak a reply that is still being written (model tokens): the first sentence starts as soon as it is
+        complete, the rest follows as it arrives. Returns the estimated length of the first sentence, 0.0 when silent."""
+        from spacedive.voice import talk
+
+        if not self.enabled or not talk.allowed(kind):
+            return 0.0
+        start = self._gen
+        it = iter(deltas)
+        raw = ""
+        for d in it:  # read until the first sentence is complete (its language decides the voice)
+            raw += d or ""
+            if speech_text._split(raw.replace("```", "") if raw.count("```") % 2 == 0 else "")[0]:
+                break
+        st = speech_text.SentenceStream(language_of(raw, lang) if raw.strip() else (norm_lang(lang) or "en"))
+        first = st.feed(raw)
+        while not first:  # the first sentence cleaned to nothing ("👍.", a code block): read on, never drop the rest
+            d = next(it, None)
+            if d is None:
+                break
+            first = st.feed(d)
+
+        def rest() -> Iterator[str]:
+            yield from first[1:]
+            for d in it:
+                yield from st.feed(d)
+            yield from st.close()
+
+        if not first:
+            first = st.close()
+            if not first:
+                return 0.0
+            return self._speak(first[0], first[1:], st.lang, wait, whole=None, start=start)
+        return self._speak(first[0], rest(), st.lang, wait, whole=None, start=start)
+
+    def render(self, text: str, lang: str, to_file: bool = False) -> tuple[str, Path | None]:
+        """Make the audio for one sentence. Returns (engine used, file) — file None means "speak live with say".
+
+        A hosted engine that times out (CLOUD_TIMEOUT) or fails is marked failed for this session and the next
+        engine (on-device) is used. to_file=True also renders `say` to a file (for `spacedive voice test --out`).
+        """
+        for engine in self.engines:
+            if engine in self.failed or not supports(engine, lang):
+                continue
+            if engine == "say":
+                if not to_file:
+                    return "say", None
+                p = self._key(text, "say", lang).with_suffix(".aiff")
+                return "say", say_synthesize(text, p, self.voice_for("say", lang), self.rate)
+            p = self._cached(text, engine, lang)
+            if p is None:
+                p = self._synth_bounded(text, engine, lang)
+            if p is not None:
+                return engine, p
+        return "say", None
+
+    @property
+    def _play_lock(self) -> threading.Lock:
+        """Guards (generation, current process): interrupt() and starting a sentence never interleave."""
+        lk = self.__dict__.get("_play_lock_")
+        return lk if lk is not None else self.__dict__.setdefault("_play_lock_", threading.Lock())
+
+    def interrupt(self) -> None:
+        with self._play_lock:
+            self._gen += 1
+            proc = self.proc
+        if proc and proc.poll() is None:
+            proc.terminate()
+
+    def speaking(self) -> bool:
+        if self.proc and self.proc.poll() is None:
+            return True
+        return bool(self._pipe and self._pipe.is_alive() and self._pipe_gen == self._gen)
+
+    def voice_for(self, engine: str, lang: str) -> str:
+        if engine == "say":
+            return say_voice_for_lang(lang) or best_say_voice()
+        if engine == "kokoro":
+            return kokoro_voice(lang)[1] if supports("kokoro", lang) else KOKORO_VOICE
+        if engine == "piper":
+            v = piper_voice(lang)
+            return v.stem if v else ""
+        if engine == "openrouter":
+            if os.environ.get("SPACEDIVE_OPENROUTER_VOICE"):
+                return os.environ["SPACEDIVE_OPENROUTER_VOICE"]
+            voices = OPENROUTER_VOICES.get(OPENROUTER_MODEL, {})
+            return voices.get(lang) or voices.get("*") or voices.get("en", "")
+        if engine == "elevenlabs":
+            return ELEVEN_VOICE
+        return ""
+
+    # ------------------------------------------------------------ sentence pipeline
+
+    def clip(self, text: str, lang: str) -> Clip | None:
+        """One sentence ready to play, or None when only a robotic voice is left (the caption shows it)."""
+        from spacedive.voice import talk
+
+        engine, path = self.render(text, lang)
+        if path is not None:
+            return Clip(engine, path, "", text)
+        voice = say_voice_for(text, lang)
+        if talk.mode() != "all" and not talk.say_voice_ok(voice):
+            return None
+        return Clip("say", None, voice, text)
+
+    def _play(self, c: Clip, gen: int | None = None) -> bool:
+        """Start one sentence. With `gen`: only if no interrupt() came since (checked and started under one lock,
+        so a barge-in can never slip between the check and the new afplay/say). False when it did not start."""
+        with self._play_lock:
+            if gen is not None and gen != self._gen:
+                return False
+            if c.path is not None:
+                proc = subprocess.Popen(["afplay", str(c.path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            else:
+                proc = subprocess.Popen(["say", "-v", c.voice, "-r", str(self.rate), c.text],
+                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.proc = proc
+        self.last_engine = c.engine
+        if self.level_sink is not None:  # the buddy moves with each sentence while it plays
+            from spacedive.pointer.level import follow_playback
+
+            follow_playback(proc, c.path, self.level_sink)
+        return True
+
+    def _speak(self, first: str, rest: list[str] | Iterator[str], lang: str, wait: bool, whole: str | None,
+               start: int | None = None) -> float:
+        t0 = time.perf_counter()
+        c = self.clip(first, lang)
+        if c is None:
+            return 0.0  # never a robotic voice: the caller shows the caption and plays the chime
+        with self._play_lock:
+            if start is not None and self._gen != start:
+                return 0.0  # interrupted (barge-in, talk key) while the first sentence was being made: stay quiet
+            self._gen += 1  # stop the previous reply
+            gen, old = self._gen, self.proc
+        if old is not None and old.poll() is None:
+            old.terminate()
+        if c.path is None and whole is not None:
+            c = Clip("say", None, c.voice, whole)  # `say` speaks as it goes: one process for the whole reply
+            rest = []
+        if not self._play(c, gen):
+            return 0.0
+        self.first_sound_s = time.perf_counter() - t0
+        applog.info("tts", f"first sound after {self.first_sound_s:.2f} s ({c.engine})")
+        est = 0.25 + len((whole or first).split()) * 60.0 / self.rate
+        if not isinstance(rest, list) or rest:
+            self._pipe_gen = gen
+            self._pipe = threading.Thread(target=self._pipeline, args=(gen, iter(rest), lang), daemon=True,
+                                          name="tts-pipeline")
+            self._pipe.start()
+        if wait:
+            if self._pipe is not None and self._pipe_gen == gen:
+                self._pipe.join()
+            if self.proc is not None and self._gen == gen:
+                self.proc.wait()
+        return est
+
+    def _pipeline(self, gen: int, rest: Iterator[str], lang: str) -> None:
+        """Make the next sentences while the current one plays; play each as soon as the previous one ends."""
+        q: queue.Queue = queue.Queue()
+
+        def make() -> None:
+            try:
+                for s in rest:
+                    if self._gen != gen:
+                        break
+                    q.put(self.clip(s, lang))
+            except Exception as e:  # noqa: BLE001  (a broken token stream must not leave the player waiting)
+                applog.error("tts", "reply stream broke off", e)
+            q.put(_END)
+
+        threading.Thread(target=make, daemon=True, name="tts-make").start()
+        while True:
+            try:
+                nxt = q.get(timeout=NEXT_SENTENCE_WAIT)
+            except queue.Empty:
+                applog.warn("tts", f"next sentence not ready after {NEXT_SENTENCE_WAIT:g} s; stopped")
+                return
+            if nxt is _END or self._gen != gen:
+                return
+            if nxt is None:
+                continue
+            self._wait_playing(gen)
+            if not self._play(nxt, gen):
+                return
+
+    def _wait_playing(self, gen: int) -> None:
+        while self.proc is not None and self.proc.poll() is None and self._gen == gen:
+            time.sleep(0.02)
+
+    # ------------------------------------------------------------ cache / synth
+
+    def _key(self, text: str, engine: str | None = None, lang: str = "en") -> Path:
+        engine = engine or self.engine
+        model = {"elevenlabs": ELEVEN_MODEL, "openrouter": OPENROUTER_MODEL}.get(engine, "")
+        speed = {"elevenlabs": ELEVEN_SPEED, "kokoro": str(KOKORO_SPEED)}.get(engine, "")
+        h = hashlib.sha1(f"{engine}|{self.voice_for(engine, lang)}|{lang}|{model}|{speed}|{text}".encode()).hexdigest()[:20]
+        ext = ".wav" if engine in ("kokoro", "piper") else ".mp3"
+        return CACHE_DIR / f"{h}{ext}"
+
+    def _cached(self, text: str, engine: str | None = None, lang: str = "en") -> Path | None:
+        p = self._key(text, engine, lang)
+        return p if p.exists() and p.stat().st_size > 0 else None
+
+    def _synth_bounded(self, text: str, engine: str, lang: str) -> Path | None:
+        """Synthesize; a hosted engine runs in its own thread with a hard CLOUD_TIMEOUT (DNS hangs included).
+        On a timeout or an error the engine is marked failed for the session. Never hangs."""
+        if engine not in HOSTED:
+            return self._synthesize(text, engine, lang)
+        box: list[Path | None] = []
+        t = threading.Thread(target=lambda: box.append(self._synthesize(text, engine, lang)), daemon=True,
+                             name=f"tts-{engine}")
+        t.start()
+        t.join(CLOUD_TIMEOUT + 0.25)
+        if t.is_alive():
+            self.mark_failed(engine, f"timed out after {CLOUD_TIMEOUT:g} s",
+                             TimeoutError(f"no audio within {CLOUD_TIMEOUT:g} s"))
+            return None
+        p = box[0] if box else None
+        if p is None:
+            self.mark_failed(engine, "failed", self._errors.pop(engine, None))
+        return p
+
+    def mark_failed(self, engine: str, why: str, exc: BaseException | None = None) -> None:
+        """Stop using a hosted engine for the rest of the session; the on-device voice (or caption + chime) takes over."""
+        with self._lock:
+            if engine in self.failed:
+                return
+            self.failed.add(engine)
+        nxt = next((e for e in self.engines if e not in self.failed), "say")
+        applog.error("tts", f"{engine} {why}; using {nxt} for this session", exc)
+        print(f"  (tts: {engine} {why}; using {nxt} for this session)")
+
+    def _synthesize(self, text: str, engine: str | None = None, lang: str = "en") -> Path | None:
+        engine = engine or self.engine
+        p = self._key(text, engine, lang)
+        if engine == "kokoro":
+            return kokoro_synthesize(text, p, lang=lang)
+        if engine == "piper":
+            return piper_synthesize(text, p, lang)
+        if engine == "openrouter":
+            return self._http_audio(p, OPENROUTER_URL, {"Authorization": f"Bearer {openrouter_key()}"},
+                                    {"model": OPENROUTER_MODEL, "input": text, "voice": self.voice_for("openrouter", lang),
+                                     "response_format": "mp3"}, None, "openrouter")
+        if engine == "elevenlabs":
+            body = {"text": text, "model_id": ELEVEN_MODEL,
+                    "voice_settings": {"stability": 0.5, "similarity_boost": 0.8, "speed": float(ELEVEN_SPEED)}}
+            if "v2_5" in ELEVEN_MODEL:
+                body["language_code"] = lang  # Flash/Turbo v2.5 take a language hint
+            # Streaming endpoint: bytes arrive while Flash is still making them, so a short sentence is complete
+            # soon after the first byte.
+            return self._http_audio(p, f"https://api.elevenlabs.io/v1/text-to-speech/{ELEVEN_VOICE}/stream",
+                                    {"xi-api-key": ELEVEN_KEY}, body, {"output_format": "mp3_22050_32"}, "elevenlabs",
+                                    stream=True)
+        return None
+
+    def _http_audio(self, p: Path, url: str, headers: dict, body: dict, params: dict | None, name: str,
+                    stream: bool = False) -> Path | None:
+        if _local():
+            return None  # never reached through chain(); a second lock on the door
+        tmp = p.with_suffix(".part")
+        deadline = time.monotonic() + CLOUD_TIMEOUT
+        try:
+            if stream:
+                with self.http.stream("POST", url, headers=headers, params=params, json=body) as r:
+                    r.raise_for_status()
+                    with tmp.open("wb") as f:
+                        for chunk in r.iter_bytes():
+                            f.write(chunk)
+                            if time.monotonic() > deadline:
+                                raise TimeoutError(f"audio not complete within {CLOUD_TIMEOUT:g} s")
+                if tmp.stat().st_size == 0:
+                    raise ValueError("empty audio")
+            else:
+                r = self.http.post(url, headers=headers, params=params, json=body)
+                r.raise_for_status()
+                if not r.content:
+                    raise ValueError("empty audio")
+                tmp.write_bytes(r.content)
+            tmp.replace(p)
+            return p
+        except Exception as e:  # noqa: BLE001
+            tmp.unlink(missing_ok=True)
+            self._errors[name] = e
+            print(f"  (tts: {name} failed: {applog.redact(str(e))[:160]})")
+            return None
+
+    def _prewarm(self) -> None:
+        """Cache the common phrases. Stops at the first failure (a reply marks the engine failed, not the warm-up)."""
+        for phrase in PREWARM:
+            if self.engine in self.failed:
+                return
+            if self._cached(phrase, self.engine, "en") is None and self._synthesize(phrase, self.engine, "en") is None:
+                self._errors.pop(self.engine, None)
+                return
+
+    def _warm_kokoro(self) -> None:
+        """Load the model and run one tiny synthesis, so the first real reply is not the slow one (~0.9 s → ~0.4 s)."""
+        try:
+            k = kokoro_model()
+            with _kokoro_lock:
+                k.create("Ready.", voice=kokoro_voice("en")[1], speed=KOKORO_SPEED, lang=kokoro_voice("en")[0])
+        except Exception:  # noqa: BLE001
+            pass
+
+
+_default: Speaker | None = None
+
+
+def speak(text: str, lang: str | None = None, wait: bool = False, kind: str = "answer") -> float:
+    """Say `text` in `lang` (or the language it is written in) with the configured engine."""
+    global _default
+    if _default is None:
+        _default = Speaker()
+    return _default.say(text, wait=wait, lang=lang, kind=kind)
+
+
+def timed_render(speaker: Speaker, text: str, lang: str) -> tuple[str, Path | None, float]:
+    """(engine, file, seconds) for one reply rendered to a file. Used by `spacedive voice test`."""
+    t0 = time.perf_counter()
+    engine, path = speaker.render(text, lang, to_file=True)
+    return engine, path, time.perf_counter() - t0

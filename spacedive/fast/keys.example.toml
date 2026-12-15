@@ -1,0 +1,27 @@
+# Your own words for keys. Copy to keys.toml in the Spacedive data folder
+# (~/Library/Application Support/Spacedive/keys.toml for the app), or point
+# SPACEDIVE_KEYS_FILE at it. Saved changes apply within a second.
+#
+# Keys: up down left right space enter escape tab backspace delete page_up page_down
+# home end f1..f12, one letter or digit (US key position), or a combo like "cmd+z".
+
+[words]          # everywhere
+fire = "space"
+feuer = "space"
+shoot = "space"
+
+[apps."Chrome"]  # only while an app whose name contains "chrome" is in front
+pause = "p"
+
+[apps."Minecraft"]
+up = "w"
+down = "s"
+left = "a"
+right = "d"
+jump = "space"
+inventory = "e"
+
+[game]
+listen = "always"  # game mode listens all the time; "hold" = only while the talk key is held
+tap_ms = 30        # how long one tap holds the key down
+gap_ms = 50        # pause between repeats ("3 times up")

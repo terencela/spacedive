@@ -1,0 +1,100 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Movie</title>
+<style>
+.top { flex: 1; display: flex; min-height: 0; }
+.preview { flex: 1; display: flex; align-items: center; justify-content: center; background: #1d1d1f; }
+.frame { width: 480px; height: 270px; border-radius: 4px; display: flex; align-items: flex-end; padding: 12px; color: #fff; font-size: 20px; font-weight: 600; }
+.insp { width: 270px; border-left: 1px solid #ddd; padding: 12px; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; }
+.insp h4 { margin: 6px 0 0; color: #666; font-size: 12px; }
+.grid2 { display: grid; grid-template-columns: auto 1fr auto 1fr; gap: 6px; align-items: center; }
+.grid2 input { width: 100%; }
+.timeline { height: 120px; flex: none; border-top: 1px solid #ccc; background: #2b2b2e; display: flex; align-items: center; gap: 3px; padding: 0 16px; }
+.clip { height: 64px; border-radius: 6px; color: #fff; padding: 6px 8px; font-size: 12px; cursor: default; user-select: none; border: 2px solid transparent; overflow: hidden; }
+.clip.sel { border-color: #f5c400; }
+.clip small { display: block; opacity: .75; }
+</style></head>
+<body>
+<div class="win" id="movie">
+  <div class="titlebar"><b>Summer Trip</b><span class="muted" id="dur"></span><span style="flex:1"></span><button data-icon title="Share" id="share">⇪</button></div>
+  <div class="top"><div class="preview"><div class="frame" id="frame"></div></div><div class="insp" id="insp"></div></div>
+  <div class="timeline" role="group" aria-label="Timeline" id="tl"></div>
+</div>
+<script src="kit.js"></script>
+<script>
+const $ = (s) => document.querySelector(s);
+const colours = { Intro: "#5b6ee1", Beach: "#2ca6a4", Interview: "#c26a3a", Outro: "#7d5ba6" };
+S.clips = [["Intro", 5], ["Beach", 12], ["Interview", 30], ["Outro", 4]].map(([name, dur]) => ({ name, dur, start: 0, end: dur, crop: { top: 0, bottom: 0, left: 0, right: 0 }, filter: "None" }));
+S.selected = null; S.exported = null; S.removed = [];
+const filters = { None: "none", Sepia: "sepia(1)", "Black & White": "grayscale(1)", Vivid: "saturate(2)" };
+let drag = null;
+const fmt = (s) => Math.floor(s / 60) + ":" + String(Math.round(s % 60)).padStart(2, "0");
+function render() {
+  const tl = $("#tl");
+  tl.innerHTML = "";
+  for (const c of S.clips) {
+    const el = Kit.el(`<div class="clip${S.selected === c.name ? " sel" : ""}" role="group" aria-label="${c.name}" style="width:${Math.max(70, (c.end - c.start) * 14)}px;background:${colours[c.name]};filter:${filters[c.filter]}">${c.name}<small>${fmt(c.end - c.start)}</small></div>`);
+    el.addEventListener("mousedown", (m) => { if (m.button === 0) drag = { c, el, x: m.clientX, y: m.clientY, moved: false }; });
+    el.addEventListener("click", () => { if (!el.dataset.dragged) { S.selected = c.name; render(); } });
+    Kit.contextMenu(el, [{ t: "Cut", k: "⌘X" }, { t: "Copy", k: "⌘C" }, "-", { t: "Split Clip", k: "⌘B" }, { t: "Delete", run: () => remove(c.name) }]);
+    tl.appendChild(el);
+  }
+  $("#dur").textContent = "· " + fmt(S.clips.reduce((s, c) => s + c.end - c.start, 0));
+  const c = S.clips.find((x) => x.name === S.selected);
+  $("#frame").style.background = c ? colours[c.name] : "#333";
+  $("#frame").style.filter = c ? filters[c.filter] : "none";
+  $("#frame").textContent = c ? c.name : "";
+  const box = $("#insp");
+  if (!c) { box.innerHTML = '<span class="muted">Select a clip in the timeline to adjust it.</span>'; return; }
+  box.innerHTML = `<h3 style="margin:0">${c.name}</h3><span class="muted">Length ${fmt(c.dur)}</span>
+    <h4>Trim (seconds)</h4><div class="grid2"><label for="t-start">Start</label><input id="t-start" value="${c.start}"><label for="t-end">End</label><input id="t-end" value="${c.end}"></div>
+    <h4>Crop (pixels)</h4><div class="grid2"><label for="c-top">Top</label><input id="c-top" value="${c.crop.top}"><label for="c-bottom">Bottom</label><input id="c-bottom" value="${c.crop.bottom}">
+    <label for="c-left">Left</label><input id="c-left" value="${c.crop.left}"><label for="c-right">Right</label><input id="c-right" value="${c.crop.right}"></div>
+    <h4>Look</h4><div class="row">Filter <button id="filter" aria-label="Filter" data-value="${c.filter}"><span>${c.filter}</span> ▾</button></div><span id="err" style="color:#c0392b"></span>`;
+  const num = (id, apply) => $(id).addEventListener("change", (e) => {
+    const v = Number(String(e.target.value).replace(",", ".").replace(/\s*(s|sec|px)$/i, ""));
+    if (e.target.value.trim() === "" || !isFinite(v) || v < 0 || apply(v) === false) { $("#err").textContent = "That value is out of range."; return; }
+    render();
+  });
+  num("#t-start", (v) => { if (v >= c.end) return false; c.start = v; });
+  num("#t-end", (v) => { if (v <= c.start || v > c.dur) return false; c.end = v; });
+  for (const k of ["top", "bottom", "left", "right"]) num("#c-" + k, (v) => { if (v > 500) return false; c.crop[k] = Math.round(v); });
+  Kit.popup($("#filter"), Object.keys(filters), (f) => { c.filter = f; render(); });
+}
+document.addEventListener("mousemove", (m) => {
+  if (!drag) return;
+  if (Math.hypot(m.clientX - drag.x, m.clientY - drag.y) > 4) drag.moved = true;
+  if (drag.moved) Object.assign(drag.el.style, { transform: `translate(${m.clientX - drag.x}px,${m.clientY - drag.y}px)`, pointerEvents: "none", opacity: ".8" });
+});
+document.addEventListener("mouseup", (m) => {
+  if (!drag) return;
+  const d = drag; drag = null;
+  if (!d.moved) return;
+  d.el.dataset.dragged = "1";
+  const els = [...document.querySelectorAll(".clip")].filter((e) => e !== d.el);
+  const rest = S.clips.filter((c) => c !== d.c);
+  let at = rest.length;
+  els.forEach((e, i) => { const r = e.getBoundingClientRect(); if (at === rest.length && m.clientX < r.left + r.width / 2) at = i; });
+  rest.splice(at, 0, d.c);
+  S.clips = rest; S.log.push("reorder");
+  render();
+});
+function remove(name) { if (!name) return; S.clips = S.clips.filter((c) => c.name !== name); S.removed.push(name); if (S.selected === name) S.selected = null; render(); }
+function exportMovie() {
+  const d = Kit.sheet(`<b>Export File</b><div class="row">Format <button id="fmt" aria-label="Format" data-value="MOV"><span>MOV</span> ▾</button></div>
+    <div class="row">Resolution <button id="res" aria-label="Resolution" data-value="1080p"><span>1080p</span> ▾</button></div><div class="muted">Summer Trip · ${$("#dur").textContent.slice(2)}</div>`,
+    [{ t: "Cancel", cancel: true }, { t: "Export", primary: true, run: (d) => { S.exported = { format: d.querySelector("#fmt").dataset.value, resolution: d.querySelector("#res").dataset.value, clips: S.clips.map((c) => c.name) }; } }], { label: "Export File" });
+  Kit.popup(d.querySelector("#fmt"), ["MOV", "MP4"]);
+  Kit.popup(d.querySelector("#res"), ["720p", "1080p", "4K"]);
+}
+for (const k of ["⌫", "⌦"]) Kit.keys[k] = () => { if (!/INPUT|TEXTAREA/.test(document.activeElement.tagName)) remove(S.selected); };
+$("#share").onclick = (e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); Kit.menu([{ t: "Export File…", run: exportMovie }, { t: "Email" }, { t: "YouTube & Facebook" }], r.left - 180, r.bottom); };
+Kit.app("iMovie", $("#movie"), { title: () => "Summer Trip" });
+Kit.menubar("iMovie", {
+  iMovie: [{ t: "About iMovie" }, { t: "Settings…", k: "⌘," }],
+  File: [{ t: "New Movie", k: "⌘N" }, { t: "Export…", k: "⌘E", run: exportMovie }, { t: "Close", k: "⌘W" }],
+  Edit: [{ t: "Undo", k: "⌘Z" }, { t: "Delete", run: () => remove(S.selected) }],
+  Modify: [{ t: "Split Clip", k: "⌘B" }],
+});
+render(); Kit.show();
+</script>
+</body></html>

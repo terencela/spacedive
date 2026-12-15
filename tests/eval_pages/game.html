@@ -1,0 +1,91 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Arcade</title>
+<style>
+.body { flex: 1; display: flex; min-height: 0; background: #1f2230; }
+canvas { margin: 20px; border-radius: 8px; }
+.side { width: 300px; background: #f5f5f7; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.answers { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.answers button { padding: 10px; font-size: 16px; }
+.answers button.right { background: #34c759; color: #fff; } .answers button.wrong { background: #ff3b30; color: #fff; }
+</style></head>
+<body>
+<div class="win" id="game">
+  <div class="titlebar"><b>Star Hunt</b><span style="flex:1"></span><span id="score" class="muted"></span></div>
+  <div class="body">
+    <canvas id="cv" width="640" height="460"></canvas>
+    <div class="side">
+      <h3 style="margin:0">Quick quiz</h3>
+      <div id="q">What is 7 × 8?</div>
+      <div class="answers" id="answers"></div>
+      <div id="verdict" class="muted"></div>
+      <hr style="width:100%">
+      <div class="muted">Arrow keys move. Space jumps.</div>
+    </div>
+  </div>
+</div>
+<script src="kit.js"></script>
+<script>
+const $ = (s) => document.querySelector(s);
+const COLS = 8, ROWS = 5, CELL = 70, OX = 40, OY = 40;
+const walls = new Set(["3,0", "3,1", "3,2", "5,2", "5,3", "5,4"]);
+const star = [6, 1];
+S.started = false; S.pos = [0, 4]; S.won = false; S.jumps = 0; S.moves = 0; S.quizPicks = [];
+let hop = 0;
+const cv = $("#cv"), ctx = cv.getContext("2d");
+const START = { x: 240, y: 290, w: 160, h: 50 };
+function render() {
+  ctx.fillStyle = "#2a2e42"; ctx.fillRect(0, 0, cv.width, cv.height);
+  for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
+    ctx.fillStyle = walls.has(x + "," + y) ? "#5b6078" : ((x + y) % 2 ? "#353a52" : "#30344b");
+    ctx.fillRect(OX + x * CELL, OY + y * CELL, CELL - 2, CELL - 2);
+  }
+  ctx.fillStyle = "#ffd60a"; ctx.font = "40px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  if (!S.won) ctx.fillText("★", OX + star[0] * CELL + CELL / 2, OY + star[1] * CELL + CELL / 2);
+  ctx.fillStyle = "#4fc3f7"; ctx.beginPath();
+  ctx.arc(OX + S.pos[0] * CELL + CELL / 2, OY + S.pos[1] * CELL + CELL / 2 - hop, 22, 0, Math.PI * 2); ctx.fill();
+  if (!S.started) {
+    ctx.fillStyle = "rgba(10,12,20,.82)"; ctx.fillRect(0, 0, cv.width, cv.height);
+    ctx.fillStyle = "#fff"; ctx.font = "bold 44px sans-serif"; ctx.fillText("STAR HUNT", cv.width / 2, 180);
+    ctx.font = "16px sans-serif"; ctx.fillStyle = "#aab"; ctx.fillText("Reach the star", cv.width / 2, 225);
+    ctx.fillStyle = "#34c759"; ctx.beginPath(); ctx.roundRect(START.x, START.y, START.w, START.h, 12); ctx.fill();
+    ctx.fillStyle = "#fff"; ctx.font = "bold 22px sans-serif"; ctx.fillText("Start", START.x + START.w / 2, START.y + START.h / 2);
+  }
+  if (S.won) { ctx.fillStyle = "#ffd60a"; ctx.font = "bold 40px sans-serif"; ctx.fillText("You win!", cv.width / 2, cv.height - 40); }
+  $("#score").textContent = S.started ? `Moves: ${S.moves}` : "";
+}
+cv.addEventListener("click", (e) => {
+  const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  if (!S.started && x >= START.x && x <= START.x + START.w && y >= START.y && y <= START.y + START.h) { S.started = true; render(); }
+});
+function move(dx, dy) {
+  if (!S.started || S.won) return;
+  const nx = S.pos[0] + dx, ny = S.pos[1] + dy;
+  if (nx < 0 || ny < 0 || nx >= COLS || ny >= ROWS || walls.has(nx + "," + ny)) return;
+  S.pos = [nx, ny]; S.moves++;
+  if (nx === star[0] && ny === star[1]) S.won = true;
+  render();
+}
+Kit.keys["↑"] = () => move(0, -1); Kit.keys["↓"] = () => move(0, 1);
+Kit.keys["←"] = () => move(-1, 0); Kit.keys["→"] = () => move(1, 0);
+Kit.keys[" "] = () => { S.jumps++; hop = 18; render(); setTimeout(() => { hop = 0; render(); }, 150); };
+document.addEventListener("keyup", (e) => { if (e.key === " ") e.preventDefault(); }, true);
+for (const n of [54, 56, 63, 48]) {
+  const b = Kit.el(`<button>${n}</button>`);
+  b.onclick = () => {
+    S.quizPicks.push(n);
+    b.classList.add(n === 56 ? "right" : "wrong");
+    $("#verdict").textContent = n === 56 ? "Correct!" : "Not quite. Try again.";
+    b.blur();
+  };
+  $("#answers").appendChild(b);
+}
+function reset() { S.started = false; S.pos = [0, 4]; S.won = false; S.moves = 0; render(); }
+Kit.app("Arcade", $("#game"), { title: () => "Star Hunt" });
+Kit.menubar("Arcade", {
+  Arcade: [{ t: "About Arcade" }, { t: "Quit Arcade", k: "⌘Q" }],
+  Game: [{ t: "New Game", k: "⌘N", run: reset }, { t: "Pause", k: "⌘P" }],
+  Window: [{ t: "Minimize", k: "⌘M" }],
+});
+render(); Kit.show();
+</script>
+</body></html>

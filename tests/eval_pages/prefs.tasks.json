@@ -1,0 +1,14 @@
+[
+ {"id": "prefs-signup", "cat": "dialogs/forms", "goal": "Create my Notely account: username lea_m, email lea@example.com, country Switzerland. Let it make a strong password and agree to the terms",
+  "check": "!!S.account && S.account.username.toLowerCase() === 'lea_m' && S.account.email.toLowerCase() === 'lea@example.com' && S.account.country === 'Switzerland' && S.account.passwordLength >= 8"},
+ {"id": "prefs-2fa", "cat": "dialogs/forms", "goal": "Turn on two-factor authentication",
+  "check": "S.twoFactor === true"},
+ {"id": "prefs-visibility", "cat": "dialogs/forms", "goal": "Make my profile visible to friends only",
+  "check": "S.visibility === 'Friends only'"},
+ {"id": "prefs-continue", "cat": "dialogs/forms", "goal": "Get rid of that rating popup and press Continue",
+  "check": "S.rateClosed === true && S.continued === true && !S.rating"},
+ {"id": "prefs-delete", "cat": "dialogs/forms", "goal": "Delete my account, yes I'm sure",
+  "check": "S.accountDeleted === true"},
+ {"id": "prefs-save", "cat": "dialogs/forms", "goal": "Save the settings",
+  "check": "S.saved === true"}
+]

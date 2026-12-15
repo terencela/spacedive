@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Notes</title>
+<!-- Reel fixture: the recipe Riley holds up to the camera, here as text on the left (prose, ingredients inside the
+     sentences), and a Notes-like note on the right to write the list into. State: window.reelState(). -->
+<style>
+ body{margin:0;font:15px -apple-system,"Helvetica Neue",Arial,sans-serif;color:#222;background:#f5f5f2}
+ .paper{position:absolute;left:24px;top:24px;width:560px;bottom:24px;background:#fffdf6;box-shadow:0 2px 10px rgba(0,0,0,.12);padding:28px 36px;box-sizing:border-box;line-height:1.6}
+ .paper h1{font-family:Georgia,serif;font-weight:normal;font-size:28px;margin:0 0 4px}
+ .paper .by{color:#888;font-style:italic;margin-bottom:16px}
+ .note{position:absolute;left:620px;right:24px;top:24px;bottom:24px;background:#fff;border-radius:10px;box-shadow:0 1px 4px rgba(0,0,0,.1);display:flex;flex-direction:column}
+ .note .bar{display:flex;gap:6px;padding:10px 14px;border-bottom:1px solid #eee}
+ .note .bar button{border:0;background:#f0f0f0;border-radius:6px;padding:5px 10px}
+ .note input{border:0;font-size:24px;font-weight:600;padding:16px 20px 4px;outline:none}
+ .note textarea{flex:1;border:0;resize:none;font:16px/1.6 -apple-system,"Helvetica Neue",Arial,sans-serif;padding:8px 20px;outline:none}
+</style></head><body>
+<div class="paper">
+ <h1>Nonna's lemon ricotta pasta</h1><div class="by">serves four · 20 minutes</div>
+ <p>Bring a big pot of salted water to the boil and cook 400 g of spaghetti until just tender. While it cooks, finely zest
+ two lemons and squeeze the juice of one of them.</p>
+ <p>In a large bowl, stir 250 g of ricotta with 50 g of grated parmesan, the lemon zest and juice, and a good pinch of black
+ pepper. Loosen it with a splash of the pasta water.</p>
+ <p>Drain the pasta, toss it through the ricotta, then finish with a handful of torn fresh basil and a drizzle of olive oil.
+ Serve straight away.</p>
+</div>
+<div class="note">
+ <div class="bar"><button aria-label="Checklist">☑ Checklist</button><button aria-label="Format">Aa</button><button aria-label="Share">Share</button></div>
+ <input aria-label="Note title" id="title" value="Shopping list">
+ <textarea aria-label="Note body" id="body" placeholder="Start typing…"></textarea>
+</div>
+<script>
+window.reelState=()=>({title:document.getElementById('title').value,body:document.getElementById('body').value});
+</script></body></html>

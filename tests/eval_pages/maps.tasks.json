@@ -1,0 +1,12 @@
+[
+ {"id": "maps-search", "cat": "maps", "goal": "Find ETH Zürich on the map",
+  "check": "S.selected === 'ETH Zürich'"},
+ {"id": "maps-walk", "cat": "maps", "goal": "How long does it take to walk from Zürich HB to the Kunsthaus? Show me the walking route",
+  "check": "!!S.route && /(z(ü|ue|u)rich\\s*hb|hauptbahnhof)/i.test(S.route.from) && /kunsthaus/i.test(S.route.to) && S.route.mode === 'Walk'"},
+ {"id": "maps-transit", "cat": "maps", "goal": "Get me public transport directions from Bürkliplatz to the zoo",
+  "check": "!!S.route && /b(ü|ue|u)rkliplatz/i.test(S.route.from) && /zoo/i.test(S.route.to) && S.route.mode === 'Transit'"},
+ {"id": "maps-pin", "cat": "maps", "goal": "There's a green pin on the map. Open it and show me what place it is",
+  "check": "S.pin === 'Uetliberg'"},
+ {"id": "maps-zoom", "cat": "maps", "goal": "Zoom the map out by two steps",
+  "check": "S.zoom === 10"}
+]

@@ -1,0 +1,103 @@
+/* Shared look for the README images. Two surfaces: quiet paper for app scenes, and the descent sky
+   (deep navy into night, a violet horizon) for the diagrams. One accent: #2F6BFF into violet. */
+:root {
+  --paper: #f3f4f7;
+  --surface: #ffffff;
+  --ink: #14161c;
+  --ink-2: #3b3f4a;
+  --muted: #5b616e;
+  --faint: #8e93a0;
+  --line: #e1e3e9;
+  --line-2: #eceef2;
+  --blue: #2f6bff;
+  --blue-hi: #5c8dff;
+  --blue-ink: #2457d6;
+  --violet: #6b5cff;
+  --blue-wash: rgba(47, 107, 255, 0.08);
+  --green: #1e9e6a;
+  --amber: #c98a1b;
+
+  /* the descent sky */
+  --navy: #0d1534;
+  --night: #090d22;
+  --deep: #05060c;
+  --marker-hi: #6c97ff;
+  --marker-low: #7b5cff;
+  --on-sky: rgba(255, 255, 255, 0.94);
+  --on-sky-2: rgba(255, 255, 255, 0.62);
+  --on-sky-3: rgba(255, 255, 255, 0.40);
+  --sky-surface: rgba(255, 255, 255, 0.045);
+  --sky-line: rgba(255, 255, 255, 0.09);
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { background: var(--paper); }
+body {
+  font-family: -apple-system, "SF Pro Text", "SF Pro Display", system-ui, "Helvetica Neue", sans-serif;
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: "tnum" 1;
+  overflow: hidden;
+}
+.display { font-family: -apple-system, "SF Pro Display", system-ui, sans-serif; }
+
+/* The descent sky as a page background, with a faint star field and the horizon glow. */
+body.sky {
+  color: var(--on-sky);
+  background:
+    radial-gradient(1400px 360px at 50% 118%, rgba(123, 92, 255, 0.42), transparent 70%),
+    radial-gradient(900px 260px at 50% 112%, rgba(61, 107, 255, 0.30), transparent 70%),
+    linear-gradient(180deg, var(--navy) 0%, var(--night) 58%, var(--deep) 100%);
+}
+.stars { position: absolute; inset: 0; pointer-events: none; }
+.stars i { position: absolute; width: 2px; height: 2px; border-radius: 50%; background: #fff; }
+
+/* Headline and lede used by the diagram images. */
+.title { font-size: 46px; font-weight: 700; letter-spacing: -0.035em; line-height: 1.05; }
+.lede { margin-top: 12px; font-size: 19px; line-height: 1.45; letter-spacing: -0.008em; }
+body.sky .lede { color: var(--on-sky-2); }
+
+/* A card on the sky. */
+.sky-card { position: absolute; border-radius: 18px; background: var(--sky-surface);
+  box-shadow: inset 0 0 0 1px var(--sky-line), 0 20px 50px rgba(0, 0, 0, 0.25); }
+
+/* Spacedive's arrow (brand.js draws it): straight tip, two wings, a notch. Tip at (3, 3) of a 28 box. */
+.arrow { position: absolute; display: block; }
+.arrow svg { display: block; overflow: visible; }
+
+/* The pill: one black shape hanging from the top edge of the screen. */
+.notch { position: absolute; display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 14px 0 10px;
+  background: #000; color: #fff; border-radius: 0 0 16px 16px; font-size: 14px; font-weight: 600; white-space: nowrap;
+  letter-spacing: -0.005em; box-shadow: 0 10px 26px rgba(10, 14, 40, 0.22); }
+.notch .orb { width: 20px; height: 20px; border-radius: 50%; flex: none;
+  background: radial-gradient(circle at 34% 30%, #e4ecff 0%, #9fb8ff 28%, #6c7dff 60%, #7b5cff 100%);
+  box-shadow: 0 0 10px rgba(108, 125, 255, 0.65); }
+.notch .bars { display: flex; gap: 2.5px; align-items: center; height: 14px; margin-left: 4px; }
+.notch .bars b { display: block; width: 2.5px; border-radius: 2px; background: rgba(255, 255, 255, 0.92); }
+.notch .dots { display: flex; gap: 4px; }
+.notch .dots b { width: 5px; height: 5px; border-radius: 50%; background: #8fa8ff; display: block; }
+.notch .meta { color: rgba(255, 255, 255, 0.55); font-weight: 500; }
+.notch .x { width: 20px; height: 20px; border-radius: 50%; background: rgba(255, 255, 255, 0.14); display: grid; place-items: center; }
+.notch .ok { width: 20px; height: 20px; border-radius: 50%; background: var(--green); display: grid; place-items: center; }
+
+kbd { font: inherit; font-weight: 600; display: inline-block; padding: 1px 7px; border-radius: 6px;
+  background: var(--surface); border: 1px solid var(--line); box-shadow: 0 1px 0 var(--line); }
+
+/* Light variant of the sky pages (?light): paper, ink, the same violet horizon kept faint. */
+body.sky.light {
+  color: var(--ink);
+  --on-sky: var(--ink);
+  --on-sky-2: #4f5563;
+  --on-sky-3: #7d8392;
+  --sky-surface: #ffffff;
+  --sky-line: rgba(20, 22, 28, 0.08);
+  --node-bg: #f4f5f9;
+  --chip: rgba(47, 107, 255, 0.08);
+  --chip-line: rgba(47, 107, 255, 0.28);
+  background:
+    radial-gradient(1400px 340px at 50% 122%, rgba(123, 92, 255, 0.16), transparent 70%),
+    radial-gradient(900px 240px at 50% 116%, rgba(61, 107, 255, 0.12), transparent 70%),
+    linear-gradient(180deg, #f7f8fb 0%, #f1f2f7 100%);
+}
+body.sky.light .stars { display: none; }
+body.sky.light .sky-card { box-shadow: inset 0 0 0 1px var(--sky-line), 0 14px 34px rgba(13, 21, 52, 0.07); }
+body.sky { --node-bg: #090d22; --chip: rgba(108, 151, 255, 0.16); --chip-line: rgba(108, 151, 255, 0.35); }

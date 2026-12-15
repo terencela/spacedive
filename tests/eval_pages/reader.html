@@ -1,0 +1,72 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Preview</title>
+<style>
+.cols { flex: 1; display: flex; min-height: 0; }
+.side { width: 200px; background: #f0eff4; border-right: 1px solid #ddd; padding: 8px 0; }
+.doc { flex: 1; overflow-y: auto; background: #8a8a90; padding: 24px; }
+.page { background: #fff; max-width: 620px; margin: 0 auto; padding: 40px 48px; min-height: 700px; box-shadow: 0 2px 8px rgba(0,0,0,.3); }
+.page table { width: 100%; border-collapse: collapse; margin: 18px 0; } .page td, .page th { padding: 6px 4px; border-bottom: 1px solid #eee; text-align: left; }
+.page .n { text-align: right; } .page .tot td { font-weight: 700; border-top: 2px solid #333; }
+.panel { width: 290px; border-left: 1px solid #ddd; padding: 14px; display: flex; flex-direction: column; gap: 6px; background: #f7f7f9; }
+.panel textarea { height: 150px; resize: none; }
+</style></head>
+<body>
+<div class="win" id="reader">
+  <div class="titlebar"><button data-icon title="Show sidebar">▤</button><span style="flex:1"></span><button data-icon title="Zoom Out">−</button><button data-icon title="Zoom In">+</button><button data-icon title="Share">⇪</button></div>
+  <div class="cols">
+    <div class="side" role="grid" aria-label="Documents" id="docs"></div>
+    <div class="doc" id="doc"></div>
+    <div class="panel" role="group" aria-label="Answers">
+      <h3 style="margin:0">Answers</h3>
+      <label for="total">Invoice total:</label><input id="total">
+      <label for="ingredients">Ingredients (one per line):</label><textarea id="ingredients"></textarea>
+      <label>Most expensive item:</label><button id="expensive" aria-label="Most expensive item" data-value="Choose…"><span>Choose…</span> ▾</button>
+    </div>
+  </div>
+</div>
+<script src="kit.js"></script>
+<script>
+const $ = (s) => document.querySelector(s);
+const ITEMS = [["Logo design", 1, 380], ["Website redesign", 1, 1450], ["Hosting (12 months)", 12, 20], ["Support hours", 6, 45]];
+const fmt = (n) => n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const sub = ITEMS.reduce((s, [, q, p]) => s + q * p, 0), vat = Math.round(sub * 8.1) / 100;
+const DOCS = {
+  "Invoice 2026-031.pdf": `<div class="page"><h2>Lumen Studio GmbH</h2><div class="muted">Seestrasse 12 · 8002 Zürich</div><br>
+    <div>Bill to: <b>Keller Bakery AG</b>, Marktgasse 9, 3011 Bern</div><h1>Invoice 2026-031</h1><div>Date: 2 December 2026 · Due: 31 December 2026</div>
+    <table><tr><th>Description</th><th class="n">Qty</th><th class="n">Unit price</th><th class="n">Amount (CHF)</th></tr>
+    ${ITEMS.map(([d, q, p]) => `<tr><td>${d}</td><td class="n">${q}</td><td class="n">${fmt(p)}</td><td class="n">${fmt(q * p)}</td></tr>`).join("")}
+    <tr><td colspan="3">Subtotal</td><td class="n">${fmt(sub)}</td></tr><tr><td colspan="3">VAT 8.1 %</td><td class="n">${fmt(vat)}</td></tr>
+    <tr class="tot"><td colspan="3">Total due</td><td class="n">CHF ${fmt(sub + vat)}</td></tr></table>
+    <p class="muted">Please pay within 30 days to IBAN CH93 0076 2011 6238 5295 7.</p></div>`,
+  "Rösti recipe": `<div class="page"><h1>Classic Swiss Rösti</h1><p class="muted">Serves 4 · 45 minutes</p><h3>Ingredients</h3>
+    <ul><li>800 g waxy potatoes</li><li>1 small onion</li><li>3 tbsp butter</li><li>1 tsp salt</li><li>Black pepper, to taste</li></ul>
+    <h3>Method</h3><ol><li>Boil the potatoes in their skins for 15 minutes, let them cool overnight, then peel and grate them coarsely.</li>
+    <li>Chop the onion finely and mix it with the potatoes, salt and pepper.</li><li>Melt the butter in a pan, add the mixture and press it flat.</li>
+    <li>Fry for 15 minutes on each side until golden. Turn it with the help of a plate.</li></ol><p>Serve with a fried egg or a green salad.</p></div>`,
+};
+let cur = "Invoice 2026-031.pdf";
+function render() {
+  $("#docs").innerHTML = "";
+  for (const name of Object.keys(DOCS)) {
+    const r = Kit.el(`<div role="row" aria-selected="${name === cur}">${name}</div>`);
+    r.onclick = () => { cur = name; S.viewed = (S.viewed || []).concat([name]); render(); };
+    $("#docs").appendChild(r);
+  }
+  $("#doc").innerHTML = DOCS[cur];
+  $("#doc").scrollTop = 0;
+}
+S.total = ""; S.ingredients = ""; S.expensive = null;
+$("#total").addEventListener("input", (e) => (S.total = e.target.value));
+$("#ingredients").addEventListener("input", (e) => (S.ingredients = e.target.value));
+Kit.popup($("#expensive"), ITEMS.map((i) => i[0]), (o) => { S.expensive = o; S.picks = (S.picks || 0) + 1; });
+Kit.app("Preview", $("#reader"), { title: () => cur });
+Kit.menubar("Preview", {
+  Preview: [{ t: "About Preview" }, { t: "Quit Preview", k: "⌘Q" }],
+  File: [{ t: "Open…", k: "⌘O" }, { t: "Export as PDF…" }, { t: "Print…", k: "⌘P" }],
+  Edit: [{ t: "Undo", k: "⌘Z" }, { t: "Copy", k: "⌘C" }, { t: "Select All", k: "⌘A" }],
+  View: [{ t: "Zoom In", k: "⌘+" }, { t: "Zoom Out", k: "⌘-" }],
+  Window: [{ t: "Minimize", k: "⌘M" }],
+});
+render(); Kit.show();
+</script>
+</body></html>

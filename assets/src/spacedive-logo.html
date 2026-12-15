@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="base.css">
+<style>
+  /* The lockup: the app icon and the wordmark. ?dark for GitHub's dark theme. Transparent background. */
+  html, body { background: transparent; }
+  body { width: 680px; height: 170px; display: flex; align-items: center; justify-content: center; gap: 26px; }
+  .icon { width: 118px; height: 118px; overflow: hidden; flex: none; border-radius: 27px;
+    box-shadow: 0 10px 26px rgba(13, 21, 52, 0.28), 0 2px 5px rgba(13, 21, 52, 0.16); }
+  .icon img { display: block; width: calc(118px * 1024 / 824); margin: calc(-118px * 100 / 824); }
+  .word { font-size: 92px; font-weight: 700; letter-spacing: -0.045em; line-height: 1; color: var(--ink); padding-bottom: 6px; }
+  body.dark .word { color: #f4f5fa; }
+  body.dark .icon { box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.06); }
+</style></head>
+<body>
+  <div class="icon"><img src="../../apps/mac/app/icon/icon-1024.png" alt=""></div>
+  <div class="word display">Spacedive</div>
+  <script src="brand.js"></script>
+</body></html>

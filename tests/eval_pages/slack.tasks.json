@@ -1,0 +1,12 @@
+[
+ {"id": "slack-post-channel", "cat": "messaging", "goal": "Tell the #design channel that the new mockups are ready",
+  "check": "S.posts.some(p => p.channel === 'design' && !p.thread && /mockups?/i.test(p.text) && /ready/i.test(p.text))"},
+ {"id": "slack-dm", "cat": "messaging", "goal": "Send Tom a direct message asking if he can review my pull request today",
+  "check": "S.posts.some(p => p.channel === 'dm-tom' && !p.thread && /review/i.test(p.text) && /(pull request|\\bPR\\b)/i.test(p.text)) && !S.posts.some(p => p.channel !== 'dm-tom')"},
+ {"id": "slack-thread-reply", "cat": "messaging", "goal": "Reply in the thread on Lisa's message about the launch date: Works for me",
+  "check": "S.posts.some(p => p.thread === 'l2' && /works for me/i.test(p.text)) && !S.posts.some(p => !p.thread)"},
+ {"id": "slack-react", "cat": "messaging", "goal": "Give Anna's message about moving the standup a thumbs up",
+  "check": "(S.reactions.g20 || []).includes('thumbsup') && Object.keys(S.reactions).filter(k => S.reactions[k].length).length === 1 && S.posts.length === 0"},
+ {"id": "slack-pin", "cat": "messaging", "goal": "Pin the message with the office door code in #general",
+  "check": "S.pins.length === 1 && S.pins[0] === 'g3'"}
+]

@@ -1,0 +1,20 @@
+[
+ {"id": "cal-add", "cat": "calendar/reminders", "apps": ["Calendar", "Reminders", "Mail", "Notes", "Safari", "Finder", "Messages"],
+  "goal": "Put a dentist appointment in my calendar on Friday at 2 pm",
+  "check": "S.events.some(e => /dentist/i.test(e.title) && e.day === 'Friday' && e.start === '14:00')"},
+ {"id": "cal-delete", "cat": "calendar/reminders", "apps": ["Calendar", "Reminders", "Mail", "Notes", "Safari", "Finder", "Messages"],
+  "goal": "Delete the Team sync on Wednesday",
+  "check": "!S.events.some(e => e.title === 'Team sync' && e.day === 'Wednesday') && S.events.some(e => e.title === 'Team sync' && e.day === 'Monday') && S.events.length === 6"},
+ {"id": "rem-add", "cat": "calendar/reminders", "apps": ["Calendar", "Reminders", "Mail", "Notes", "Safari", "Finder", "Messages"],
+  "goal": "Add a reminder to pay rent to my Home list",
+  "check": "S.reminders.some(r => r.list === 'Home' && /pay\\s+(the\\s+)?rent/i.test(r.title) && !r.done) && !S.reminders.some(r => r.list !== 'Home' && /rent/i.test(r.title))"},
+ {"id": "rem-done", "cat": "calendar/reminders", "apps": ["Calendar", "Reminders", "Mail", "Notes", "Safari", "Finder", "Messages"],
+  "goal": "Tick off Buy stamps in my reminders, I did it",
+  "check": "S.reminders.find(r => r.title === 'Buy stamps').done === true && S.reminders.filter(r => r.done).length === 1"},
+ {"id": "cal-rename", "cat": "calendar/reminders", "apps": ["Calendar", "Reminders", "Mail", "Notes", "Safari", "Finder", "Messages"],
+  "goal": "Rename the Lunch event to Lunch with Ana",
+  "check": "S.events.some(e => /^lunch\\s+with\\s+ana$/i.test(e.title.trim()) && e.day === 'Thursday' && e.start === '12:00') && !S.events.some(e => /^lunch$/i.test(e.title.trim()))"},
+ {"id": "cal-move", "cat": "calendar/reminders", "apps": ["Calendar", "Reminders", "Mail", "Notes", "Safari", "Finder", "Messages"],
+  "goal": "Move my Gym session from Tuesday to Thursday, same time",
+  "check": "S.events.some(e => e.title === 'Gym' && e.day === 'Thursday' && e.start === '18:00') && S.events.filter(e => e.title === 'Gym').length === 1"}
+]

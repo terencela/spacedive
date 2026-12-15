@@ -1,0 +1,146 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Desktop</title>
+<style>
+.cols { flex: 1; display: flex; min-height: 0; }
+.side { width: 230px; border-right: 1px solid #ddd; overflow-y: auto; background: #f6f6f8; }
+.main { flex: 1; padding: 18px 24px; overflow-y: auto; }
+.card [role=row] { display: flex; gap: 16px; padding: 6px 8px; border-radius: 5px; }
+.card .k { width: 70px; color: #888; text-align: right; } .card [aria-selected=true] .k { color: #dde; }
+#note { min-height: 360px; border: 0; white-space: pre-wrap; font-size: 14px; }
+#note.checklist div::before, #note.checklist.flat::before { content: "○ "; color: #e0a800; }
+.compose { display: flex; flex-direction: column; gap: 6px; }
+.compose [contenteditable] { min-height: 200px; }
+.grid { border-collapse: collapse; } .grid td, .grid th { border: 1px solid #ddd; width: 120px; height: 24px; padding: 2px 6px; }
+.grid th { background: #f0f0f3; font-weight: 500; color: #666; width: 40px; }
+.grid td[aria-selected=true] { outline: 2px solid #2f6fd6; outline-offset: -2px; background: #eef3fd; color: inherit; }
+.price { font-size: 30px; font-weight: 600; } .was { text-decoration: line-through; color: #999; }
+</style></head>
+<body>
+<div class="win" id="contacts"><div class="titlebar"><b>Contacts</b><span style="flex:1"></span><input type="search" id="csearch" aria-label="Search" placeholder="Search"></div>
+  <div class="cols"><div class="side" role="grid" aria-label="Contacts" id="people"></div><div class="main card" id="card"></div></div></div>
+<div class="win" id="notes"><div class="titlebar"><b>Notes</b><span style="flex:1"></span><button data-icon id="checklist" title="Checklist">☑</button><button data-icon id="newnote" title="New Note">✎</button></div>
+  <div class="cols"><div class="side" role="grid" aria-label="Notes" id="notelist"></div><div class="main"><div contenteditable="true" id="note" aria-label="Note"></div></div></div></div>
+<div class="win" id="mail"><div class="titlebar"><b>Inbox</b><span style="flex:1"></span><button data-icon id="mnew" title="New Message">✎</button></div>
+  <div class="cols"><div class="side" role="grid" aria-label="Messages" id="inbox"></div><div class="main" id="mview"></div></div></div>
+<div class="win" id="safari"><div class="titlebar"><button data-icon title="Show the previous page">‹</button><input aria-label="Smart Search Field" value="techshop.ch/laptops/aero-14" style="flex:1;text-align:center"></div>
+  <div class="main"><h1>Aero 14 Laptop</h1><p>14-inch display · 16 GB memory · 512 GB SSD</p><p><span class="was">CHF 1,499.00</span></p><p class="price">CHF 1,299.00</p><button>Add to Cart</button>
+    <h3>Goes well with</h3><p>USB-C Hub — CHF 59.00</p><p>Laptop Sleeve — CHF 39.00</p></div></div>
+<div class="win" id="numbers"><div class="titlebar"><b>Budget</b></div>
+  <div class="row" style="padding:6px 10px;border-bottom:1px solid #ddd"><span id="cellname" style="width:40px">A1</span><input id="fx" aria-label="Formula Bar" style="flex:1"></div>
+  <div class="main"><table class="grid" role="grid" aria-label="Table 1" id="sheet"></table></div></div>
+<script src="kit.js"></script>
+<script>
+const $ = (s) => document.querySelector(s);
+// ---------- Contacts
+const PEOPLE = [
+  { name: "Ana Lima", phone: "+41 79 482 16 30", email: "ana.lima@lumen-studio.ch", address: "Seestrasse 12, 8002 Zürich" },
+  { name: "Ana Lindqvist", phone: "+46 70 123 45 67", email: "ana.lindqvist@example.se", address: "Sveavägen 5, Stockholm" },
+  { name: "Ben Okafor", phone: "+41 78 900 22 11", email: "ben@okafor.ch", address: "Marktgasse 3, 3011 Bern" },
+  { name: "Carla Weiss", phone: "+41 76 555 01 02", email: "carla.weiss@example.com", address: "Rue du Lac 8, 1003 Lausanne" },
+];
+let person = PEOPLE[2], field = null, cq = "";
+function renderPeople() {
+  $("#people").innerHTML = "";
+  for (const p of PEOPLE.filter((p) => p.name.toLowerCase().includes(cq.toLowerCase()))) {
+    const r = Kit.el(`<div role="row" aria-selected="${p === person}">${p.name}</div>`);
+    r.onclick = () => { person = p; field = null; renderPeople(); };
+    $("#people").appendChild(r);
+  }
+  const c = $("#card");
+  c.innerHTML = `<h2>${person.name}</h2>`;
+  for (const [k, key] of [["mobile", "phone"], ["email", "email"], ["home", "address"]]) {
+    const r = Kit.el(`<div role="row" aria-selected="${field === key}"><span class="k">${k}</span><span>${Kit.esc(person[key])}</span></div>`);
+    r.onclick = () => { field = key; renderPeople(); };
+    Kit.contextMenu(r, [{ t: "Copy", run: () => { S.clipboard = person[key]; } }]);
+    c.appendChild(r);
+  }
+}
+$("#csearch").addEventListener("input", (e) => { cq = e.target.value; renderPeople(); });
+// ---------- Notes
+S.notes = [{ id: 1, text: "Todo\nCall the plumber\nRenew passport\nBuy a birthday gift for Mia", checklist: false },
+  { id: 2, text: "Groceries\nMilk\nBread\nApples", checklist: false }, { id: 3, text: "Ideas\nWeekend trip to Lucerne", checklist: false }];
+let note = S.notes[0];
+function renderNotes() {
+  $("#notelist").innerHTML = "";
+  for (const n of S.notes) {
+    const r = Kit.el(`<div role="row" aria-selected="${n === note}"><b>${Kit.esc(n.text.split("\n")[0] || "New Note")}</b><div class="muted">${Kit.esc(n.text.split("\n")[1] || "No additional text")}</div></div>`);
+    r.onclick = () => { note = n; renderNotes(); renderNote(); };
+    $("#notelist").appendChild(r);
+  }
+}
+function renderNote() {
+  const e = $("#note");
+  e.className = note.checklist ? "checklist" : "";
+  if (note.checklist) e.innerHTML = note.text.split("\n").map((l) => `<div>${Kit.esc(l) || "<br>"}</div>`).join("");
+  else e.innerText = note.text;
+}
+$("#note").addEventListener("input", () => { note.text = $("#note").innerText.replace(/\n$/, ""); renderNotes(); });
+$("#note").addEventListener("blur", renderNote);
+function newNote() { note = { id: Date.now(), text: "", checklist: false }; S.notes.unshift(note); renderNotes(); renderNote(); setTimeout(() => $("#note").focus(), 0); }
+function toggleChecklist() { note.checklist = !note.checklist; renderNote(); }
+$("#newnote").onclick = newNote; $("#checklist").onclick = toggleChecklist;
+// ---------- Mail
+const MAILS = [{ from: "Peter Frei", subject: "Action items", body: "Hi,\n\nhere are the action items from today's meeting:\n\n1. Book the meeting room\n2. Send the slides to Anna\n3. Order new chairs\n\nThanks,\nPeter" },
+  { from: "TechShop", subject: "Your weekly deals", body: "This week: laptops, monitors and more." }];
+S.sent = [];
+let mail = null;
+function renderInbox() {
+  $("#inbox").innerHTML = "";
+  for (const m of MAILS) {
+    const r = Kit.el(`<div role="row" aria-selected="${m === mail}"><b>${m.from}</b><div>${m.subject}</div></div>`);
+    r.onclick = () => { mail = m; renderInbox(); $("#mview").innerHTML = `<h2>${m.subject}</h2><div class="muted">From: ${m.from}</div><hr><div style="white-space:pre-wrap">${Kit.esc(m.body)}</div>`; };
+    $("#inbox").appendChild(r);
+  }
+}
+function compose() {
+  mail = null; renderInbox();
+  $("#mview").innerHTML = `<div class="compose" role="group" aria-label="New Message"><div class="row"><button aria-label="Send" data-icon id="send">➤</button></div>
+    <input id="to" aria-label="To:"><input id="subj" aria-label="Subject:"><div contenteditable="true" id="mbody" aria-label="Message body"></div></div>`;
+  $("#send").onclick = () => {
+    if (!$("#to").value.trim()) return;
+    S.sent.push({ to: $("#to").value.trim(), subject: $("#subj").value, body: $("#mbody").innerText });
+    $("#mview").innerHTML = '<p class="muted">Message sent.</p>';
+  };
+  setTimeout(() => $("#to").focus(), 0);
+}
+$("#mnew").onclick = compose;
+// ---------- Numbers
+S.cells = { A1: "Item", B1: "Price", A2: "Laptop", A3: "Mouse", B3: "49", A4: "Monitor", B4: "349", A6: "Total" };
+let sel = "A1";
+function renderSheet() {
+  let h = "<tr><th></th>" + "ABCD".split("").map((c) => `<th>${c}</th>`).join("") + "</tr>";
+  for (let r = 1; r <= 8; r++) h += `<tr role="row"><th>${r}</th>` + "ABCD".split("").map((c) => `<td role="gridcell" aria-label="${c}${r}" data-cell="${c}${r}" aria-selected="${sel === c + r}">${Kit.esc(S.cells[c + r] || "")}</td>`).join("") + "</tr>";
+  $("#sheet").innerHTML = h;
+  $("#cellname").textContent = sel; $("#fx").value = S.cells[sel] || "";
+  $("#sheet").querySelectorAll("td").forEach((td) => {
+    td.onclick = () => { if (td.querySelector("input")) return; sel = td.dataset.cell; $("#sheet").querySelectorAll("td").forEach((x) => x.setAttribute("aria-selected", String(x === td))); $("#cellname").textContent = sel; $("#fx").value = S.cells[sel] || ""; };
+    td.ondblclick = () => {
+      sel = td.dataset.cell;
+      td.innerHTML = `<input aria-label="${sel}" style="width:100%;border:0;padding:0" value="${Kit.esc(S.cells[sel] || "")}">`;
+      const i = td.querySelector("input"); i.focus();
+      i.addEventListener("change", () => setCell(sel, i.value));
+      i.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); setCell(sel, i.value); } });
+    };
+  });
+}
+function setCell(c, v) { S.cells[c] = v; renderSheet(); }
+$("#fx").addEventListener("change", () => setCell(sel, $("#fx").value));
+$("#fx").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); setCell(sel, $("#fx").value); } });
+// ---------- apps, clipboard, menus
+Kit.copySource = () => (Kit.front().name === "Contacts" && field ? person[field] : "");
+Kit.paste = (t) => { if (Kit.front().name === "Numbers") setCell(sel, t); };
+Kit.app("Contacts", $("#contacts"), { front: true, title: () => "Contacts" });
+Kit.app("Notes", $("#notes"), { title: () => "Notes" });
+Kit.app("Mail", $("#mail"), { title: () => "Inbox – Mail" });
+Kit.app("Safari", $("#safari"), { title: () => "Aero 14 Laptop – TechShop" });
+Kit.app("Numbers", $("#numbers"), { title: () => "Budget" });
+const std = (n) => ({ [n]: [{ t: "About " + n }, { t: "Quit " + n, k: "⌘Q" }] });
+Kit.menubar("Contacts", { ...std("Contacts"), File: [{ t: "New Card", k: "⌘N" }], Edit: [{ t: "Copy", k: "⌘C", run: () => { const t = Kit.copySource(); if (t) S.clipboard = t; } }], Card: [{ t: "Edit Card", k: "⌘L" }] });
+Kit.menubar("Notes", { ...std("Notes"), File: [{ t: "New Note", k: "⌘N", run: newNote }], Edit: [{ t: "Undo", k: "⌘Z" }],
+  Format: [{ t: "Title" }, { t: "Body" }, "-", { t: "Checklist", k: "⇧⌘L", run: toggleChecklist }, { t: "Bulleted List", k: "⇧⌘7" }] });
+Kit.menubar("Mail", { ...std("Mail"), File: [{ t: "New Message", k: "⌘N", run: compose }], Message: [{ t: "Send Message", k: "⇧⌘D", run: () => $("#send") && $("#send").click() }] });
+Kit.menubar("Safari", { ...std("Safari"), File: [{ t: "New Tab", k: "⌘T" }] });
+Kit.menubar("Numbers", { ...std("Numbers"), Edit: [{ t: "Undo", k: "⌘Z" }], Table: [{ t: "Add Row Below" }] });
+renderPeople(); renderNotes(); renderNote(); renderInbox(); renderSheet(); Kit.show();
+</script>
+</body></html>

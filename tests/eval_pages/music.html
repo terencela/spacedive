@@ -1,0 +1,104 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Music</title>
+<style>
+.cols { flex: 1; display: flex; min-height: 0; }
+.side { width: 180px; background: #f0eff4; border-right: 1px solid #ddd; padding: 8px 0; }
+.side .h { padding: 8px 10px 2px; font-size: 11px; color: #888; }
+.list { flex: 1; overflow-y: auto; }
+.list [role=row] { display: flex; gap: 10px; border-bottom: 1px solid #f0f0f0; }
+.list [role=row] span:nth-child(1) { width: 18px; color: #e0412f; }
+.list [role=row] span:nth-child(2) { flex: 2; } .list [role=row] span:nth-child(3) { flex: 1.5; color: #666; } .list [role=row] span:nth-child(4) { width: 50px; color: #888; text-align: right; }
+.list [role=row][aria-selected=true] span { color: #fff; }
+.transport button { width: 34px; height: 28px; padding: 0; font-size: 15px; }
+.now { flex: 1; text-align: center; background: #fafafa; border: 1px solid #e5e5e5; border-radius: 6px; padding: 3px; margin: 0 14px; }
+[role=checkbox].tog { width: 28px; height: 24px; display: inline-flex; align-items: center; justify-content: center; border-radius: 5px; color: #888; cursor: default; }
+[role=checkbox].tog[aria-checked=true] { color: #e0412f; background: #fde7e4; }
+</style></head>
+<body>
+<div class="win" id="music">
+  <div class="titlebar transport">
+    <div role="checkbox" class="tog" aria-label="Shuffle" aria-checked="false" id="shuffle">⤮</div>
+    <button data-icon id="prev">⏮</button>
+    <button data-icon id="play" aria-label="Pause">⏸</button>
+    <button data-icon id="next" title="Next">⏭</button>
+    <div role="checkbox" class="tog" aria-label="Repeat" aria-checked="false" id="repeat">↻</div>
+    <div class="now" id="now"></div>
+    <span class="muted">🔈</span><input type="range" id="vol" aria-label="Volume" min="0" max="100" value="70" style="width:110px">
+    <input type="search" id="q" placeholder="Search" aria-label="Search" style="width:170px">
+  </div>
+  <div class="cols">
+    <div class="side"><div class="h">Library</div><div role="listbox" aria-label="Library" id="lib"></div><div class="h">Playlists</div><div role="listbox" aria-label="Playlists" id="pls"></div></div>
+    <div class="list" role="grid" aria-label="Songs" id="list"></div>
+  </div>
+</div>
+<script src="kit.js"></script>
+<script>
+const $ = (s) => document.querySelector(s);
+const raw = `Come Together|The Beatles|4:19;Something|The Beatles|3:02;Hey Jude|The Beatles|7:11;Let It Be|The Beatles|4:03;Imagine|John Lennon|3:07;
+Wonderwall|Oasis|4:18;Don't Look Back in Anger|Oasis|4:48;Bohemian Rhapsody|Queen|5:55;Don't Stop Me Now|Queen|3:29;Under Pressure|Queen & David Bowie|4:08;
+Heroes|David Bowie|6:07;Space Oddity|David Bowie|5:15;Billie Jean|Michael Jackson|4:54;Thriller|Michael Jackson|5:57;Purple Rain|Prince|8:41;
+Africa|Toto|4:55;Take On Me|a-ha|3:45;Sweet Child o' Mine|Guns N' Roses|5:56;Smells Like Teen Spirit|Nirvana|5:01;Losing My Religion|R.E.M.|4:28;
+Creep|Radiohead|3:58;Karma Police|Radiohead|4:21;Mr. Brightside|The Killers|3:42;Seven Nation Army|The White Stripes|3:51;Clocks|Coldplay|5:07;
+Viva la Vida|Coldplay|4:01;Rolling in the Deep|Adele|3:48;Hallo Welt|Lea Keller|3:10;Dancing Queen|ABBA|3:50;Waterloo|ABBA|2:46;
+Hotel California|Eagles|6:30;Dreams|Fleetwood Mac|4:14;Go Your Own Way|Fleetwood Mac|3:38;Here Comes the Sun|The Beatles|3:05;Penny Lane|The Beatles|3:00;
+Blackbird|The Beatles|2:18;Yellow Submarine|The Beatles|2:38;Eleanor Rigby|The Beatles|2:06;Get Back|The Beatles|3:11;Help!|The Beatles|2:18`;
+const songs = raw.split(";").map((s) => { const [title, artist, time] = s.trim().split("|"); return { title, artist, time }; });
+S.playing = "Hey Jude"; S.paused = false; S.volume = 70; S.shuffle = false; S.repeat = false; S.queue = [];
+S.playlists = { "Road Trip": ["Africa", "Mr. Brightside", "Go Your Own Way"], "Workout": ["Seven Nation Army", "Thriller"], "Chill": ["Blackbird", "Dreams"] };
+let view = "Songs", selected = null, query = "";
+function play(t) { S.playing = t; S.paused = false; S.history = (S.history || []).concat([t]); render(); }
+function step(d) {
+  const list = view === "Songs" ? songs.map((s) => s.title) : S.playlists[view];
+  if (d > 0 && S.queue.length) return play(S.queue.shift());
+  let i = list.indexOf(S.playing);
+  if (S.shuffle && d > 0) i = (i + 7) % list.length; else i = (i + d + list.length) % list.length;
+  play(list[i < 0 ? 0 : i]);
+}
+function addTo(pl, t) { if (!S.playlists[pl].includes(t)) S.playlists[pl].push(t); render(); }
+function render() {
+  const p = songs.find((s) => s.title === S.playing);
+  $("#now").innerHTML = p ? `<b>${Kit.esc(p.title)}</b> — ${Kit.esc(p.artist)}${S.paused ? ' <span class="muted">(paused)</span>' : ""}` : "";
+  $("#play").setAttribute("aria-label", S.paused ? "Play" : "Pause"); $("#play").textContent = S.paused ? "▶" : "⏸";
+  $("#shuffle").setAttribute("aria-checked", S.shuffle); $("#repeat").setAttribute("aria-checked", S.repeat);
+  $("#lib").innerHTML = ""; $("#pls").innerHTML = "";
+  for (const [box, names] of [["#lib", ["Songs"]], ["#pls", Object.keys(S.playlists)]])
+    for (const n of names) {
+      const r = Kit.el(`<div role="option" aria-selected="${view === n}">${box === "#pls" ? '<span aria-hidden="true">♫ </span>' : ""}${Kit.esc(n)}</div>`);
+      r.onclick = () => { view = n; render(); };
+      $(box).appendChild(r);
+    }
+  const titles = view === "Songs" ? songs.map((s) => s.title) : S.playlists[view];
+  const list = $("#list"), top = list.scrollTop;
+  list.innerHTML = "";
+  for (const t of titles) {
+    const s = songs.find((x) => x.title === t);
+    if (query && !(s.title + " " + s.artist).toLowerCase().includes(query.toLowerCase())) continue;
+    const r = Kit.el(`<div role="row" aria-selected="${selected === t}"><span>${S.playing === t ? `<span role="img" aria-label="${S.paused ? "Paused" : "Now playing"}">${S.paused ? "❙❙" : "♪"}</span>` : ""}</span><span>${Kit.esc(s.title)}</span><span>${Kit.esc(s.artist)}</span><span>${s.time}</span></div>`);
+    r.onclick = () => { selected = t; list.querySelectorAll("[role=row]").forEach((x) => x.setAttribute("aria-selected", x === r)); };
+    r.ondblclick = () => play(t);
+    Kit.contextMenu(r, () => [{ t: "Play", run: () => play(t) }, { t: "Play Next", run: () => { S.queue.unshift(t); } }, { t: "Play Later", run: () => { S.queue.push(t); } }, "-",
+      { t: "Add to Playlist", submenu: Object.keys(S.playlists).map((pl) => ({ t: pl, run: () => addTo(pl, t) })) }, "-", { t: "Get Info" }]);
+    list.appendChild(r);
+  }
+  list.scrollTop = top;
+}
+$("#play").onclick = () => { S.paused = !S.paused; render(); };
+$("#next").onclick = () => step(1);
+$("#prev").onclick = () => step(-1);
+$("#shuffle").onclick = () => { S.shuffle = !S.shuffle; render(); };
+$("#repeat").onclick = () => { S.repeat = !S.repeat; render(); };
+$("#vol").addEventListener("input", (e) => (S.volume = Number(e.target.value)));
+$("#q").addEventListener("input", (e) => { query = e.target.value; render(); });
+Kit.keys[" "] = (e) => { if (document.activeElement.tagName !== "INPUT") { S.paused = !S.paused; render(); } };
+Kit.app("Music", $("#music"), { title: () => "Music" });
+Kit.menubar("Music", {
+  Music: [{ t: "About Music" }, { t: "Settings…", k: "⌘," }],
+  File: [{ t: "New Playlist", k: "⌘N" }],
+  Controls: [{ t: "Play / Pause", k: "Space", run: () => { S.paused = !S.paused; render(); } }, { t: "Next", k: "⌘→", run: () => step(1) }, { t: "Previous", k: "⌘←", run: () => step(-1) }, "-",
+    { t: "Increase Volume", k: "⌘↑", run: () => { S.volume = Math.min(100, S.volume + 10); $("#vol").value = S.volume; } },
+    { t: "Decrease Volume", k: "⌘↓", run: () => { S.volume = Math.max(0, S.volume - 10); $("#vol").value = S.volume; } }, "-",
+    { t: "Shuffle", run: () => { S.shuffle = !S.shuffle; render(); } }],
+});
+render(); Kit.show();
+</script>
+</body></html>

@@ -1,0 +1,129 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Mail</title>
+<style>
+.cols { flex: 1; display: flex; min-height: 0; }
+.side { width: 170px; background: #f0eff4; border-right: 1px solid #ddd; padding: 8px 0; }
+.list { width: 360px; border-right: 1px solid #ddd; overflow-y: auto; }
+.list [role=row] { border-bottom: 1px solid #eee; padding: 6px 10px; }
+.list .from { font-weight: 600; } .list .subj { color: #333; } .list .date { float: right; color: #888; font-size: 11px; }
+.view { flex: 1; padding: 16px; overflow-y: auto; }
+.compose { position: absolute; top: 60px; left: 300px; width: 560px; background: #fff; border: 1px solid #bbb; border-radius: 10px; box-shadow: 0 10px 40px rgba(0,0,0,.3); padding: 10px; display: flex; flex-direction: column; gap: 6px; z-index: 30; }
+.compose input { width: 100%; }
+.compose [contenteditable] { min-height: 160px; }
+.flag { color: #f39c12; }
+</style></head>
+<body>
+<div class="win" id="mail">
+  <div class="titlebar">
+    <button data-icon title="New Message" id="tb-new">✎</button>
+    <button data-icon id="tb-reply" title="Reply">↩</button>
+    <button data-icon id="tb-trash">🗑</button>
+    <button data-icon id="tb-flag">⚑</button>
+    <span style="flex:1"></span>
+    <input type="search" id="search" placeholder="Search" aria-label="Search">
+  </div>
+  <div class="cols">
+    <div class="side" role="listbox" aria-label="Mailboxes" id="boxes"></div>
+    <div class="list" role="grid" aria-label="Messages" id="list"></div>
+    <div class="view" id="view"><p class="muted">No message selected</p></div>
+  </div>
+</div>
+<script src="kit.js"></script>
+<script>
+const P = new URLSearchParams(location.search);
+const names = ["Marco Rossi", "Lisa Chen", "Swiss Rail", "Spam King", "Acme Billing", "Tom Weber", "Anna Keller", "GitHub", "Sara Novak", "Peter Frei"];
+const subjects = ["Dinner on Saturday?", "Q3 project plan", "Your weekly newsletter", "You won a prize!!!", "Invoice 2026-118 from Acme", "Launch checklist", "Photos from the trip", "[repo] New pull request", "Question about the budget", "Bike for sale"];
+const msgs = [];
+for (let i = 0; i < 34; i++) {
+  const k = i < 4 ? i : (i === 29 ? 4 : 5 + (i % 5));
+  msgs.push({ id: "m" + i, from: names[k], email: names[k].toLowerCase().replace(/ /g, ".") + "@example.com",
+    subject: i === 29 || i < 4 ? subjects[k] : subjects[k] + (i > 9 ? " (" + i + ")" : ""), box: "Inbox", flagged: false,
+    date: (i < 10 ? "Today " : (i < 20 ? "Yesterday " : "Mon ")) + (9 + (i % 8)) + ":" + (10 + i),
+    body: i === 29 ? "Please find attached invoice 2026-118. Amount due: CHF 1,240.00 by 31 December." :
+      (k === 8 ? "Hi! Can we go over the budget tomorrow? We still need the numbers for Q4." :
+      "Hello,\n\nthis is message " + i + " from " + names[k] + ".\n\nBest regards") });
+}
+msgs[4].from = "Peter Frei"; msgs[4].subject = "Action items from today's meeting"; msgs[4].email = "peter.frei@example.com";
+msgs[4].body = "Action items:\n1. Book the meeting room\n2. Send the slides to Anna\n3. Order new chairs";
+S.sent = []; S.flagged = []; S.deleted = []; S.moved = {}; S.opened = null;
+const boxes = ["Inbox", "Sent", "Drafts", "Archive", "Projects", "Junk"];
+let box = "Inbox", query = "", current = null;
+const $ = (s) => document.querySelector(s);
+function renderBoxes() {
+  $("#boxes").innerHTML = "";
+  for (const b of boxes) {
+    const r = Kit.el(`<div role="option" aria-selected="${b === box}">${b}</div>`);
+    r.onclick = () => { box = b; renderBoxes(); renderList(); };
+    $("#boxes").appendChild(r);
+  }
+}
+function visibleMsgs() {
+  return msgs.filter((m) => m.box === box && !S.deleted.includes(m.id) &&
+    (!query || (m.from + " " + m.subject + " " + m.body).toLowerCase().includes(query.toLowerCase())));
+}
+function renderList() {
+  $("#list").innerHTML = "";
+  for (const m of visibleMsgs()) {
+    const r = Kit.el(`<div role="row" aria-selected="${current === m}"><span class="date">${m.date}</span><div class="from">${m.flagged ? '<span class="flag">⚑</span> ' : ""}${Kit.esc(m.from)}</div><div class="subj">${Kit.esc(m.subject)}</div></div>`);
+    r.onclick = () => open(m);
+    r.ondblclick = () => open(m);
+    Kit.contextMenu(r, () => [
+      { t: "Reply", run: () => { open(m); reply(); } }, { t: "Forward", run: () => { open(m); forward(); } },
+      { t: m.flagged ? "Unflag" : "Flag", run: () => { open(m); flag(); } }, "-",
+      { t: "Move to", submenu: boxes.filter((b) => b !== m.box).map((b) => ({ t: b, run: () => move(m, b) })) },
+      { t: "Delete", run: () => { open(m); del(); } }]);
+    $("#list").appendChild(r);
+  }
+}
+function open(m) {
+  current = m; S.opened = m.id;
+  $("#view").innerHTML = `<h2>${Kit.esc(m.subject)}</h2><div><b>From:</b> ${Kit.esc(m.from)} &lt;${m.email}&gt;</div><div class="muted">${m.date}</div><hr><div style="white-space:pre-wrap">${Kit.esc(m.body)}</div>`;
+  renderList();
+}
+function move(m, b) { m.box = b; S.moved[m.from] = b; if (current === m) { current = null; $("#view").innerHTML = ""; } renderList(); }
+function flag() { if (!current) return; current.flagged = !current.flagged; S.flagged = msgs.filter((m) => m.flagged).map((m) => m.from); renderList(); }
+function del() { if (!current) return; S.deleted.push(current.id); S.deletedFrom = (S.deletedFrom || []).concat([current.from]); current = null; $("#view").innerHTML = ""; renderList(); }
+function compose(to = "", subject = "", body = "") {
+  document.querySelectorAll(".compose").forEach((c) => c.remove());
+  const c = Kit.el(`<div class="compose" role="group" aria-label="New Message">
+    <div class="row"><button aria-label="Send" data-icon id="send">➤</button><button id="attach" title="Attach">📎</button><span style="flex:1"></span><button aria-label="Close" data-icon id="close">✕</button></div>
+    <input id="to" aria-label="To:" value="${Kit.esc(to)}"><input id="cc" aria-label="Cc:"><input id="subject" aria-label="Subject:" value="${Kit.esc(subject)}">
+    <div id="files" class="muted"></div>
+    <div contenteditable="true" id="body" aria-label="Message body"></div></div>`);
+  c.querySelector("#body").innerText = body;
+  const files = [];
+  c.querySelector("#close").onclick = () => c.remove();
+  c.querySelector("#attach").onclick = () => {
+    const pick = Kit.sheet(`<b>Choose a file to attach</b><div role="grid" aria-label="Files" id="picker">${["report.pdf", "budget.xlsx", "photo.jpg", "notes.txt"].map((f) => `<div role="row" aria-selected="false">${f}</div>`).join("")}</div>`,
+      [{ t: "Cancel", cancel: true }, { t: "Choose", primary: true, run: (d) => { const s = d.querySelector('[aria-selected="true"]'); if (!s) return false; files.push(s.innerText); c.querySelector("#files").textContent = "Attached: " + files.join(", "); } }]);
+    pick.querySelectorAll("[role=row]").forEach((r) => (r.onclick = () => { pick.querySelectorAll("[role=row]").forEach((x) => x.setAttribute("aria-selected", "false")); r.setAttribute("aria-selected", "true"); }));
+  };
+  c.querySelector("#send").onclick = () => {
+    const to = c.querySelector("#to").value.trim();
+    if (!to) { S.sendErrors = (S.sendErrors || 0) + 1; Kit.sheet("<b>This message has no recipient.</b><div>Add at least one recipient in the To: field.</div>", [{ t: "OK", primary: true, cancel: true }], { alert: true }); return; }
+    S.sent.push({ to, cc: c.querySelector("#cc").value, subject: c.querySelector("#subject").value, body: c.querySelector("#body").innerText, attachments: files.slice() });
+    c.remove();
+  };
+  $("#mail").appendChild(c);
+  setTimeout(() => (to ? c.querySelector("#body") : c.querySelector("#to")).focus(), 0);
+}
+function reply() { if (current) compose(current.email, "Re: " + current.subject, "\n\nOn " + current.date + ", " + current.from + " wrote:\n> " + current.body.split("\n")[0]); }
+function forward() { if (current) compose("", "Fwd: " + current.subject, "\n\n---------- Forwarded message ----------\n" + current.body); }
+$("#tb-new").onclick = () => compose();
+$("#tb-reply").onclick = reply;
+$("#tb-trash").onclick = del;
+$("#tb-flag").onclick = flag;
+$("#search").addEventListener("input", (e) => { query = e.target.value; renderList(); });
+Kit.app("Mail", $("#mail"), { title: () => box + " – " + visibleMsgs().length + " messages" });
+Kit.menubar("Mail", {
+  Mail: [{ t: "About Mail" }, { t: "Settings…", k: "⌘," }],
+  File: [{ t: "New Message", k: "⌘N", run: () => compose() }, { t: "Close Window", k: "⌘W" }],
+  Edit: [{ t: "Undo", k: "⌘Z" }, { t: "Find", k: "⌥⌘F", run: () => $("#search").focus() }],
+  Message: [{ t: "Reply", k: "⌘R", run: reply }, { t: "Forward", k: "⇧⌘F", run: forward },
+    { t: "Flag", k: "⇧⌘L", run: flag }, { t: "Delete", k: "⌘⌫", run: del },
+    { t: "Move to Archive", k: "⌃⌘A", run: () => current && move(current, "Archive") }],
+  Window: [{ t: "Minimize", k: "⌘M" }],
+});
+renderBoxes(); renderList(); Kit.show();
+</script>
+</body></html>

@@ -1,0 +1,149 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Slack</title>
+<style>
+.titlebar { background: #3f0e40; border-bottom: 0; }
+.titlebar input { width: 420px; margin: 0 auto; background: #5d3a5e; border-color: #7a5a7b; color: #fff; }
+.titlebar input::placeholder { color: #d8c8d8; }
+.titlebar button[data-icon] { border: 0; background: none; color: #fff; }
+.cols { flex: 1; display: flex; min-height: 0; }
+.side { width: 220px; background: #3f0e40; color: #e8dce8; padding: 8px 6px; overflow-y: auto; }
+.side h3 { color: #fff; margin: 4px 10px 10px; font-size: 16px; }
+.side h4 { margin: 14px 10px 4px; font-size: 12px; font-weight: 600; color: #cdb8cd; }
+.side [role=option] { border-radius: 6px; padding: 4px 10px; }
+.side [role=option][aria-selected=true] { background: #1164a3; }
+.side [role=option].unread { font-weight: 700; color: #fff; }
+.main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.main h2, .thread h2 { margin: 0; padding: 10px 16px; font-size: 15px; border-bottom: 1px solid #e5e5e5; }
+.main h2 .muted { font-weight: 400; font-size: 12px; margin-left: 8px; }
+.msgs { flex: 1; overflow-y: auto; padding: 8px 0; }
+.msg { padding: 6px 16px; }
+.msg:hover { background: #f6f6f6; }
+.msg .who { font-weight: 700; } .msg .time { color: #888; font-size: 11px; margin-left: 6px; }
+.msg .pinned { color: #b07d00; font-size: 11px; }
+.msg .chips button { border-radius: 12px; padding: 0 8px; margin: 4px 4px 0 0; background: #eef4fb; border-color: #b9d4f0; font-size: 12px; }
+.msg button.replies { border: 0; background: none; color: #1264a3; padding: 0; font-weight: 600; font-size: 12px; margin-top: 2px; }
+.composer { margin: 0 16px 14px; border: 1px solid #bbb; border-radius: 8px; }
+.composer [contenteditable] { border: 0; min-height: 40px; padding: 8px 10px; }
+.composer [contenteditable]:empty::before { content: attr(data-placeholder); color: #999; }
+.composer .bar { display: flex; justify-content: flex-end; padding: 4px 6px; }
+.composer .bar button { border: 0; background: #007a5a; color: #fff; }
+.thread { width: 340px; border-left: 1px solid #ddd; display: flex; flex-direction: column; }
+.thread h2 { display: flex; justify-content: space-between; align-items: center; }
+.thread h2 button { border: 0; background: none; }
+</style></head>
+<body>
+<div class="win" id="slack">
+  <div class="titlebar"><button data-icon aria-label="Back">←</button><button data-icon aria-label="Forward">→</button><input id="search" type="search" placeholder="Search Acme" aria-label="Search Acme"></div>
+  <div class="cols">
+    <div class="side"><h3>Acme</h3><h4>Channels</h4><div role="listbox" aria-label="Channels" id="chans"></div><h4>Direct messages</h4><div role="listbox" aria-label="Direct messages" id="dms"></div></div>
+    <div class="main"><h2 id="head"></h2><div class="msgs" role="list" id="msgs"></div>
+      <div class="composer"><div contenteditable="true" id="box"></div><div class="bar"><button data-icon aria-label="Send now" id="send">➤</button></div></div></div>
+    <div class="thread" id="thread" hidden></div>
+  </div>
+</div>
+<script src="kit.js"></script>
+<script>
+const $ = (s) => document.querySelector(s);
+const chans = [["general", "Company-wide announcements"], ["design", "Mockups, reviews, feedback"], ["engineering", "Builds and code"], ["launch", "Launch planning for January"], ["random", "Everything else"]];
+const dms = [["dm-anna", "Anna Keller"], ["dm-tom", "Tom Weber"], ["dm-lisa", "Lisa Chen"]];
+const people = ["Tom Weber", "Lisa Chen", "Marco Rossi", "Sara Novak", "Anna Keller"];
+const filler = ["Morning all!", "Coffee machine on 3 is fixed.", "Who has the HDMI adapter?", "Reminder: expense reports are due Friday.", "Lunch at 12:30 anyone?",
+  "The printer is out of paper again.", "Great demo yesterday, team.", "I'll be out on Thursday afternoon.", "Can someone review the hiring doc?", "Welcome Sara to the team!",
+  "Parking garage closes at 20:00 this week.", "New stickers are in the kitchen.", "Remember to lock your screen.", "Fire drill on Wednesday at 11.", "The Wi-Fi in room B is slow, IT is on it.",
+  "Office plants need watering, volunteers?", "Christmas party on 19 December!", "Pizza is here.", "Please clean the fridge by Friday."];
+const M = [];
+const add = (id, ch, who, time, text, replies = []) => M.push({ id, ch, who, time, text, replies, reacts: {} });
+filler.forEach((t, i) => add("g" + (i < 3 ? i : i + 1), "general", people[i % 5], `${8 + Math.floor(i / 4)}:${String(10 + i * 2).padStart(2, "0")}`, t));
+add("g3", "general", "Peter Frei", "8:16", "Reminder: the new door code for the office is 4821, it works from Monday.");
+M.sort((a, b) => +a.id.slice(1) - +b.id.slice(1));
+add("g20", "general", "Anna Keller", "13:02", "Can we move tomorrow's standup to 10:00? I have a dentist appointment at 9.");
+add("g21", "general", "Marco Rossi", "13:05", "Fine with me.");
+add("d1", "design", "Sara Novak", "10:12", "Uploaded the first draft of the onboarding screens.");
+add("d2", "design", "Lisa Chen", "10:40", "Looks good! Can we try a lighter header?");
+add("e1", "engineering", "Tom Weber", "9:02", "Build 1.8.2 is green.");
+add("e2", "engineering", "Marco Rossi", "9:30", "Deploying to staging at 15:00.");
+add("l1", "launch", "Anna Keller", "11:00", "Press kit is almost done.");
+add("l2", "launch", "Lisa Chen", "11:20", "I'd suggest we launch on 14 January. Does that date work for everyone?", [{ who: "Tom Weber", time: "11:31", text: "Fine by me." }]);
+add("l3", "launch", "Marco Rossi", "11:45", "Landing page copy is in the doc.");
+add("r1", "random", "Sara Novak", "12:00", "Look at this sunset from the roof 🌅");
+add("t1", "dm-tom", "Tom Weber", "Yesterday", "Thanks for the notes on the slides!");
+add("a1", "dm-anna", "Anna Keller", "Monday", "Are you coming to the offsite?");
+add("c1", "dm-lisa", "Lisa Chen", "Monday", "Sent you the budget sheet.");
+S.posts = []; S.reactions = {}; S.pins = []; S.channel = "general"; S.thread = null;
+const EMOJI = [["thumbsup", "👍"], ["heart", "❤️"], ["joy", "😂"], ["eyes", "👀"], ["tada", "🎉"], ["white_check_mark", "✅"], ["pray", "🙏"]];
+const chanName = (c) => (c.startsWith("dm-") ? dms.find((d) => d[0] === c)[1] : "#" + c);
+let query = "";
+function renderSide() {
+  for (const [box, list] of [["#chans", chans], ["#dms", dms]]) {
+    $(box).innerHTML = "";
+    for (const [id, label] of list) {
+      const o = Kit.el(`<div role="option" aria-selected="${S.channel === id}">${id.startsWith("dm-") ? "" : "# "}${Kit.esc(id.startsWith("dm-") ? label : id)}</div>`);
+      if (id === "launch" || id === "dm-tom") o.classList.add("unread");
+      o.onclick = () => { S.channel = id; S.thread = null; query = ""; $("#search").value = ""; render(); };
+      $(box).appendChild(o);
+    }
+  }
+}
+function msgEl(m) {
+  const chips = Object.entries(m.reacts).map(([n, c]) => `<button aria-label="${n} reaction, ${c}">${EMOJI.find((e) => e[0] === n)[1]} ${c}</button>`).join("");
+  const el = Kit.el(`<div role="listitem" class="msg">${S.pins.includes(m.id) ? '<div class="pinned">📌 Pinned by you</div>' : ""}<span class="who">${Kit.esc(m.who)}</span><span class="time">${m.time}</span><div class="body">${Kit.esc(m.text)}</div>${chips ? `<div class="chips">${chips}</div>` : ""}${m.replies.length ? `<button class="replies">${m.replies.length} ${m.replies.length === 1 ? "reply" : "replies"}</button>` : ""}</div>`);
+  const r = el.querySelector(".replies"); if (r) r.onclick = () => openThread(m);
+  el.querySelectorAll(".chips button").forEach((b, i) => (b.onclick = () => react(m, Object.keys(m.reacts)[i])));
+  Kit.contextMenu(el, () => [{ t: "Reply in thread", run: () => openThread(m) }, { t: "Add reaction", submenu: EMOJI.map(([n, e]) => ({ t: `${e} ${n}`, run: () => react(m, n) })) }, "-",
+    { t: S.pins.includes(m.id) ? "Un-pin from channel" : "Pin to channel", run: () => pin(m) }, { t: "Copy text", run: () => { S.clipboard = m.text; } }, { t: "Copy link", run: () => { S.clipboard = "https://acme.slack.com/archives/" + m.id; } }, "-", { t: "Mark unread" }]);
+  return el;
+}
+function render() {
+  renderSide();
+  const c = chans.find((x) => x[0] === S.channel);
+  $("#head").innerHTML = `${Kit.esc(chanName(S.channel))}${c ? ` <span class="muted">${Kit.esc(c[1])}</span>` : ""}`;
+  const box = $("#msgs");
+  box.innerHTML = "";
+  M.filter((m) => m.ch === S.channel && (!query || m.text.toLowerCase().includes(query.toLowerCase()))).forEach((m) => box.appendChild(msgEl(m)));
+  box.scrollTop = box.scrollHeight;
+  $("#box").setAttribute("aria-label", "Message " + chanName(S.channel));
+  $("#box").dataset.placeholder = "Message " + chanName(S.channel);
+  renderThread();
+}
+function renderThread() {
+  const t = $("#thread"), m = M.find((x) => x.id === S.thread);
+  t.hidden = !m;
+  if (!m) return;
+  t.innerHTML = `<h2><span>Thread <span class="muted">${Kit.esc(chanName(m.ch))}</span></span><button data-icon aria-label="Close" id="tclose">✕</button></h2><div class="msgs" role="list" aria-label="Thread"></div>
+    <div class="composer"><div contenteditable="true" aria-label="Reply…" data-placeholder="Reply…" id="tbox"></div><div class="bar"><button data-icon aria-label="Send reply" id="tsend">➤</button></div></div>`;
+  const list = t.querySelector(".msgs");
+  list.appendChild(msgEl(m));
+  m.replies.forEach((r) => list.appendChild(Kit.el(`<div role="listitem" class="msg"><span class="who">${Kit.esc(r.who)}</span><span class="time">${r.time}</span><div class="body">${Kit.esc(r.text)}</div></div>`)));
+  t.querySelector("#tclose").onclick = () => { S.thread = null; renderThread(); };
+  t.querySelector("#tsend").onclick = () => send(t.querySelector("#tbox"), m);
+  t.querySelector("#tbox").addEventListener("keydown", enter((el) => send(el, m)));
+}
+function openThread(m) { S.thread = m.id; renderThread(); setTimeout(() => $("#tbox").focus(), 0); }
+function react(m, n) { const mine = (S.reactions[m.id] || []).includes(n); S.reactions[m.id] = mine ? S.reactions[m.id].filter((x) => x !== n) : (S.reactions[m.id] || []).concat([n]); m.reacts[n] = (m.reacts[n] || 0) + (mine ? -1 : 1); if (!m.reacts[n]) delete m.reacts[n]; render(); }
+function pin(m) { S.pins = S.pins.includes(m.id) ? S.pins.filter((x) => x !== m.id) : S.pins.concat([m.id]); render(); }
+function send(el, parent) {
+  const text = el.innerText.trim();
+  if (!text) return;
+  S.posts.push({ channel: parent ? parent.ch : S.channel, thread: parent ? parent.id : null, text });
+  if (parent) parent.replies.push({ who: "You", time: "Now", text });
+  else M.push({ id: "p" + S.posts.length, ch: S.channel, who: "You", time: "Now", text, replies: [], reacts: {} });
+  el.innerText = "";
+  render();
+  if (parent) setTimeout(() => $("#tbox").focus(), 0);
+}
+const enter = (fn) => (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); fn(e.currentTarget); } };
+$("#box").addEventListener("keydown", enter((el) => send(el, null)));
+$("#send").onclick = () => send($("#box"), null);
+$("#search").addEventListener("input", (e) => { query = e.target.value.trim(); render(); });
+Kit.app("Slack", $("#slack"), { title: () => `${chanName(S.channel).replace("#", "")} (${S.channel.startsWith("dm-") ? "DM" : "Channel"}) - Acme - Slack` });
+Kit.menubar("Slack", {
+  Slack: [{ t: "About Slack" }, { t: "Preferences…", k: "⌘," }],
+  File: [{ t: "New Message", k: "⌘N" }, { t: "Close Window", k: "⌘W" }],
+  Edit: [{ t: "Undo", k: "⌘Z" }, { t: "Search", k: "⌘G", run: () => $("#search").focus() }],
+  View: [{ t: "Toggle Sidebar", k: "⇧⌘D" }],
+  Go: [{ t: "Direct Messages", k: "⇧⌘K", run: () => { S.channel = "dm-anna"; render(); } }, { t: "Threads", k: "⇧⌘T" }],
+  Window: [{ t: "Minimize", k: "⌘M" }],
+});
+render(); Kit.show();
+</script>
+</body></html>

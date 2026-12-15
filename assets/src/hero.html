@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="base.css">
+<style>
+  body { width: 1280px; height: 640px; position: relative;
+    background:
+      radial-gradient(700px 460px at 920px 380px, rgba(47,107,255,0.10), transparent 70%),
+      radial-gradient(500px 300px at 1180px 640px, rgba(107,92,255,0.10), transparent 70%),
+      var(--paper); }
+  .brand { position: absolute; left: 80px; top: 72px; display: flex; align-items: center; gap: 10px;
+    font-size: 21px; font-weight: 600; letter-spacing: -0.02em; }
+  .brand .icon { width: 30px; height: 30px; overflow: hidden; border-radius: 7px; box-shadow: 0 2px 6px rgba(13,21,52,.25); }
+  .brand .icon img { display: block; width: calc(30px * 1024 / 824); margin: calc(-30px * 100 / 824); }
+  h1 { position: absolute; left: 76px; top: 214px; font-size: 62px; line-height: 0.98; font-weight: 700;
+    letter-spacing: -0.045em; }
+  .sub { position: absolute; left: 80px; top: 360px; width: 430px; font-size: 21px; line-height: 1.42;
+    color: var(--muted); letter-spacing: -0.01em; }
+  .how { position: absolute; left: 80px; top: 466px; font-size: 15px; color: var(--ink-2); }
+  .how kbd { font: inherit; font-weight: 600; display: inline-block; min-width: 26px; text-align: center;
+    padding: 2px 7px; border-radius: 6px; background: var(--surface); border: 1px solid var(--line);
+    box-shadow: 0 1px 0 var(--line); margin: 0 2px; }
+
+  .win { position: absolute; left: 600px; top: 150px; width: 620px; height: 410px; border-radius: 14px;
+    background: var(--surface); overflow: hidden;
+    box-shadow: 0 0 0 0.5px rgba(23,25,30,.14), 0 30px 70px rgba(23,25,30,.16), 0 8px 20px rgba(23,25,30,.06); }
+  .bar { height: 52px; display: flex; align-items: center; padding: 0 16px; border-bottom: 1px solid var(--line-2); }
+  .lights { display: flex; gap: 8px; }
+  .lights i { width: 12px; height: 12px; border-radius: 50%; background: var(--light-dot, #e3e5e9); display: block; }
+  .bar .title { margin-left: 128px; font-size: 14px; font-weight: 600; }
+  .bar .title span { font-weight: 400; color: var(--faint); margin-left: 6px; }
+  .tools { position: absolute; left: 436px; top: 12px; display: flex; gap: 8px; }
+  .tools b { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 7px; color: var(--tool, #5a5f69); }
+  .tools b.hot { background: var(--blue-wash); color: var(--blue-ink); }
+  .cols { display: flex; height: calc(100% - 52px); }
+  .side { width: 130px; background: var(--side, #f7f8fa); border-right: 1px solid var(--line-2); padding: 14px 10px; font-size: 13px; }
+  .side div { display: flex; justify-content: space-between; padding: 6px 8px; border-radius: 6px; color: var(--ink-2); }
+  .side div.on { background: var(--side-on, #e9ebef); color: var(--ink); font-weight: 600; }
+  .side div span { color: var(--faint); font-weight: 400; }
+  .list { width: 214px; border-right: 1px solid var(--line-2); }
+  .msg { padding: 11px 14px; border-bottom: 1px solid var(--line-2); font-size: 12.5px; line-height: 1.35; }
+  .msg .top { display: flex; justify-content: space-between; }
+  .msg b { font-weight: 600; }
+  .msg time { color: var(--faint); font-size: 11.5px; }
+  .msg p { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .msg.sel { background: var(--sel, #eef3ff); box-shadow: inset 2px 0 0 var(--blue); }
+  .read { flex: 1; padding: 58px 22px 20px; font-size: 13px; line-height: 1.55; color: var(--ink-2); }
+  .read h3 { font-size: 17px; font-weight: 650; color: var(--ink); letter-spacing: -0.01em; margin-bottom: 4px; }
+  .read .from { font-size: 12px; color: var(--faint); margin-bottom: 16px; }
+  .read p + p { margin-top: 10px; }
+
+  .ring { position: absolute; width: 46px; height: 46px; border-radius: 12px; border: 1.5px solid rgba(47,107,255,.75);
+    box-shadow: 0 0 0 5px rgba(47,107,255,.10), 0 0 0 10px rgba(107,92,255,.05); }
+  .cap { position: absolute; height: 30px; padding: 0 12px; border-radius: 15px; display: flex; align-items: center;
+    font-size: 13px; font-weight: 500; background: var(--cap, rgba(255,255,255,.9)); color: var(--ink);
+    box-shadow: 0 0 0 0.5px rgba(23,25,30,.1), 0 6px 16px rgba(23,25,30,.12); }
+  body.dark { --paper: #0b1028; --surface: #1a1c23; --ink: #f1f2f6; --ink-2: #c9ccd5; --muted: #a6abb7; --faint: #737a89;
+    --line: #2c2f38; --line-2: #262931; --side: #15171d; --side-on: #2a2d36; --light-dot: #3a3d46; --tool: #a6abb7;
+    --sel: #1f2a4d; --cap: #23262e;
+    background:
+      radial-gradient(1300px 320px at 50% 125%, rgba(123,92,255,.45), transparent 70%),
+      radial-gradient(700px 460px at 920px 380px, rgba(47,107,255,0.14), transparent 70%),
+      linear-gradient(180deg, #0d1534 0%, #090d22 60%, #06081a 100%); }
+  body.dark .win { box-shadow: 0 0 0 1px rgba(255,255,255,.08), 0 30px 70px rgba(0,0,0,.5); }
+  body.dark .notch { box-shadow: 0 0 0 1px rgba(255,255,255,.10), 0 10px 26px rgba(0,0,0,.4); }
+  body.dark .cap { box-shadow: 0 0 0 1px rgba(255,255,255,.1), 0 6px 16px rgba(0,0,0,.4); }
+  body.dark .tools b.hot { background: rgba(92,141,255,.18); color: #8fb0ff; }
+  body.dark kbd { box-shadow: 0 1px 0 #000; }
+</style></head>
+<body>
+  <div class="brand"><span class="icon"><img src="../../apps/mac/app/icon/icon-1024.png" alt=""></span>Spacedive</div>
+  <h1 class="display">Say it.<br>Your Mac does it.</h1>
+  <p class="sub">Open-source voice computer use for macOS. It reads the screen as text and clicks for you.</p>
+  <p class="how">Hold <kbd>⌃Space</kbd>, speak, let go.</p>
+
+  <div class="win">
+    <div class="bar">
+      <div class="lights"><i></i><i></i><i></i></div>
+      <div class="title">Inbox<span>12 unread</span></div>
+      <div class="tools">
+        <b class="hot"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="5" rx="1.2"/><path d="M5 9v9.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V9"/><path d="M10 13h4"/></svg></b>
+        <b><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13"/></svg></b>
+        <b><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 6 4 12l6 6"/><path d="M4 12h10a6 6 0 0 1 6 6"/></svg></b>
+        <b><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4h11l-2 4 2 4H5"/></svg></b>
+      </div>
+    </div>
+    <div class="cols">
+      <div class="side">
+        <div class="on">Inbox <span>12</span></div>
+        <div>Flagged <span>3</span></div>
+        <div>Drafts <span>1</span></div>
+        <div>Sent</div>
+        <div>Archive</div>
+      </div>
+      <div class="list">
+        <div class="msg sel"><div class="top"><b>Lena Brunner</b><time>09:41</time></div><p>Lake trip: tickets attached</p></div>
+        <div class="msg"><div class="top"><b>Marco Keller</b><time>08:12</time></div><p>Notes from Tuesday's call</p></div>
+        <div class="msg"><div class="top"><b>Parcel service</b><time>Yesterday</time></div><p>Your parcel arrives today</p></div>
+        <div class="msg"><div class="top"><b>Anna Rossi</b><time>Yesterday</time></div><p>Draft for the offer, v2</p></div>
+        <div class="msg"><div class="top"><b>Bank statement</b><time>Mon</time></div><p>November is ready to view</p></div>
+        <div class="msg"><div class="top"><b>Jonas Meier</b><time>Mon</time></div><p>Lunch on Thursday?</p></div>
+      </div>
+      <div class="read">
+        <h3>Lake trip: tickets attached</h3>
+        <div class="from">Lena Brunner, today at 09:41</div>
+        <p>Hi! Both tickets are attached. The train leaves at 8:04 from platform 7.</p>
+        <p>I booked the boat back at 17:30, so we have the whole afternoon by the lake.</p>
+        <p>See you Saturday,<br>Lena</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="ring" style="left:1029px; top:153px"></div>
+  <i class="arrow" data-size="30" style="left:1054px; top:179px"></i>
+  <div class="cap" style="left:1084px; top:210px">Archive</div>
+
+  <div class="notch" style="left:744px; top:0; height:44px; font-size:15px; padding:0 16px 0 12px"><span class="orb"></span>Archive the mail from Lena<span class="bars"><b style="height:6px"></b><b style="height:12px"></b><b style="height:9px"></b><b style="height:14px"></b><b style="height:7px"></b></span></div>
+  <script src="brand.js"></script>
+</body></html>

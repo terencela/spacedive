@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Google Calendar - Week</title>
+<!-- Reel fixture: a Google-Calendar-like week (the week of the real today). Events are role=button; drag one with the
+     mouse to another day/time (15-minute snap); a click without moving opens its details. State: window.reelState(). -->
+<style>
+ body{margin:0;font:13px "Google Sans",Roboto,Arial,sans-serif;color:#3c4043;background:#fff}
+ header{height:64px;display:flex;align-items:center;gap:12px;padding:0 16px;border-bottom:1px solid #dadce0}
+ header .logo{font-size:22px;width:180px}
+ header button{border:1px solid #dadce0;background:#fff;border-radius:4px;padding:8px 14px}
+ header h1{font-size:22px;font-weight:normal;margin:0 0 0 12px}
+ #grid{position:absolute;left:0;right:0;top:65px;bottom:0}
+ .heads{position:absolute;left:60px;right:0;top:0;height:64px;display:flex;border-bottom:1px solid #dadce0}
+ .head{flex:1;text-align:center;padding-top:8px}
+ .head .dow{font-size:11px;color:#70757a}.head .num{font-size:24px;display:block}
+ .head.today .num{background:#1a73e8;color:#fff;border-radius:50%;width:40px;height:40px;line-height:40px;margin:2px auto 0}
+ .hours{position:absolute;left:0;top:64px;width:60px}
+ .hours div{height:60px;font-size:10px;color:#70757a;text-align:right;padding-right:8px;box-sizing:border-box;transform:translateY(-6px)}
+ .cols{position:absolute;left:60px;right:0;top:64px;height:600px;display:flex}
+ .col{flex:1;border-left:1px solid #dadce0;position:relative;background:repeating-linear-gradient(#fff 0 59px,#dadce0 59px 60px)}
+ .ev{position:absolute;left:2px;right:6px;border-radius:4px;color:#fff;padding:2px 6px;box-sizing:border-box;overflow:hidden;cursor:grab;font-size:12px;line-height:15px}
+ .ev b{font-weight:500;display:block}
+ #pop{position:absolute;display:none;width:360px;background:#fff;box-shadow:0 8px 24px rgba(0,0,0,.25);border-radius:8px;padding:16px;z-index:5}
+ #pop h2{font-size:20px;font-weight:normal;margin:4px 0}
+ #ghost{position:absolute;pointer-events:none;opacity:.7;z-index:4;display:none}
+</style></head><body>
+<header><span class="logo">Calendar</span><button id="today">Today</button><button aria-label="Previous week">‹</button><button aria-label="Next week">›</button><h1 id="month"></h1></header>
+<div id="grid"><div class="heads" id="heads"></div><div class="hours" id="hours"></div><div class="cols" id="cols"></div></div>
+<div id="pop" role="dialog" aria-label="Event details"><button id="close" aria-label="Close">✕</button><button id="del" aria-label="Delete event">🗑</button><h2 id="pt"></h2><div id="pw"></div><p id="pd"></p></div>
+<div id="ghost" class="ev"></div>
+<script>
+const DAYS=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
+const MON=['January','February','March','April','May','June','July','August','September','October','November','December'];
+const T0=8*60, PX=1; // 8:00 at the top, 1 px per minute
+const now=new Date(); const today=new Date(now.getFullYear(),now.getMonth(),now.getDate());
+const monday=new Date(today); monday.setDate(today.getDate()-((today.getDay()+6)%7));
+const dates=[...Array(7)].map((_,i)=>{const d=new Date(monday);d.setDate(monday.getDate()+i);return d;});
+const iso=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+const ti=((today.getDay()+6)%7);
+const fmt=m=>{const h=Math.floor(m/60),mm=m%60,ap=h<12?'am':'pm',hh=((h+11)%12)+1;return mm?`${hh}:${String(mm).padStart(2,'0')}${ap}`:`${hh}${ap}`;};
+// the crit sits on today (or Monday when today is Sunday, so "tomorrow" stays in this week)
+const critDay=ti===6?0:ti;
+let events=[
+ {id:'crit',title:'Design crit',day:critDay,start:600,end:660,color:'#039be5',desc:'Reviewing the latest designs with Alex'},
+ {id:'standup1',title:'Standup',day:0,start:540,end:555,color:'#7986cb',desc:'Daily standup'},
+ {id:'standup3',title:'Standup',day:2,start:540,end:555,color:'#7986cb',desc:'Daily standup'},
+ {id:'lunch',title:'Lunch with Sam',day:3,start:720,end:780,color:'#33b679',desc:'Zeughauskeller'},
+ {id:'oneone',title:'1:1 Alex',day:(critDay+1)%7,start:840,end:870,color:'#f4511e',desc:'Weekly 1:1'},
+ {id:'gym',title:'Gym',day:4,start:1020,end:1080,color:'#8e24aa',desc:''},
+];
+const start0=JSON.parse(JSON.stringify(events)); let drags=0, clicks=0;
+document.getElementById('month').textContent=MON[monday.getMonth()]+' '+monday.getFullYear();
+const heads=document.getElementById('heads'),cols=document.getElementById('cols'),hours=document.getElementById('hours');
+dates.forEach((d,i)=>{const h=document.createElement('div');h.className='head'+(i===ti?' today':'');h.setAttribute('role','columnheader');
+ h.setAttribute('aria-label',`${DAYS[i]}, ${MON[d.getMonth()]} ${d.getDate()}${i===ti?', today':''}`);
+ h.innerHTML=`<span class="dow">${DAYS[i].slice(0,3).toUpperCase()}</span><span class="num">${d.getDate()}</span>`;heads.appendChild(h);
+ const c=document.createElement('div');c.className='col';c.dataset.i=i;cols.appendChild(c);});
+for(let m=T0;m<T0+600;m+=60){const h=document.createElement('div');h.textContent=m===T0?'':fmt(m).toUpperCase();hours.appendChild(h);}
+function render(){cols.querySelectorAll('.ev').forEach(e=>e.remove());
+ for(const ev of events){const e=document.createElement('div');e.className='ev';e.setAttribute('role','button');e.dataset.id=ev.id;
+  const d=dates[ev.day];
+  e.setAttribute('aria-label',`${fmt(ev.start)} to ${fmt(ev.end)}, ${ev.title}, ${MON[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`);
+  e.style.top=(ev.start-T0)*PX+'px';e.style.height=Math.max(15,(ev.end-ev.start)*PX-2)+'px';e.style.background=ev.color;
+  e.innerHTML=`<b>${ev.title}</b>${fmt(ev.start)} – ${fmt(ev.end)}`;cols.children[ev.day].appendChild(e);}}
+let drag=null;
+cols.addEventListener('mousedown',e=>{const t=e.target.closest('.ev');if(!t)return;e.preventDefault();
+ const r=t.getBoundingClientRect();drag={id:t.dataset.id,x:e.clientX,y:e.clientY,dx:e.clientX-r.left,dy:e.clientY-r.top,w:r.width,h:r.height,moved:false};});
+document.addEventListener('mousemove',e=>{if(!drag||!(e.buttons&1))return;if(Math.hypot(e.clientX-drag.x,e.clientY-drag.y)>4)drag.moved=true;
+ if(!drag.moved)return;const g=document.getElementById('ghost');const ev=events.find(v=>v.id===drag.id);g.style.display='block';g.style.background=ev.color;
+ g.style.left=(e.clientX-drag.dx)+'px';g.style.top=(e.clientY-drag.dy)+'px';g.style.width=drag.w+'px';g.style.height=drag.h+'px';g.innerHTML=`<b>${ev.title}</b>`;});
+document.addEventListener('mouseup',e=>{if(!drag)return;const d=drag;drag=null;document.getElementById('ghost').style.display='none';
+ const ev=events.find(v=>v.id===d.id);
+ if(!d.moved){clicks++;openPop(ev);return;}
+ const cr=cols.getBoundingClientRect();const col=Math.floor((e.clientX-cr.left)/(cr.width/7));if(col<0||col>6)return;
+ const delta=Math.round((e.clientY-d.y)/PX/15)*15;const len=ev.end-ev.start;
+ ev.day=col;ev.start=Math.min(Math.max(T0,ev.start+delta),T0+600-len);ev.end=ev.start+len;drags++;render();});
+function openPop(ev){const p=document.getElementById('pop');const d=dates[ev.day];p.style.display='block';p.style.left='420px';p.style.top='200px';
+ pt.textContent=ev.title;pw.textContent=`${DAYS[ev.day]}, ${MON[d.getMonth()]} ${d.getDate()} · ${fmt(ev.start)} – ${fmt(ev.end)}`;pd.textContent=ev.desc;p.dataset.id=ev.id;}
+document.getElementById('close').onclick=()=>{document.getElementById('pop').style.display='none';};
+document.getElementById('del').onclick=()=>{const p=document.getElementById('pop');events=events.filter(v=>v.id!==p.dataset.id);p.style.display='none';render();};
+window.reelState=()=>({events:events.map(v=>({id:v.id,day:v.day,date:iso(dates[v.day]),start:v.start,end:v.end})),
+ start:start0.map(v=>({id:v.id,day:v.day,start:v.start,end:v.end})),today:iso(today),critDay,drags,clicks});
+render();
+</script></body></html>

@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="base.css"><link rel="stylesheet" href="scene.css">
+<style>
+  /* Asking before a risky step: the arrow waits on Send, the countdown pill under it. Running out is no. */
+  body { width: 1280px; height: 470px; position: relative; }
+  .w { left: 250px; top: 50px; width: 780px; height: 340px; border-radius: 14px; }
+  .w .tb { height: 44px; font-size: 14px; gap: 8px; padding: 0 16px; }
+  .w .tb i { width: 12px; height: 12px; }
+  .f { position: absolute; left: 24px; right: 24px; height: 40px; border-bottom: 1px solid var(--w-line); display: flex; align-items: center; gap: 12px; font-size: 14px; }
+  .f span { color: var(--w-mute); width: 64px; }
+  .body { position: absolute; left: 24px; top: 150px; right: 24px; font-size: 14.5px; line-height: 1.6; color: var(--w-text); }
+  .body p + p { margin-top: 10px; }
+  .send { position: absolute; right: 18px; top: 9px; height: 27px; padding: 0 16px; border-radius: 7px; background: var(--blue); color: #fff;
+    font-size: 13px; font-weight: 600; display: grid; place-items: center; box-shadow: 0 0 0 4px rgba(47,107,255,.14); }
+  .cd { position: absolute; left: 744px; top: 104px; height: 46px; display: flex; align-items: center; gap: 12px; padding: 0 8px 0 8px; border-radius: 23px;
+    background: var(--w-bg); box-shadow: 0 0 0 1px var(--w-line), 0 14px 34px rgba(13,21,52,.22); font-size: 15px; font-weight: 600; color: var(--w-text); white-space: nowrap; }
+  body.dark .cd { box-shadow: 0 0 0 1px rgba(255,255,255,.10), 0 14px 34px rgba(0,0,0,.5); }
+  .cd .n { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 700;
+    background: conic-gradient(var(--blue) 0 30%, var(--w-line) 30% 100%); }
+  .cd .n b { width: 24px; height: 24px; border-radius: 50%; background: var(--w-bg); display: grid; place-items: center; }
+  .cd .in { color: var(--w-mute); font-weight: 500; }
+  .cd .sep { width: 1px; height: 22px; background: var(--w-line); }
+  .cd .cancel { padding: 6px 14px; border-radius: 15px; background: var(--w-bar); box-shadow: inset 0 0 0 1px var(--w-line); }
+  .cd .now { padding: 6px 12px; color: var(--blue); }
+  body.dark .cd .now { color: #7aa0ff; }
+</style></head>
+<body class="sky">
+  <div class="stars" data-n="40" data-seed="21"></div>
+  <div class="w">
+    <div class="tb"><i></i><i></i><i></i><span>Draft for the offer, v2</span><div class="send">Send</div></div>
+    <div class="f" style="top:52px"><span>To</span>Anna Rossi</div>
+    <div class="f" style="top:92px"><span>Subject</span>Draft for the offer, v2</div>
+    <div class="body"><p>Hi Anna,</p><p>Here is the second draft with your changes from Tuesday. The prices are on page 3.</p><p>Talk soon,<br>Lena</p></div>
+  </div>
+  <i class="arrow" data-size="30" data-state="muted" style="left:985px; top:80px"></i>
+  <div class="cd"><span class="n"><b>3</b></span>Send to Anna<span class="in">in 3 s</span><span class="sep"></span><span class="cancel">Cancel</span><span class="now">Now</span></div>
+  <script src="brand.js"></script>
+</body></html>
