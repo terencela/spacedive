@@ -7,6 +7,7 @@ by itself; deleting is never offered).
 from __future__ import annotations
 
 import datetime as dt
+import re
 import subprocess
 from typing import Any, Callable
 
@@ -32,8 +33,48 @@ def _q(s: str) -> str:
 
 def _date_script(var: str, stamp: str) -> str:
     d = dt.datetime.strptime(stamp, "%Y-%m-%d %H:%M")
-    return (f"set {var} to current date\nset year of {var} to {d.year}\nset month of {var} to {d.month}\n"
-            f"set day of {var} to {d.day}\nset hours of {var} to {d.hour}\nset minutes of {var} to {d.minute}\nset seconds of {var} to 0\n")
+    # Day 1 first: on 31 January, "set month to 2" alone would make it 31 February = 3 March.
+    return (f"set {var} to current date\nset day of {var} to 1\nset year of {var} to {d.year}\n"
+            f"set month of {var} to {d.month}\nset day of {var} to {d.day}\nset hours of {var} to {d.hour}\n"
+            f"set minutes of {var} to {d.minute}\nset seconds of {var} to 0\n")
+
+
+_NOT_ALLOWED_TO = re.compile(r"(?:not (?:authori[sz]ed|allowed) to send apple ?events to|"
+                             r"keine berechtigung,? apple ?events an)\s+(?:„|\")?([^\".“”]+?)(?:“|\")?\s*(?:zu senden)?\s*[.(]", re.I)
+
+
+def plain_error(e: BaseException, app: str = "", failed: str = "") -> str:
+    """An osascript / subprocess failure as one plain sentence for the person: never the script or the command line,
+    never a stack of lines. Automation refused names the app and the switch to turn on. `failed` leads any other
+    failure (default "That didn't work"), followed by the first line of the reason."""
+    from spacedive.lang import t
+
+    msg = str(e)
+    if isinstance(e, subprocess.TimeoutExpired):
+        return (t("{app} hat nicht rechtzeitig geantwortet.", "{app} didn't answer in time.", app=app) if app
+                else t("Das hat zu lange gedauert, die App hat nicht geantwortet.", "That took too long, the app didn't answer."))
+    if "-1743" in msg or _NOT_ALLOWED_TO.search(msg):
+        m = _NOT_ALLOWED_TO.search(msg)
+        name = app or (m.group(1).strip() if m else "") or t("diese App", "this app")
+        return t("macOS erlaubt Spacedive nicht, {app} zu steuern. Schalte es ein unter Systemeinstellungen › "
+                 "Datenschutz & Sicherheit › Automation › Spacedive › {app}.",
+                 "macOS doesn't let Spacedive control {app}. Turn it on in System Settings › Privacy & Security › "
+                 "Automation › Spacedive › {app}.", app=name)
+    if "(-600)" in msg or "isn't running" in msg or "is not running" in msg:
+        return (t("{app} läuft nicht. Öffne es und versuch es nochmals.", "{app} isn't running. Open it and try again.",
+                  app=app) if app else t("Die App läuft nicht. Öffne sie und versuch es nochmals.",
+                                         "The app isn't running. Open it and try again."))
+    if "(-1728)" in msg or "-1728" in msg:
+        return (t("{app} hat das nicht gefunden.", "{app} couldn't find that.", app=app) if app
+                else t("Das habe ich in der App nicht gefunden.", "The app couldn't find that."))
+    line = next((ln.strip() for ln in msg.splitlines() if ln.strip()), "")
+    line = re.sub(r"^\d+:\d+:\s*", "", line)  # "12:40: execution error: …" → the reason
+    line = re.sub(r"^(?:execution error|Ausführungsfehler):\s*", "", line, flags=re.I)
+    line = re.sub(r"\s*\(-?\d+\)\s*$", "", line)
+    lead = failed or t("Das hat nicht geklappt", "That didn't work")
+    if not line or "osascript" in line or "tell application" in line.lower() or len(line) > 160:
+        return lead + "."
+    return f"{lead}: {line.rstrip('.')}."
 
 
 def script_for(tool: str, a: dict[str, Any], today: dt.date | None = None) -> tuple[str, str, bool]:
@@ -109,18 +150,25 @@ def handle(utterance: str, *, chat: Callable[..., dict[str, Any]] = llm.chat_jso
                 utterance, max_tokens=300)
     from spacedive.lang import t
 
-    tool, args = str(call.get("tool", "")), call.get("args") or {}
+    tool, args = str(call.get("tool", "")), call.get("args")
+    no_match = t("Das konnte ich nicht zuordnen, weder einer Notiz noch einer Erinnerung oder einem Termin.",
+                 "I couldn't match that to a note, reminder or event.")
+    if args is None:
+        args = {}
+    if not isinstance(args, dict):
+        return no_match
     try:
         script, label, writes = script_for(tool, args, now.date())
-    except (ValueError, KeyError) as e:
-        return t("Das konnte ich nicht zuordnen ({e}).", "I couldn't match that to a note, reminder or event ({e}).", e=e)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return no_match
     if not broker.get().check("apple" if writes else "read", label, app=tool.split("_")[0], route="apple",
                               key=label_for(tool, args, "de")):
         return t("Abgebrochen.", "Cancelled.")
     try:
         out = run(script)
     except Exception as e:  # noqa: BLE001
-        return t("Das hat nicht geklappt: {e}", "That didn't work: {e}", e=e)
+        return plain_error(e, {"note": "Notes", "notes": "Notes", "reminder": "Reminders", "reminders": "Reminders",
+                               "event": "Calendar", "events": "Calendar"}.get(tool.split("_")[0], ""))
     if writes:
         said = _done(tool, args)
     else:

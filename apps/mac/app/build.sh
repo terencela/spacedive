@@ -35,7 +35,9 @@ done
 [[ -z "$DEVID" ]] || { HARDENED=1; STABLE=0; }
 HERE="$ROOT/apps/mac/app"
 ENT="$HERE/Spacedive.entitlements"
-VERSION="${VERSION:-0.5.0}"
+# The app's version is the package's (pyproject.toml [project] version), like install-app.sh; an argument overrides.
+VERSION="${VERSION:-$(sed -n 's/^version *= *"\([^"]*\)".*/\1/p' "$ROOT/pyproject.toml" 2>/dev/null | head -n 1)}"
+VERSION="${VERSION:-0.0.0}"
 NAME="${APP_NAME:-Spacedive}"
 BUNDLE_ID="${APP_BUNDLE_ID:-app.$(echo "$NAME" | tr "[:upper:]" "[:lower:]")}"
 DIST="$ROOT/dist"

@@ -16,8 +16,10 @@ Pick the engine with SPACEDIVE_TTS (or TTS_ENGINE; SPACEDIVE_VOICE also works wh
 Local mode (SPACEDIVE_LOCAL=1) never uses a hosted engine: replies stay on this Mac.
 Replies are cleaned for the ear (spacedive/voice/speech_text.py) and spoken sentence by sentence: the first sentence
 plays while the next ones are made (`Speaker.say_stream` also takes a reply that is still being written).
-A hosted engine gets SPACEDIVE_TTS_TIMEOUT (4 s); on a timeout or an error it is off for the session and the
-on-device voice takes over (or, with only robotic voices, the caption and a chime). Errors go to the app log.
+A hosted engine gets SPACEDIVE_TTS_TIMEOUT (8 s) per sentence. A short hiccup (429, 5xx, lost connection, empty
+audio) is tried once more after 250 ms; otherwise the next engine speaks that sentence and the hosted one is tried
+again on the next. Two failures in a row rest it for 60 s (SPACEDIVE_TTS_REST). A refused key or a wrong voice ID or
+model (401, 402, 403, 404, 422) turns it off for the session and the user is told once. Errors go to the app log.
 Anything that fails falls back to `say`. A basic (robotic) macOS voice stays silent unless SPACEDIVE_TALK=all
 (spacedive/voice/talk.py): the caption shows the reply. Premium/Enhanced macOS voices, Kokoro, Piper and hosted ones speak.
 
@@ -81,6 +83,14 @@ PERSONA = os.environ.get("PERSONA", "plain")  # plain (default) | alfred | cowbo
 # ElevenLabs premade voices: George = warm British narrator (Alfred), Bill = old American male (cowboy)
 _ELEVEN_DEFAULTS = {"alfred": "JBFqnCBsd6RMkjVDRZzb", "cowboy": "pqHfZKP75CvOlQylNhV4", "plain": "JBFqnCBsd6RMkjVDRZzb"}
 ELEVEN_VOICE = os.environ.get("ELEVENLABS_VOICE_ID", _ELEVEN_DEFAULTS.get(PERSONA, _ELEVEN_DEFAULTS["alfred"]))
+_VOICE_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
+
+
+def eleven_voice_ok(voice: str | None = None) -> bool:
+    """A voice ID is letters, digits, - and _ (at most 128): anything else would change the request URL."""
+    return bool(_VOICE_ID.fullmatch(ELEVEN_VOICE if voice is None else voice))
+
+
 ELEVEN_MODEL = os.environ.get("ELEVENLABS_MODEL", "eleven_flash_v2_5")  # multilingual, 32 languages
 ELEVEN_SPEED = os.environ.get("ELEVENLABS_SPEED", "1.1")
 
@@ -319,7 +329,9 @@ def available(engine: str) -> tuple[bool, str]:
     if engine == "openrouter":
         return (True, "ready (" + OPENROUTER_MODEL + ")") if openrouter_key() else (False, "needs OPENROUTER_API_KEY")
     if engine == "elevenlabs":
-        return (True, "ready") if ELEVEN_KEY else (False, "needs ELEVENLABS_API_KEY")
+        if not ELEVEN_KEY:
+            return False, "needs ELEVENLABS_API_KEY"
+        return (True, "ready") if eleven_voice_ok() else (False, "ELEVENLABS_VOICE_ID is not a valid voice ID")
     return False, "unknown engine"
 
 
@@ -359,7 +371,10 @@ def chain(engine: str | None = None) -> list[str]:
     out: list[str] = []
     if e == "auto":
         if not local and ELEVEN_KEY:
-            out.append("elevenlabs")
+            if eleven_voice_ok():
+                out.append("elevenlabs")
+            else:
+                applog.warn("tts", "ELEVENLABS_VOICE_ID is not a valid voice ID; ElevenLabs is off")
         if kokoro_available():
             out.append("kokoro")
         if piper_available():
@@ -373,6 +388,91 @@ def chain(engine: str | None = None) -> list[str]:
             print(f"  (tts: {e} {available(e)[1]}; using say)")
     out.append("say")
     return out
+
+
+def _status(exc: BaseException | None) -> int | None:
+    return getattr(getattr(exc, "response", None), "status_code", None)
+
+
+def _refused(exc: BaseException | None) -> bool:
+    """The hosted voice said no to the key or the account (401, 402, 403), or does not know the voice ID or model
+    (404, 422): a setup error, trying again cannot help."""
+    return _status(exc) in (401, 402, 403, 404, 422)
+
+
+def _not_found(exc: BaseException | None) -> bool:
+    return _status(exc) in (404, 422)
+
+
+def _retryable(exc: BaseException | None) -> bool:
+    """A short hiccup worth one more try: rate limit, server error, lost connection, empty audio. Never a setup
+    error and never our own timeout."""
+    code = _status(exc)
+    if code is not None:
+        return code == 429 or code >= 500
+    if isinstance(exc, httpx.TimeoutException):
+        return False
+    return isinstance(exc, httpx.TransportError) or (isinstance(exc, ValueError) and "empty audio" in str(exc))
+
+
+# Engines the user was already told about this session (one notice each, however many speakers).
+_TOLD: set[str] = set()
+_NAMES = {"elevenlabs": "ElevenLabs", "openrouter": "OpenRouter", "kokoro": "Kokoro", "piper": "Piper"}
+
+
+def _tell_user(engine: str, nxt: str, not_found: bool) -> None:
+    """Say once on screen why the voice changed (a refused key or an unknown voice)."""
+    if engine in _TOLD:
+        return
+    _TOLD.add(engine)
+    try:
+        from spacedive import lang
+        from spacedive.pointer import buddy
+
+        name = _NAMES.get(engine, engine)
+        other = lang.t("die Mac-Stimme", "the Mac voice") if nxt == "say" else _NAMES.get(nxt, nxt)
+        if not_found:
+            text = lang.t("{name} kennt diese Stimme oder dieses Modell nicht, darum spricht {other}. "
+                          "Prüf die Stimmen-ID in den Einstellungen.",
+                          "{name} doesn't know that voice ID or model, so {other} speaks. Check the voice ID in Settings.",
+                          name=name, other=other)
+        else:
+            text = lang.t("{name} hat den Schlüssel abgelehnt, darum spricht {other}. Prüf Einstellungen › Schlüssel.",
+                          "{name} refused the key, so {other} speaks. Check Settings › Keys.", name=name, other=other)
+        buddy.notice(text)
+    except Exception as e:  # noqa: BLE001  (a missing buddy never breaks speech)
+        applog.warn("tts", f"voice notice not shown: {e}")
+
+
+def voices(key: str | None = None, client: httpx.Client | None = None) -> list[dict[str, str]]:
+    """Every ElevenLabs voice the key can use, as [{"id", "name"}] sorted by name (GET /v2/voices, all pages).
+    Empty without a key. Raises httpx errors so the caller can say what went wrong."""
+    key = ELEVEN_KEY if key is None else key
+    if not key:
+        return []
+    http = client or httpx.Client(timeout=httpx.Timeout(20.0))
+    found: dict[str, str] = {}
+    token, seen = None, set()
+    try:
+        while True:
+            params = {"page_size": 100}
+            if token:
+                params["next_page_token"] = token
+            r = http.get("https://api.elevenlabs.io/v2/voices", headers={"xi-api-key": key}, params=params)
+            r.raise_for_status()
+            data = r.json()
+            for v in data.get("voices") or []:
+                vid, name = v.get("voice_id"), v.get("name")
+                if vid and eleven_voice_ok(vid):
+                    found[vid] = name or vid
+            token = data.get("next_page_token")
+            if not data.get("has_more", bool(token)) or not token or token in seen:
+                break
+            seen.add(token)
+    finally:
+        if client is None:
+            http.close()
+    return sorted(({"id": k, "name": v} for k, v in found.items()), key=lambda d: (d["name"].lower(), d["id"]))
 
 
 def pick(lang: str, engines: list[str]) -> str:
@@ -447,11 +547,32 @@ def say_synthesize(text: str, path: Path, voice: str, rate: int) -> Path | None:
 
 # ------------------------------------------------------------------ speaker
 
-# A hosted voice gets this long (connect + whole sentence) before the on-device voice takes over for the session.
-CLOUD_TIMEOUT = float(os.environ.get("SPACEDIVE_TTS_TIMEOUT", "4.0"))
+
+def _plain(text: str) -> str:
+    """Lower case, letters and digits only, single spaces (to compare what was heard with what was said)."""
+    return " ".join(re.sub(r"[^\w]+", " ", (text or "").lower()).replace("_", " ").split())
+
+# A hosted voice gets this long (connect + whole sentence) before the next engine speaks that sentence.
+CLOUD_TIMEOUT = float(os.environ.get("SPACEDIVE_TTS_TIMEOUT", "8.0"))
+# One slow or failed sentence never turns the hosted voice off: the next sentence tries it again. After
+# CLOUD_STRIKES failures in a row it rests for CLOUD_REST_S, then is tried again. Only a refused key or an
+# empty account (HTTP 401, 402, 403) turns it off for the session: every try would fail the same way.
+CLOUD_STRIKES = int(os.environ.get("SPACEDIVE_TTS_STRIKES", "2"))
+CLOUD_REST_S = float(os.environ.get("SPACEDIVE_TTS_REST", "60"))
 # How long the player waits for the next sentence (the reply may still be being written).
 NEXT_SENTENCE_WAIT = float(os.environ.get("SPACEDIVE_TTS_NEXT_WAIT", "30"))
 _END = object()
+
+
+def _limits() -> httpx.Limits:
+    """Keep the voice connection open between replies (httpx closes an idle one after 5 s: a new TLS handshake
+    before every answer)."""
+    try:
+        from spacedive.brain import warm
+
+        return warm.limits()
+    except Exception:  # noqa: BLE001
+        return httpx.Limits(keepalive_expiry=30.0)
 
 
 @dataclass
@@ -473,8 +594,15 @@ class Speaker:
         self.rate = config.TTS_RATE
         self.proc: subprocess.Popen | None = None
         self.last_engine = self.engine
-        self.http = httpx.Client(timeout=httpx.Timeout(CLOUD_TIMEOUT))
-        self.failed: set[str] = set()  # hosted engines that timed out or failed: not tried again this session
+        self.http = httpx.Client(timeout=httpx.Timeout(CLOUD_TIMEOUT), limits=_limits())
+        if self.enabled and "elevenlabs" in self.engines:  # the voice host is warmed with the model hosts on key down
+            try:
+                from spacedive.brain import warm
+
+                warm.register(self.http, "https://api.elevenlabs.io")
+            except Exception:  # noqa: BLE001
+                pass
+        self.failed: set[str] = set()  # hosted engines whose key was refused (401/402/403): off for this session
         self.first_sound_s: float | None = None  # reply → first sound started, last reply (seconds)
         self._errors: dict[str, BaseException] = {}
         self._gen = 0  # bumped by interrupt(): a running reply stops at its next step
@@ -482,6 +610,10 @@ class Speaker:
         self._pipe_gen = -1
         self._lock = threading.Lock()
         self.level_sink = None  # optional callback(0..1): the reply's level while it plays (buddy), ~30 Hz
+        self.on_idle = None  # optional callback(): a reply finished playing on its own (not interrupted)
+        self.last_spoken = ""  # what the last reply said, as spoken (for is_echo)
+        self.spoke_until = 0.0  # time.monotonic() when the last reply stopped sounding
+        self._making: dict[int, int] = {}  # generation → replies whose first sentence is still being made
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
         if self.enabled and self.engine in HOSTED:
             threading.Thread(target=self._prewarm, daemon=True).start()
@@ -550,11 +682,11 @@ class Speaker:
     def render(self, text: str, lang: str, to_file: bool = False) -> tuple[str, Path | None]:
         """Make the audio for one sentence. Returns (engine used, file) — file None means "speak live with say".
 
-        A hosted engine that times out (CLOUD_TIMEOUT) or fails is marked failed for this session and the next
-        engine (on-device) is used. to_file=True also renders `say` to a file (for `spacedive voice test --out`).
+        A hosted engine that times out (CLOUD_TIMEOUT) or fails leaves this sentence to the next engine and is tried
+        again on the next one (see mark_failed). to_file=True also renders `say` to a file (`spacedive voice test --out`).
         """
         for engine in self.engines:
-            if engine in self.failed or not supports(engine, lang):
+            if self.resting(engine) or not supports(engine, lang):
                 continue
             if engine == "say":
                 if not to_file:
@@ -580,11 +712,28 @@ class Speaker:
             proc = self.proc
         if proc and proc.poll() is None:
             proc.terminate()
+            self.spoke_until = time.monotonic()
 
     def speaking(self) -> bool:
+        """True while a reply plays, and already while its first sentence is being made (so Stop works then too)."""
         if self.proc and self.proc.poll() is None:
             return True
+        if self.__dict__.get("_making", {}).get(self._gen):
+            return True
         return bool(self._pipe and self._pipe.is_alive() and self._pipe_gen == self._gen)
+
+    def is_echo(self, text: str, now: float | None = None) -> bool:
+        """Did the mic just hear our own voice? True while speaking, within 1.5 s after, or when the heard text is the
+        last reply (or a part of it of 12+ characters)."""
+        if self.speaking():
+            return True
+        now = time.monotonic() if now is None else now
+        if self.spoke_until and now - self.spoke_until < 1.5:
+            return True
+        heard, said = _plain(text), _plain(self.last_spoken)
+        if not heard or not said:
+            return False
+        return heard == said or (len(heard) >= 12 and heard in said)
 
     def voice_for(self, engine: str, lang: str) -> str:
         if engine == "say":
@@ -639,7 +788,17 @@ class Speaker:
     def _speak(self, first: str, rest: list[str] | Iterator[str], lang: str, wait: bool, whole: str | None,
                start: int | None = None) -> float:
         t0 = time.perf_counter()
-        c = self.clip(first, lang)
+        mark = self._gen if start is None else start
+        making = self.__dict__.setdefault("_making", {})
+        with self._lock:
+            making[mark] = making.get(mark, 0) + 1
+        try:
+            c = self.clip(first, lang)
+        finally:
+            with self._lock:
+                making[mark] -= 1
+                if making[mark] <= 0:
+                    making.pop(mark, None)
         if c is None:
             return 0.0  # never a robotic voice: the caller shows the caption and plays the chime
         with self._play_lock:
@@ -654,6 +813,7 @@ class Speaker:
             rest = []
         if not self._play(c, gen):
             return 0.0
+        self.last_spoken = c.text
         self.first_sound_s = time.perf_counter() - t0
         applog.info("tts", f"first sound after {self.first_sound_s:.2f} s ({c.engine})")
         est = 0.25 + len((whole or first).split()) * 60.0 / self.rate
@@ -662,6 +822,7 @@ class Speaker:
             self._pipe = threading.Thread(target=self._pipeline, args=(gen, iter(rest), lang), daemon=True,
                                           name="tts-pipeline")
             self._pipe.start()
+        threading.Thread(target=self._watch_idle, args=(gen,), daemon=True, name="tts-idle").start()
         if wait:
             if self._pipe is not None and self._pipe_gen == gen:
                 self._pipe.join()
@@ -697,6 +858,22 @@ class Speaker:
             self._wait_playing(gen)
             if not self._play(nxt, gen):
                 return
+            self.last_spoken = (self.last_spoken + " " + nxt.text).strip()
+
+    def _watch_idle(self, gen: int) -> None:
+        """When reply `gen` ends on its own: note the time (is_echo) and call on_idle (the caption may go)."""
+        while self._gen == gen and ((self._pipe is not None and self._pipe_gen == gen and self._pipe.is_alive())
+                                    or (self.proc is not None and self.proc.poll() is None)):
+            time.sleep(0.05)
+        if self._gen != gen:
+            return
+        self.spoke_until = time.monotonic()
+        cb = self.__dict__.get("on_idle")
+        if cb is not None:
+            try:
+                cb()
+            except Exception as e:  # noqa: BLE001
+                applog.warn("tts", f"on_idle failed: {e}")
 
     def _wait_playing(self, gen: int) -> None:
         while self.proc is not None and self.proc.poll() is None and self._gen == gen:
@@ -718,12 +895,21 @@ class Speaker:
 
     def _synth_bounded(self, text: str, engine: str, lang: str) -> Path | None:
         """Synthesize; a hosted engine runs in its own thread with a hard CLOUD_TIMEOUT (DNS hangs included).
-        On a timeout or an error the engine is marked failed for the session. Never hangs."""
+        On a timeout or an error the failure is counted (mark_failed). Never hangs."""
         if engine not in HOSTED:
             return self._synthesize(text, engine, lang)
         box: list[Path | None] = []
-        t = threading.Thread(target=lambda: box.append(self._synthesize(text, engine, lang)), daemon=True,
-                             name=f"tts-{engine}")
+
+        def attempt() -> None:
+            t0 = time.monotonic()
+            p = self._synthesize(text, engine, lang)
+            if p is None and _retryable(self._errors.get(engine)) and time.monotonic() - t0 < CLOUD_TIMEOUT / 2:
+                time.sleep(0.25)  # a short hiccup: one more try before the next engine takes the sentence
+                self._errors.pop(engine, None)
+                p = self._synthesize(text, engine, lang)
+            box.append(p)
+
+        t = threading.Thread(target=attempt, daemon=True, name=f"tts-{engine}")
         t.start()
         t.join(CLOUD_TIMEOUT + 0.25)
         if t.is_alive():
@@ -733,17 +919,47 @@ class Speaker:
         p = box[0] if box else None
         if p is None:
             self.mark_failed(engine, "failed", self._errors.pop(engine, None))
+        else:
+            self._strikes()[engine] = 0
         return p
 
+    def _strikes(self) -> dict[str, int]:
+        return self.__dict__.setdefault("_strike_count", {})
+
+    def _rests(self) -> dict[str, float]:
+        return self.__dict__.setdefault("_rest_until", {})
+
+    def resting(self, engine: str) -> bool:
+        """Skipped for now: turned off for the session (key refused), or resting after failures in a row."""
+        return engine in self.failed or self._rests().get(engine, 0.0) > time.monotonic()
+
     def mark_failed(self, engine: str, why: str, exc: BaseException | None = None) -> None:
-        """Stop using a hosted engine for the rest of the session; the on-device voice (or caption + chime) takes over."""
+        """A hosted engine failed one sentence; the next engine speaks it. A refused key or empty account (HTTP 401,
+        402, 403) turns the engine off for the session; CLOUD_STRIKES failures in a row rest it for CLOUD_REST_S."""
+        refused = _refused(exc)
         with self._lock:
             if engine in self.failed:
                 return
-            self.failed.add(engine)
-        nxt = next((e for e in self.engines if e not in self.failed), "say")
-        applog.error("tts", f"{engine} {why}; using {nxt} for this session", exc)
-        print(f"  (tts: {engine} {why}; using {nxt} for this session)")
+            newly_off = refused
+            n = self._strikes()[engine] = self._strikes().get(engine, 0) + 1
+            if refused:
+                self.failed.add(engine)
+            elif n >= CLOUD_STRIKES:
+                self._rests()[engine] = time.monotonic() + CLOUD_REST_S
+                self._strikes()[engine] = 0
+        nxt = next((e for e in self.engines if e != engine and not self.resting(e)), "say")
+        if refused and _not_found(exc):
+            line = f"{engine} {why} (voice ID or model not found); using {nxt} for this session"
+        elif refused:
+            line = f"{engine} {why} (key refused or no credit); using {nxt} for this session"
+        elif engine in self._rests() and self._rests()[engine] > time.monotonic():
+            line = f"{engine} {why} {n} times in a row; using {nxt} for {CLOUD_REST_S:g} s, then {engine} again"
+        else:
+            line = f"{engine} {why}; {nxt} speaks this sentence, {engine} the next"
+        applog.error("tts", line, exc)
+        print(f"  (tts: {line})")
+        if newly_off:
+            _tell_user(engine, nxt, _not_found(exc))
 
     def _synthesize(self, text: str, engine: str | None = None, lang: str = "en") -> Path | None:
         engine = engine or self.engine
@@ -821,12 +1037,23 @@ class Speaker:
 _default: Speaker | None = None
 
 
-def speak(text: str, lang: str | None = None, wait: bool = False, kind: str = "answer") -> float:
-    """Say `text` in `lang` (or the language it is written in) with the configured engine."""
+def set_default(speaker: Speaker | None) -> None:
+    """Use this speaker for every tts.speak() (guide steps, suggestions): one voice, so Esc, Stop and the talk key
+    hush them all, and a new line replaces the one before instead of talking over it."""
+    global _default
+    _default = speaker
+
+
+def default() -> Speaker:
     global _default
     if _default is None:
         _default = Speaker()
-    return _default.say(text, wait=wait, lang=lang, kind=kind)
+    return _default
+
+
+def speak(text: str, lang: str | None = None, wait: bool = False, kind: str = "answer") -> float:
+    """Say `text` in `lang` (or the language it is written in) on the shared speaker (set_default)."""
+    return default().say(text, wait=wait, lang=lang, kind=kind)
 
 
 def timed_render(speaker: Speaker, text: str, lang: str) -> tuple[str, Path | None, float]:

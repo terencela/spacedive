@@ -1,7 +1,7 @@
 """Voice and text, and changing a task while it runs.
 
 * The pill's text field (apps/mac/buddy/Bubble.swift, spacedive/typed.py): Enter → the same path as a spoken final.
-* Corrections mid-task (spacedive/amend.py): "no, the other one", "stop, do X instead", "also add Y" reach the running
+* Corrections mid-task (spacedive/amend.py): "no, not that one", "stop, do X instead", "also add Y" reach the running
   agent's goal, the run goes on from the current screen, the pill shows the new instruction.
 * Esc stops a running task, but not while the field has the keyboard (spacedive/control.py).
 
@@ -36,7 +36,7 @@ def _clean():
 # ---------------------------------------------------------------- what kind of correction it is
 
 @pytest.mark.parametrize("said,kind,shown", [
-    ("no, the other one", "fix", "no, the other one"),
+    ("no, not that one", "fix", "no, not that one"),
     ("nein, den anderen", "fix", "nein, den anderen"),
     ("stop, do the slides instead", "redirect", "do the slides"),
     ("Stop. Open Safari instead.", "redirect", "Open Safari"),
@@ -61,10 +61,10 @@ def test_plain_stop_still_stops():
 
 
 def test_merge_words_each_kind_for_the_next_decision():
-    goal = amend.merge("draft a new email", ["no, the other one", "stop, do X instead", "also add Y", "write it to Andrew"])
+    goal = amend.merge("draft a new email", ["no, not that one", "stop, do X instead", "also add Y", "write it to Andrew"])
     lines = goal.splitlines()
     assert lines[0] == "draft a new email"
-    assert "Correction of the last step" in lines[2] and lines[2].endswith("no, the other one")
+    assert "Correction of the last step" in lines[2] and lines[2].endswith("no, not that one")
     assert "New instruction, replaces the request" in lines[3] and "current screen" in lines[3]
     assert "In addition" in lines[4] and lines[4].endswith("also add Y")
     assert lines[5] == "- write it to Andrew"
@@ -73,7 +73,7 @@ def test_merge_words_each_kind_for_the_next_decision():
 # ---------------------------------------------------------------- the running agent takes them, no restart
 
 @pytest.mark.parametrize("said,marker", [
-    ("no, the other one", "Correction of the last step"),
+    ("no, not that one", "Correction of the last step"),
     ("stop, write the subject Skydive instead", "New instruction"),
     ("also add the subject Skydive", "In addition"),
 ])
@@ -107,8 +107,8 @@ def test_redirect_shows_the_new_instruction_on_the_working_bar():
     b.begin("draft a new email")
     b.redirected("stop, open Safari instead")
     assert b.last == {"cmd": "working", "text": "Opening Safari", "task": True} and b.phase == "working"
-    b.redirected("no, the other one")
-    assert b.last["text"] == "No, the other one"
+    b.redirected("no, not that one")
+    assert b.last["text"] == "No, not that one"
     assert not b.redirected("   ")
 
 
@@ -210,27 +210,27 @@ def test_typing_event_sets_the_flag_and_typed_clears_it():
 
 # ---------------------------------------------------------------- Esc: stop the task, not while typing
 
-def test_one_esc_stops_a_running_task_and_does_not_arm_quit():
+def test_one_esc_stops_a_running_task_and_never_quits():
     stopped, quit_ = threading.Event(), threading.Event()
     t = [0.0]
     key = control.StopKey(on_stop=lambda: None, on_quit=quit_.set, clock=lambda: t[0], quit_window_s=0.6,
                           on_esc=control.esc_stops(stopped.set, running=lambda: True))
-    assert key.esc_pressed() is False
+    assert key.esc_pressed() is True
     assert stopped.wait(1.0)
     t[0] = 0.2
-    assert key.esc_pressed() is False  # a second Esc right after the stop is another stop, never a quit
-    assert not quit_.is_set()
+    assert key.esc_pressed() is True  # a second Esc right after the stop is another stop, never a quit
+    assert not quit_.wait(0.05)
 
 
-def test_esc_with_no_task_keeps_the_double_press_quit():
+def test_esc_twice_with_nothing_running_does_nothing():
     stopped, quit_ = threading.Event(), threading.Event()
     t = [0.0]
     key = control.StopKey(on_stop=lambda: None, on_quit=quit_.set, clock=lambda: t[0], quit_window_s=0.6,
                           on_esc=control.esc_stops(stopped.set, running=lambda: False))
-    key.esc_pressed()
+    assert key.esc_pressed() is False
     t[0] = 0.3
-    assert key.esc_pressed() is True and quit_.wait(1.0)
-    assert not stopped.is_set()
+    assert key.esc_pressed() is False
+    assert not quit_.wait(0.05) and not stopped.is_set()
 
 
 def test_esc_stop_uses_the_running_agent_and_can_be_turned_off(monkeypatch):

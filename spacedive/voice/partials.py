@@ -151,10 +151,71 @@ _DANGLING = {"the", "a", "an", "to", "my", "new", "and", "or", "of", "in", "on",
              "les", "un", "une", "de", "du", "des", "il", "lo", "gli", "el", "los", "las"}
 
 
+# "Turn it on", "log in", "zoom in", "mach es an": a particle that ends a phrasal verb ends the sentence.
+_PARTICLES = {"on", "in", "off", "up", "at", "an", "aus", "ein", "zu", "auf"}
+_PHRASAL = {"turn", "switch", "log", "sign", "zoom", "check", "plug", "tune", "hold", "try", "put", "move", "carry",
+            "go", "come", "scroll", "look", "pick", "dial", "mach", "mache", "schalt", "schalte", "dreh", "drehe",
+            "melde", "log", "logg", "zoom", "zoome", "mach's", "machs"}
+
+
+def _ends_phrasal(words: list[str]) -> bool:
+    if not words or words[-1] not in _PARTICLES or len(words) > 6:
+        return False
+    if len(words) >= 2 and words[-2] in ("the", "a", "an", "der", "die", "das", "den", "ein", "eine", "my", "mein"):
+        return False
+    return any(w in _PHRASAL for w in words[:-1])
+
+
 def incomplete(text: str) -> bool:
-    """True for a fragment that is not a whole command: empty, or ending on an article / preposition / "new"."""
+    """True for a fragment that is not a whole command: empty, or ending on an article / preposition / "new"
+    ("turn it on", "log in" are whole)."""
     words = [w for w in "".join(c if c.isalnum() or c.isspace() else " " for c in (text or "").lower()).split() if w]
-    return not words or words[-1] in _DANGLING
+    return not words or (words[-1] in _DANGLING and not _ends_phrasal(words))
+
+
+# Said alone, these are not a request: dropped without a model call.
+_FILLERS = {"um", "uh", "uhm", "umm", "hmm", "hm", "mhm", "er", "erm", "ah", "äh", "ähm", "aeh", "oh", "okay", "ok",
+            "so", "well", "yeah", "yes", "hey", "hi", "hello", "spacedive", "hey spacedive", "also", "na ja", "naja",
+            "euh", "bon", "eh", "allora", "pues", "bueno", "thanks", "thank you", "danke", "merci", "grazie", "gracias"}
+# A request cut off before its object: kept and joined with what comes next.
+_DANGLING_MORE = {"but", "so", "then", "because", "if", "when", "this", "these", "that", "your", "our", "please",
+                  "also", "aber", "dann", "weil", "wenn", "bitte", "diese", "diesen", "dieses", "auch"}
+_LEAD_INS = ("can you", "could you", "would you", "will you", "i want", "i want to", "i need", "i need to",
+             "i'd like", "i'd like to", "i would like to", "let's", "lets", "go ahead and", "and then", "please",
+             "kannst du", "könntest du", "koenntest du", "ich möchte", "ich moechte", "ich will", "ich brauche",
+             "mach mal", "peux tu", "est ce que tu peux", "je veux", "puedes", "quiero", "puoi", "voglio")
+CARRY_S = 8.0  # an unfinished request waits this long for the rest
+
+
+def _words(text: str) -> list[str]:
+    t = (text or "").lower().replace("’", "'")
+    return [w for w in "".join(c if c.isalnum() or c.isspace() or c == "'" else " " for c in t).split() if w]
+
+
+def judge(text: str) -> str:
+    """"filler" (um, okay, hey: nothing to do), "incomplete" (cut off before its object: "Open the", "can you"),
+    or "complete"."""
+    words = _words(text)
+    if not words:
+        return "filler"
+    joined = " ".join(words)
+    if joined in _FILLERS or all(w in _FILLERS for w in words):
+        return "filler"
+    if (words[-1] in _DANGLING and not _ends_phrasal(words)) or words[-1] in _DANGLING_MORE:
+        return "incomplete"
+    if joined in _LEAD_INS or any(joined.endswith(" " + x) for x in _LEAD_INS if len(x.split()) > 1):
+        return "incomplete"
+    return "complete"
+
+
+def join_carry(carry: tuple[str, float] | None, text: str, now: float) -> str:
+    """The rest of a request cut off within CARRY_S: "can you" + "open Safari" → "can you open Safari"."""
+    if not carry or not carry[0] or now - carry[1] > CARRY_S:
+        return text
+    head, said = carry[0].strip(), (text or "").strip()
+    if not said or said.lower().startswith(head.lower()):
+        return said or head
+    return f"{head} {said}"
 
 
 def act_on_partials() -> bool:
@@ -262,6 +323,17 @@ class PartialController:
                 self._timer = threading.Timer(delay, self._decide, args=("debounce",))
             self._timer.daemon = True
             self._timer.start()
+
+    def deciding_final(self) -> bool:
+        """The final is being planned (or waits for its turn) and has not acted yet."""
+        with self._lock:
+            return bool(self.final and not self.acted_on
+                        and (self._deciding or (self._timer is not None and self._timer.is_alive())))
+
+    def claimed(self) -> bool:
+        """The final of this utterance already started acting (its reply may still be on the way)."""
+        with self._lock:
+            return bool(self.final and self.acted_on)
 
     def wait_until_idle(self, timeout_s: float = 6.0) -> None:
         """Block until no decide is running (used after final so reset does not race)."""

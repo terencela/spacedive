@@ -74,8 +74,17 @@ def wrap_ax(el: Any, role: str = "AXUnknown", pid: int = 0, actions: list[str] |
     return node
 
 
+def _stop_check() -> None:
+    """A press or a written value is input too: not after a stop (spacedive/act/synth.py checks every event the same way)."""
+    from spacedive.act import synth
+
+    if synth.stop_requested():
+        raise synth.Stopped("stopped before this press went out")
+
+
 def ax_click(el: Any, *, role: str = "AXButton", pid: int = 0, actions: list[str] | None = None) -> bool:
     """AXPress / AXConfirm path from the accessibility helper. Not System Events keystroke."""
+    _stop_check()
     acts = list(actions or [])
     if not acts:
         try:
@@ -96,6 +105,7 @@ def ax_click(el: Any, *, role: str = "AXButton", pid: int = 0, actions: list[str
 
 def ax_set_value(el: Any, text: str, *, role: str = "AXTextArea", pid: int = 0, submit: bool = False) -> bool:
     """AXUIElementSetAttributeValue(kAXValueAttribute) from the accessibility helper's type_into."""
+    _stop_check()
     acts: list[str] = []
     try:
         import ApplicationServices as AS  # type: ignore

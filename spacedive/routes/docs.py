@@ -12,11 +12,13 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import unquote, urlparse
 
+from spacedive import lang
 from spacedive.brain import llm
 
 MAX_CHARS = 60_000
 
-SYSTEM = """Answer the user's question about the document below. Same language as the question, at most four short sentences,
+SYSTEM = """Answer the user's question about the document below. Write in {lang} (the language of the question,
+even when the document or earlier turns are in another language), at most four short sentences,
 plain words, cite the page or section when you can. In German use Swiss spelling: ss instead of ß, keep ä, ö, ü.
 If the document does not contain the answer, say so.
 {memory}
@@ -27,8 +29,21 @@ AX_DOC = ('tell application "System Events" to get value of attribute "AXDocumen
 FINDER_SEL = 'tell application "Finder" to get POSIX path of (item 1 of (get selection) as alias)'
 
 
+class AutomationRefused(RuntimeError):
+    """macOS refused Spacedive control of `app` (osascript error -1743): the person must allow it, not reopen a file."""
+
+    def __init__(self, app: str):
+        self.app = app
+        super().__init__(f"Not authorized to send Apple events to {app}. (-1743)")
+
+
 def _osa(script: str) -> str:
-    r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=10)
+    try:
+        r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=10)
+    except subprocess.TimeoutExpired:
+        return ""
+    if r.returncode != 0 and "-1743" in (r.stderr or ""):
+        raise AutomationRefused("System Events" if "System Events" in script else "Finder")
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
@@ -43,16 +58,24 @@ def _front_app() -> str:
 
 def front_document(osa: Callable[[str], str] = _osa, front: Callable[[], str] | None = None) -> Path | None:
     """The file of the front window, else the Finder selection, but only while Finder is in front (with a web page
-    in front, a file once selected in Finder is not what the user means)."""
+    in front, a file once selected in Finder is not what the user means). Raises AutomationRefused when no file was
+    found because macOS refused a look (System Events or Finder not allowed)."""
+    refused: AutomationRefused | None = None
     for script in (AX_DOC, FINDER_SEL):
         if script is FINDER_SEL and (front or _front_app)().strip().lower() != "finder":
             continue
-        v = osa(script)
+        try:
+            v = osa(script)
+        except AutomationRefused as e:
+            refused = refused or e
+            continue
         if not v or v == "missing value":
             continue
         path = Path(unquote(urlparse(v).path)) if v.startswith("file://") else Path(v)
         if path.is_file():
             return path
+    if refused is not None:
+        raise refused
     return None
 
 
@@ -110,7 +133,12 @@ def handle(utterance: str, *, find: Callable[[], Path | None] = front_document, 
     said = counted(utterance, front=front, word=word, text=lambda: "")  # Word's own count first (no file read)
     if said is not None:
         return said
-    path = find()
+    try:
+        path = find()
+    except AutomationRefused as e:  # not "no open document": the person has a switch to turn on
+        from spacedive.routes.apple import plain_error
+
+        return plain_error(e, e.app)
     if path is None:
         return t("Ich sehe kein offenes Dokument. Öffne es vorne oder wähle es im Finder aus.",
                  "I don't see an open document. Bring it to the front or select it in Finder.")
@@ -120,6 +148,6 @@ def handle(utterance: str, *, find: Callable[[], Path | None] = front_document, 
     said = counted(utterance, front="", text=lambda: text)  # not Word: counted in the file's text, not guessed
     if said is not None:
         return said
-    ans = chat(SYSTEM.format(memory=""), f"Document: {path.name}\n\n{text}\n\nQuestion: {utterance}", max_tokens=500)
+    ans = chat(SYSTEM.format(memory="", lang=lang.say_in()), f"Document: {path.name}\n\n{text}\n\nQuestion: {utterance}", max_tokens=500)
     said = str(ans.get("answer") or "").strip() or t("Dazu steht nichts im Dokument.", "The document says nothing about that.")
     return said

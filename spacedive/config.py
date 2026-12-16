@@ -100,14 +100,32 @@ TYPESAFE_API_KEY = os.environ.get("TYPESAFE_API_KEY", "")
 TYPESAFE_URL = os.environ.get("TYPESAFE_URL", "https://api.typesafe.ai/v1/systemone")
 SPACEDIVE_MODEL = os.environ.get("SPACEDIVE_MODEL", "jev-latest")
 
+def _num(name: str, default: int | float, *, lo: float | None = None, hi: float | None = None) -> int | float:
+    """A number from the environment or .env, else `default`: a typo ("6x", "", "0,5") or a value out of range never
+    stops Spacedive from starting. Same type as the default. A bad value is reported once on stderr (the app log)."""
+    raw = (os.environ.get(name) or "").strip()
+    if not raw:
+        return default
+    try:
+        v: int | float = int(raw) if isinstance(default, int) else float(raw)
+        if v != v or v in (float("inf"), float("-inf")):  # NaN, inf
+            raise ValueError(raw)
+        if (lo is not None and v < lo) or (hi is not None and v > hi):
+            raise ValueError(raw)
+    except ValueError:
+        print(f"Spacedive: {name}={raw!r} is not a usable number; using {default}.", file=sys.stderr)
+        return default
+    return v
+
+
 WHISPER_MODEL = Path(os.environ.get("WHISPER_MODEL", DATA / "models" / "ggml-base.en.bin"))
-WHISPER_PORT = int(os.environ.get("WHISPER_PORT", "8178"))
-WHISPER_THREADS = int(os.environ.get("WHISPER_THREADS", "6"))
+WHISPER_PORT = _num("WHISPER_PORT", 8178, lo=1, hi=65535)
+WHISPER_THREADS = _num("WHISPER_THREADS", 6, lo=1, hi=64)
 
 SAMPLE_RATE = 16000
 TTS_VOICE = os.environ.get("TTS_VOICE", "Samantha")
-TTS_RATE = int(os.environ.get("TTS_RATE", "210"))
+TTS_RATE = _num("TTS_RATE", 210, lo=50, hi=600)
 
 # Confidence gates (tune on your own usage; see docs.typesafe.ai/confidence)
-ACTION_MIN_CONFIDENCE = float(os.environ.get("ACTION_MIN_CONFIDENCE", "0.35"))
+ACTION_MIN_CONFIDENCE = _num("ACTION_MIN_CONFIDENCE", 0.35, lo=0.0, hi=1.0)
 YES = 0.6

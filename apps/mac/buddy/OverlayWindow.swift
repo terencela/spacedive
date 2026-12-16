@@ -155,21 +155,10 @@ struct CompanionScreenView: View {
     }
 
     /// Centred under the arrow; above it near the bottom edge; kept 8 pt inside the screen. It never covers the
-    /// control the arrow is about to use: then it goes above, else beside that control.
+    /// control the arrow is about to use (Geometry.swift `pillPlacement`).
     private func pillCenter(below c: CGPoint) -> CGPoint {
-        let w = max(pillSize.width, 1), h = max(pillSize.height, 1), m: CGFloat = 8
-        let gap = CompanionTheme.Body.pillGap
-        func clamp(_ p: CGPoint) -> CGPoint {
-            CGPoint(x: min(max(p.x, w / 2 + m), size.width - w / 2 - m), y: min(max(p.y, h / 2 + m), size.height - h / 2 - m))
-        }
-        func box(_ p: CGPoint) -> CGRect { CGRect(x: p.x - w / 2, y: p.y - h / 2, width: w, height: h) }
-        let below = clamp(CGPoint(x: c.x, y: c.y + gap + h / 2))
-        let above = clamp(CGPoint(x: c.x, y: c.y - gap - h / 2 - 6))
-        let first = below.y - h / 2 < c.y + gap / 2 ? above : below  // no room below: above
-        guard let g = model.glow.map({ local($0.rect).insetBy(dx: -6, dy: -6) }) else { return first }
-        for p in [first, first == below ? above : below] where !box(p).intersects(g) { return p }
-        let right = clamp(CGPoint(x: g.maxX + 8 + w / 2, y: g.midY))
-        return box(right).intersects(g) ? clamp(CGPoint(x: g.minX - 8 - w / 2, y: g.midY)) : right
+        pillPlacement(below: c, pill: pillSize, screen: size,
+                      avoid: model.glow.map { local($0.rect).insetBy(dx: -6, dy: -6) }, gap: CompanionTheme.Body.pillGap)
     }
 
     @ViewBuilder private var pill: some View {
@@ -217,28 +206,71 @@ struct CompanionStopControl: View {
     }
 }
 
+/// While Spacedive's own click goes out ({"cmd":"input","on":true}), our floating panels take no clicks, so a click
+/// under the companion's pill or the notch bar reaches the app below. It runs out by itself (a lost "off" message
+/// never leaves the panels unclickable for long).
+@MainActor
+enum SyntheticInput {
+    static var until: CFTimeInterval = 0
+    static let hold: CFTimeInterval = 0.5
+    static var active: Bool { CACurrentMediaTime() < until }
+    static func set(_ on: Bool) { until = on ? CACurrentMediaTime() + hold : 0 }
+}
+
 // One overlay panel per screen; one display-synced clock steps the shared model.
 @MainActor
 class OverlayWindowManager {
     private var panels: [CompanionPanel] = []
+    private var frames: [CGRect] = []  // the display layout the panels were built for
     private var frameClock: FrameClock?
     private var pendingFade: DispatchWorkItem?
+    private var screenWatch: NSObjectProtocol?
     let model = CompanionModel.shared
+
+    init() {
+        // A display plugged in, unplugged or rearranged mid-task: rebuild the panels and the clock for the new layout
+        // (a clock bound to a display that left stops, and with it every flight and its landing).
+        screenWatch = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in MainActor.assumeIsolated { self?.screensDidChange() } }
+    }
 
     /// `companionManager` keeps the old call site; point requests reach the model through CompanionBridge.
     func showOverlay(onScreens screens: [NSScreen], companionManager: CompanionManager) {
         hideOverlay()
+        build(on: screens)
+    }
+
+    private func build(on screens: [NSScreen]) {
         let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+        frames = NSScreen.screens.map(\.frame)
         for screen in screens {
             let panel = CompanionPanel(screen: screen)
             let origin = CGPoint(x: screen.frame.minX, y: primaryHeight - screen.frame.maxY)
-            let host = NSHostingView(rootView: CompanionScreenView(model: model, origin: origin, size: screen.frame.size))
+            let host = PanelHosting.make(CompanionScreenView(model: model, origin: origin, size: screen.frame.size))
             host.frame = CGRect(origin: .zero, size: screen.frame.size)
             panel.contentView = host
             panels.append(panel)
             panel.orderFrontRegardless()
         }
-        frameClock = FrameClock(screen: NSScreen.main ?? screens.first) { [weak self] t in self?.step(t) }
+        let m = NSEvent.mouseLocation
+        let clockScreen = NSScreen.screens.first { $0.frame.contains(m) } ?? NSScreen.main ?? screens.first
+        frameClock = FrameClock(screen: clockScreen) { [weak self] t in self?.step(t) }
+    }
+
+    private func screensDidChange() {
+        let now = NSScreen.screens
+        // Nothing up (or fading out): the next show builds for the new layout. No display at all: leave it be.
+        guard !panels.isEmpty, !now.isEmpty, screensChanged(frames, now.map(\.frame)) else { return }
+        frameClock?.invalidate()
+        frameClock = nil
+        for p in panels {
+            p.orderOut(nil)
+            p.contentView = nil
+        }
+        panels.removeAll()
+        model.pillRect = nil
+        build(on: now)  // the model (state, flight, question) carries over
     }
 
     func hideOverlay() {
@@ -284,11 +316,17 @@ class OverlayWindowManager {
 
     func isShowingOverlay() -> Bool { !panels.isEmpty }
 
+    /// Our own click is about to go out: every panel lets clicks through right now (not only at the next frame).
+    func syntheticInput(_ on: Bool) {
+        SyntheticInput.set(on)
+        if on { for p in panels { p.ignoresMouseEvents = true } }
+    }
+
     /// One display frame: step the model; let clicks reach the pill only while the pointer is over it.
     private func step(_ t: CFTimeInterval) {
         let pointer = CompanionModel.pointer
         model.advance(pointer: pointer, now: t)
-        let overPill = model.pillRect?.insetBy(dx: -2, dy: -2).contains(pointer) ?? false
+        let overPill = !SyntheticInput.active && (model.pillRect?.insetBy(dx: -2, dy: -2).contains(pointer) ?? false)
         for p in panels where p.ignoresMouseEvents == overPill {
             p.ignoresMouseEvents = !overPill
         }

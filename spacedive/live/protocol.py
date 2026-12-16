@@ -4,6 +4,8 @@ Events (dicts with "type"):
   ready · audio{pcm, rate} · text{text} · heard{text} (user transcript) · said{text} (model transcript)
   interrupted · turn_complete · tool_calls{calls: [{id, name, args}]} · tool_cancel{ids}
   go_away{time_left} · resume_handle{handle} · usage{usage} · error{message}
+  send{msgs} (the adapter has messages to send now, e.g. OpenAI's next response once every call is answered)
+Transcripts come in pieces (Gemini: a few words at a time); the printer joins them into one line per turn.
 
 Gemini Live (aistudio.google.com/api-reference/live, Dec 2026): one stateful WebSocket, client messages carry exactly
 one of setup / clientContent / realtimeInput / toolResponse. Audio in 16-bit PCM 16 kHz, frames JPEG ≤ 1 fps,
@@ -66,8 +68,11 @@ class Gemini:
         gen: dict[str, Any] = {"responseModalities": ["AUDIO"]}
         if self.voice:
             gen["speechConfig"] = {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": self.voice}}}
-        res = os.environ.get("SPACEDIVE_LIVE_MEDIA_RES", "")
-        if res:
+        # Low resolution by default: ~4x fewer tokens per frame, faster answers; controls are named via the
+        # Accessibility tree, not read off pixels. SPACEDIVE_LIVE_MEDIA_RES=MEDIA_RESOLUTION_MEDIUM (or HIGH) for
+        # small text; "default" leaves it to the server.
+        res = os.environ.get("SPACEDIVE_LIVE_MEDIA_RES", "MEDIA_RESOLUTION_LOW").strip()
+        if res and res.lower() != "default":
             gen["mediaResolution"] = res
         decls = []
         for t in tools:
@@ -172,7 +177,12 @@ class OpenAI:
     def __init__(self, model: str | None = None, voice: str | None = None) -> None:
         self.model = model or os.environ.get("SPACEDIVE_LIVE_OPENAI_MODEL", "gpt-realtime-2.1")
         self.voice = voice or os.environ.get("SPACEDIVE_LIVE_VOICE", "marin")
-        self._pending_calls: list[dict[str, Any]] = []
+        self._pending: set[str] = set()   # calls of the current response not answered yet
+        self._open = False                 # a response is streaming (between response.created and response.done)
+        self._owed = False                 # answers went out, the follow-up response.create did not yet
+        self._frames: list[str] = []       # ids of the screen frames still in the conversation, oldest first
+        self._seq = 0
+        self.keep_frames = 2
 
     def url(self) -> str:
         return os.environ.get("SPACEDIVE_LIVE_URL", f"{self.URL}?model={self.model}")
@@ -199,9 +209,17 @@ class OpenAI:
         return [{"type": "input_audio_buffer.append", "audio": b64(resample(pcm16, self.in_rate, self.wire_rate))}]
 
     def frame(self, jpeg: bytes) -> list[dict[str, Any]]:
-        return [{"type": "conversation.item.create", "item": {
-            "type": "message", "role": "user",
+        """A frame is a conversation item: it stays (and is billed again each turn) until deleted. Only the newest
+        `keep_frames` stay; older ones are deleted."""
+        self._seq += 1
+        fid = f"frame_{self._seq}"
+        msgs: list[dict[str, Any]] = [{"type": "conversation.item.create", "item": {
+            "id": fid, "type": "message", "role": "user",
             "content": [{"type": "input_image", "image_url": "data:image/jpeg;base64," + b64(jpeg)}]}}]
+        self._frames.append(fid)
+        while len(self._frames) > self.keep_frames:
+            msgs.append({"type": "conversation.item.delete", "item_id": self._frames.pop(0)})
+        return msgs
 
     def text(self, text: str) -> list[dict[str, Any]]:
         return [{"type": "conversation.item.create", "item": {
@@ -212,22 +230,36 @@ class OpenAI:
         return []  # server VAD ends the turn on silence
 
     def tool_results(self, results: list[tuple[dict[str, Any], dict[str, Any]]]) -> list[dict[str, Any]]:
+        """Answers go out at once; the next response is asked for once, when every call of the response is answered
+        and the response itself has ended (two calls in one response → one response.create, not two)."""
         msgs: list[dict[str, Any]] = [{"type": "conversation.item.create", "item": {
             "type": "function_call_output", "call_id": c["id"], "output": json.dumps(r, ensure_ascii=False)}}
             for c, r in results]
-        return msgs + [{"type": "response.create"}]
+        for c, _ in results:
+            self._pending.discard(str(c.get("id") or ""))
+        self._owed = True
+        return msgs + self._follow_up()
+
+    def _follow_up(self) -> list[dict[str, Any]]:
+        if self._owed and not self._pending and not self._open:
+            self._owed = False
+            return [{"type": "response.create"}]
+        return []
 
     def parse(self, raw: str | bytes) -> list[dict[str, Any]]:
         m = _decode(raw)
         t = m.get("type", "")
         if t in ("session.updated",):
             return [{"type": "ready"}]
+        if t == "response.created":
+            self._open = True
+            return []
         if t in ("response.output_audio.delta", "response.audio.delta"):
             return [{"type": "audio", "pcm": base64.b64decode(m.get("delta", "")), "rate": self.out_rate}]
         if t in ("response.output_audio_transcript.done", "response.audio_transcript.done"):
-            return [{"type": "said", "text": m.get("transcript", "")}]
+            return [{"type": "said", "text": m.get("transcript", ""), "whole": True}]
         if t == "conversation.item.input_audio_transcription.completed":
-            return [{"type": "heard", "text": m.get("transcript", "")}]
+            return [{"type": "heard", "text": m.get("transcript", ""), "whole": True}]
         if t in ("response.output_text.delta", "response.text.delta"):
             return [{"type": "text", "text": m.get("delta", "")}]
         if t == "input_audio_buffer.speech_started":
@@ -237,10 +269,18 @@ class OpenAI:
                 args = json.loads(m.get("arguments") or "{}")
             except ValueError:
                 args = {}
+            if m.get("call_id"):
+                self._pending.add(str(m["call_id"]))
             return [{"type": "tool_calls", "calls": [{"id": m.get("call_id", ""), "name": m.get("name", ""), "args": args}]}]
         if t == "response.done":
-            return [{"type": "turn_complete"}] + ([{"type": "usage", "usage": m["response"]["usage"]}]
-                                                  if (m.get("response") or {}).get("usage") else [])
+            self._open = False
+            ev: list[dict[str, Any]] = [{"type": "turn_complete"}]
+            if (m.get("response") or {}).get("usage"):
+                ev.append({"type": "usage", "usage": m["response"]["usage"]})
+            nxt = self._follow_up()
+            if nxt:
+                ev.append({"type": "send", "msgs": nxt})
+            return ev
         if t == "error":
             return [{"type": "error", "message": str(m.get("error"))[:300]}]
         return []

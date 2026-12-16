@@ -71,9 +71,93 @@ def text_model() -> str:
 
 
 def vision_model() -> str | None:
-    """The local model that reads screenshots, or None: then screen questions use the Accessibility text only."""
+    """The local model that reads screenshots, or None: then screen questions use the Accessibility text only.
+    Unset: the text model, when the server said it reads images (learned by capabilities(); never asked here)."""
     name = _env("SPACEDIVE_LOCAL_VISION_MODEL")
-    return _checked_model(name) if name else None
+    if name:
+        return _checked_model(name)
+    text = text_model()
+    known = _CAPS.get((_env("SPACEDIVE_LOCAL_BASE_URL", DEFAULT_BASE).rstrip("/"), text))
+    return text if known and "vision" in known[1] else None
+
+
+# ------------------------------------------------------------------ what a local model can do, and where servers run
+
+_CAPS: dict[tuple[str, str], tuple[float, frozenset[str]]] = {}  # (base, model) -> (when, capabilities)
+CAPS_TTL_S = 600.0
+DISCOVER_PORTS = (11434, 1234, 8080)  # Ollama, LM Studio, llama.cpp server
+
+
+def _root(base: str) -> str:
+    return base[: -len("/v1")] if base.endswith("/v1") else base
+
+
+def capabilities(name: str, *, base: str | None = None, post: Any = None, get: Any = None) -> frozenset[str] | None:
+    """What the server says the model can do ({"completion", "vision", ...}), or None when it can't tell.
+    Ollama: POST /api/show -> "capabilities". LM Studio: GET /api/v0/models -> type "vlm". Read-only, cached."""
+    import httpx
+
+    base = (base or _env("SPACEDIVE_LOCAL_BASE_URL", DEFAULT_BASE)).rstrip("/")
+    if not is_local_url(base):
+        return None
+    hit = _CAPS.get((base, name))
+    if hit and time.monotonic() - hit[0] < CAPS_TTL_S:
+        return hit[1]
+    post = post or (lambda u, j: httpx.post(u, json=j, timeout=1.5))
+    get = get or (lambda u: httpx.get(u, timeout=1.5))
+    found: frozenset[str] | None = None
+    try:
+        r = post(_root(base) + "/api/show", {"model": name})
+        caps = r.json().get("capabilities") if r.status_code == 200 else None
+        if isinstance(caps, list):
+            found = frozenset(str(c).lower() for c in caps)
+    except Exception:  # noqa: BLE001
+        pass
+    if found is None:
+        try:
+            r = get(_root(base) + "/api/v0/models")
+            for m in (r.json().get("data") or []) if r.status_code == 200 else []:
+                if m.get("id") == name or m.get("id", "").split("/")[-1] == name:
+                    found = frozenset({"completion", "vision"} if m.get("type") == "vlm" else {"completion"})
+                    break
+        except Exception:  # noqa: BLE001
+            pass
+    if found is not None:
+        _CAPS[(base, name)] = (time.monotonic(), found)
+    return found
+
+
+def learn() -> str | None:
+    """Ask the local server once what the text model can do, so vision_model() can use it for screenshots.
+    Call at start in local mode (and the doctor calls it). Returns the vision model now in use, or None."""
+    if enabled():
+        try:
+            capabilities(text_model())
+        except Exception:  # noqa: BLE001
+            pass
+    return vision_model()
+
+
+def discover(get: Any = None, ports: tuple[int, ...] = DISCOVER_PORTS) -> list[dict[str, Any]]:
+    """Model servers answering on this Mac (Ollama :11434, LM Studio :1234, llama.cpp :8080), with their model ids.
+    Asked in parallel, 0.5 s each; only reads /v1/models; never starts or pulls anything."""
+    import httpx
+    from concurrent.futures import ThreadPoolExecutor
+
+    get = get or (lambda u: httpx.get(u, timeout=0.5))
+
+    def ask(port: int) -> dict[str, Any] | None:
+        base = f"http://127.0.0.1:{port}/v1"
+        try:
+            r = get(base + "/models")
+            if r.status_code != 200:
+                return None
+            return {"base": base, "port": port, "models": [m.get("id", "") for m in r.json().get("data", [])]}
+        except Exception:  # noqa: BLE001
+            return None
+
+    with ThreadPoolExecutor(max_workers=len(ports) or 1) as pool:
+        return [x for x in pool.map(ask, ports) if x]
 
 
 def systemone_url() -> str:
@@ -231,8 +315,13 @@ def chat(messages: list[dict[str, Any]], *, model: str | None = None, max_tokens
             r = c.post(url, json=body)
     else:
         r = client.post(url, json=body)
-    if r.is_error:
-        raise RuntimeError(f"Local model server returned HTTP {r.status_code} ({body['model']} at {chat_base()}).")
+    if r.is_error:  # the server's own words (first 200 chars), so a caller can tell a parser failure from a dead server
+        try:
+            said = " ".join((r.text or "").split())[:200]
+        except Exception:  # noqa: BLE001
+            said = ""
+        raise RuntimeError(f"Local model server returned HTTP {r.status_code} ({body['model']} at {chat_base()})"
+                           + (f": {said}" if said else "."))
     data = r.json()
     return data["choices"][0]["message"]["content"] or "", data.get("usage", {})
 
@@ -349,6 +438,8 @@ def status(get: Any = None) -> dict[str, Any]:
         out["reachable"] = True
     except Exception:  # noqa: BLE001
         out["models"] = ollama_models_on_disk()  # server off: what Ollama has downloaded (file names only)
+        if not _env("SPACEDIVE_LOCAL_BASE_URL"):  # nothing at the default: is LM Studio or llama.cpp running?
+            out["found"] = [f for f in discover() if f["base"] != base]
     return out
 
 

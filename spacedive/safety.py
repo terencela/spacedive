@@ -213,8 +213,10 @@ def current() -> Task:
 
 
 def task_goal(goal: str) -> None:
-    """The command being run (spacedive/main.py run_task): what it names stays visible when screen text is scrubbed."""
+    """The command being run (spacedive/main.py run_task): what it names stays visible when screen text is scrubbed.
+    A new task also ends what Undo can reach: steps of earlier tasks are no longer undone."""
     current().goal = str(goal or "")
+    _TASK_STARTED[0] = time.monotonic()
 
 
 def _flat(s: str) -> str:
@@ -379,6 +381,65 @@ def clipboard_for(goal: str, read: Callable[[], str] | None = None) -> str:
     return scrub.text((read or _read_clipboard)() or "", str(goal))[:CLIP_MAX]
 
 
+# The person's selected text goes into a prompt only when the command is about it (like the clipboard above).
+SELECT_WORDS = re.compile(
+    r"\b(?:selected|selection|highlighted|this text|markiert\w*|auswahl|ausgewählt\w*|sélection(?:né|née|nés|nées)?|"
+    r"selezionat[oaie]|selezione|seleccionad[oa]s?|selección)\b", re.I)
+SELECT_MAX = 2000
+SELECT_AX_TIMEOUT_S = 0.25
+
+
+def _read_selection() -> str:
+    """The focused element's selected text (Accessibility), "" when there is none or the app does not answer."""
+    try:
+        import ApplicationServices as AS  # type: ignore
+
+        system = AS.AXUIElementCreateSystemWide()
+        AS.AXUIElementSetMessagingTimeout(system, SELECT_AX_TIMEOUT_S)
+        err, el = AS.AXUIElementCopyAttributeValue(system, "AXFocusedUIElement", None)
+        if err != 0 or el is None:
+            return ""
+        AS.AXUIElementSetMessagingTimeout(el, SELECT_AX_TIMEOUT_S)
+        err, v = AS.AXUIElementCopyAttributeValue(el, "AXSelectedText", None)
+        return str(v or "") if err == 0 else ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def selection_for(goal: str, read: Callable[[], str] | None = None) -> str:
+    """The selected text for a prompt, or "" when the command does not mention the selection ("the selected text",
+    "this text", "markiert"). Never read otherwise. Secrets in it are hidden; at most 2000 characters."""
+    if not SELECT_WORDS.search(str(goal or "")):
+        return ""
+    from spacedive import scrub
+
+    try:
+        raw = (read or _read_selection)() or ""
+    except Exception:  # noqa: BLE001
+        return ""
+    return scrub.text(str(raw), str(goal))[:SELECT_MAX]
+
+
+# "Don't send it", "just a draft", "ohne abzuschicken": the person wants a draft and no Send.
+DRAFT_ONLY = re.compile(
+    r"(?:\b(?:don'?t|do not|never|without)\s+(?:send|post|submit|sending|posting|submitting)\b"
+    r"|\b(?:just|only)\s+(?:a|as\s+a|the)?\s*draft\b|\bsave\s+(?:it\s+)?(?:as\s+)?(?:a\s+)?draft\b"
+    r"|\bnicht\s+(?:senden|abschicken|absenden|verschicken|schicken|posten)\b"
+    r"|\bohne\s+(?:zu\s+)?(?:senden|abzuschicken|abzusenden|zu\s+verschicken|verschicken)\b"
+    r"|\bnur\s+(?:als\s+)?(?:einen\s+)?entwurf\b|\bals\s+entwurf\s+speichern\b"
+    r"|\bsans\s+(?:l'?)?envoyer\b|\bne\s+(?:l'?)?envoie\s+pas\b|\bn'envoie\s+pas\b"
+    r"|\b(?:juste|seulement)\s+(?:un\s+)?brouillon\b|\ben\s+brouillon\b"
+    r"|\bnon\s+(?:lo\s+|la\s+)?inviar(?:e|lo|la)?\b|\bsenza\s+inviar(?:e|lo|la)?\b"
+    r"|\bsolo\s+(?:una\s+|in\s+)?bozza\b|\bcome\s+bozza\b"
+    r"|\bno\s+(?:lo\s+|la\s+)?envíes\b|\bno\s+(?:lo\s+|la\s+)?envies\b|\bsin\s+enviar(?:lo|la)?\b"
+    r"|\bsolo\s+(?:un\s+|como\s+)?borrador\b|\bcomo\s+borrador\b)", re.I)
+
+
+def draft_only(goal: str) -> bool:
+    """The person said not to send: "write Anna but don't send it", "nur als Entwurf", "sans envoyer"."""
+    return bool(DRAFT_ONLY.search(str(goal or "").replace("\u2019", "'")))
+
+
 # ------------------------------------------------------------------ undo
 
 
@@ -409,8 +470,14 @@ def undoable(action: dict[str, Any] | None, operation: str, app: str = "") -> st
     return ""
 
 
+_TASK_STARTED = [float("-inf")]  # time.monotonic when the current task began (task_goal)
+UNDO_NOT_IN_FRONT = "Couldn't bring {app} to the front, so nothing was undone."
+
+
 def remember_undo(app: str, what: str, task_id: str) -> None:
+    """One more step ⌘Z can take back. Steps of an earlier task are dropped: Undo only reaches into this task."""
     with _LOCK:
+        _UNDO[:] = [u for u in _UNDO if u.task_id == task_id and u.at >= _TASK_STARTED[0]]
         _UNDO.append(Undo(app=app, what=what, task_id=task_id))
         del _UNDO[:-UNDO_KEEP]
 
@@ -450,17 +517,20 @@ def press_command_z(Q: Any = None) -> None:
     for down in (True, False):
         ev = Q.CGEventCreateKeyboardEvent(None, 6, down)  # 6 = Z
         Q.CGEventSetFlags(ev, getattr(Q, "kCGEventFlagMaskCommand", 1 << 20))
-        synth.post(ev, Q=Q)
+        synth.post(ev, Q=Q, always=True)  # asked for by the person, also after a stop
 
 
 def undo_last(*, front: Callable[[], str] = _front_app, activate: Callable[[str], bool] = _activate,
               press: Callable[[], None] = press_command_z, send: Callable[..., bool] | None = None,
-              tell: Callable[[str], None] = say) -> str:
-    """The panel's Undo: ⌘Z once in the app of the last undoable step. Returns the line shown."""
+              tell: Callable[[str], None] = say, wait: Callable[[float], None] = time.sleep) -> str:
+    """The panel's Undo: ⌘Z once in the app of the last undoable step of the current task. ⌘Z is pressed only once
+    that app is in front: if it does not come to the front, nothing is pressed (⌘Z in another app would undo
+    something else) and the step stays for another try. Returns the line shown."""
     if paused():
         tell(PAUSED_LINE)
         return PAUSED_LINE
     with _LOCK:
+        _UNDO[:] = [u for u in _UNDO if u.at >= _TASK_STARTED[0]]  # never into an earlier task
         u = _UNDO.pop() if _UNDO else None
     if u is None:
         tell(NOTHING_TO_UNDO)
@@ -468,7 +538,16 @@ def undo_last(*, front: Callable[[], str] = _front_app, activate: Callable[[str]
     started = time.monotonic()
     if u.app and _app_key(front()) != _app_key(u.app):
         activate(u.app)
-        time.sleep(0.25)  # let the app come to the front before the keys
+        for _ in range(8):  # up to about a second for the app to come to the front
+            wait(0.125)
+            if _app_key(front()) == _app_key(u.app):
+                break
+        else:
+            with _LOCK:
+                _UNDO.append(u)
+            line = UNDO_NOT_IN_FRONT.format(app=u.app)
+            tell(line)
+            return line
     press()
     line = f"Undid “{u.what}”"
     if send is None:

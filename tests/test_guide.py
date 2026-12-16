@@ -120,7 +120,7 @@ def test_walks_step_by_step_waiting_for_each_click():
                     clear=rec.clear, stopped=lambda: False, sleep=lambda s: None, poll_s=0.01)
     reply = g.run()
     assert rec.shown == [("Insert", "Click Insert"), ("Page Number", "Choose Page Number")]
-    assert rec.said == ["Two steps.", "Click Insert", "Choose Page Number"]
+    assert rec.said == ["Two steps. Click Insert", "Choose Page Number"]  # the intro never cuts off step 1
     assert plan.asked == ["doc", "done"]  # the second step came from the first plan: no new call on the menu screen
     assert reply == "That's it, you're done."
     assert rec.cleared >= 2
@@ -301,7 +301,7 @@ def test_show_on_screen_lands_first_then_rings_with_words(monkeypatch):
     fb = FakeBuddy()
     monkeypatch.setattr(buddy_mod, "get", lambda: fb)
     guide.show_on_screen(DOC["actions"][0], "Click Insert", DOC)
-    assert [c[0] for c in fb.calls] == ["fly", "ring", "arrow", "caption"]
+    assert [c[0] for c in fb.calls] == ["fly", "ring", "arrow"]  # the words once, on the ring: no caption
     assert fb.calls[0] == ("fly", 330, 21) and fb.calls[1] == ("ring", "Click Insert")
 
 

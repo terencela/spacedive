@@ -318,8 +318,9 @@ def test_prepare_reuses_route_and_first_decision_only_for_the_same_text_and_scre
     prep.start("mail Sam about lunch", decide_route=lambda t: "desktop", observe=observe, choose=choose, background=False)
     assert prep.route_for("mail Sam about") is None              # a different (shorter) final: nothing reused
     assert prep.route_for("mail  Sam about lunch.") == "desktop"   # same words, spacing / final period aside
-    assert prep.route_for("Mail Sam about lunch") is None         # case matters (typed text keeps its case)
+    assert prep.route_for("Mail Sam about lunch") == "desktop"    # the route: same words, case aside (16 Dec 2026)
     assert prep.seed_for("mail Sam about lunch", screen(title="Changed")) is None
+    assert prep.seed_for("Mail Sam about lunch", s) is None         # the first step: case matters (typed text)
     assert prep.seed_for("mail Sam about lunch", s)["choice"] == "e1"
     assert prep.seed_for("mail Sam about lunch", s) is None        # used once
 

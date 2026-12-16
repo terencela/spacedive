@@ -1,5 +1,9 @@
 """One app log: ~/Library/Logs/Spacedive/spacedive.log (rotating, 1 MB x 3 old files).
 
+Several processes write it (the app, the Settings helper, the CLI). Only the app rotates it (install_thread_hook(),
+called once at app start, makes this process the one that rolls the file over); every other process appends without
+ever rolling over and re-opens the file when the app has rotated it, so no two processes rename the same file.
+
 Every line has the same shape, so `grep ERROR` finds every failure:
 
     2026-12-15 10:42:07.123 ERROR tts: elevenlabs timed out after 4.0 s, using the on-device voice (TimeoutError)
@@ -78,17 +82,36 @@ def one_line(text: str, limit: int = 400) -> str:
     return s if len(s) <= limit else s[: limit - 1] + "…"
 
 
-class _PrivateLog(logging.handlers.RotatingFileHandler):
+class _Private:
     """The log tells what was asked and done on this Mac, so only this user may read it (0600), from the first line
     and again after every rollover (a rolled file keeps the mode it was renamed with)."""
 
     def _open(self):  # noqa: ANN202
-        stream = super()._open()
+        stream = super()._open()  # type: ignore[misc]
         try:
-            os.chmod(self.baseFilename, 0o600)
+            os.chmod(self.baseFilename, 0o600)  # type: ignore[attr-defined]
         except OSError:
             pass
         return stream
+
+
+class _PrivateLog(_Private, logging.handlers.RotatingFileHandler):
+    """The app's handler: the only one that rolls the file over."""
+
+
+class _SharedLog(_Private, logging.handlers.WatchedFileHandler):
+    """Every other process: appends, never rolls over, re-opens the file after the app rotated it."""
+
+
+_rotates = False  # this process is the app: it rotates the log (own_rotation())
+
+
+def own_rotation() -> None:
+    """This process rotates the log from now on (the app; called by install_thread_hook)."""
+    global _rotates, _path
+    with _lock:
+        if not _rotates:
+            _rotates, _path = True, None  # the next logger() call opens the rotating handler
 
 
 def logger() -> logging.Logger:
@@ -106,7 +129,10 @@ def logger() -> logging.Logger:
             h.close()
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            h = _PrivateLog(path, maxBytes=MAX_BYTES, backupCount=BACKUPS, encoding="utf-8")
+            if _rotates:
+                h: logging.Handler = _PrivateLog(path, maxBytes=MAX_BYTES, backupCount=BACKUPS, encoding="utf-8")
+            else:
+                h = _SharedLog(path, encoding="utf-8")
             h.setFormatter(logging.Formatter(FORMAT, DATEFMT))
             lg.addHandler(h)
         except OSError:
@@ -128,6 +154,12 @@ def error(area: str, message: str, exc: BaseException | None = None) -> str:
     text = line(area, message, exc)
     if enabled():
         logger().error(text)
+    try:  # the short trail behind Report a Problem (spacedive/trail.py)
+        from spacedive import trail
+
+        trail.record("error", text)
+    except Exception:  # noqa: BLE001
+        pass
     return text
 
 
@@ -146,14 +178,35 @@ def info(area: str, message: str) -> str:
 
 
 def install_thread_hook() -> None:
-    """Uncaught errors in background threads land in the log as one ERROR line (and still print)."""
-    prev = threading.excepthook
+    """Called once at app start. Uncaught errors in background threads and on the main (AppKit) thread land in the
+    log as one ERROR line, then go to the previous hook (they still print). This process also becomes the one that
+    rotates the log. Calling it again changes nothing."""
+    own_rotation()
+    if not getattr(threading.excepthook, "_spacedive", False):
+        prev_thread = threading.excepthook
 
-    def hook(args):  # noqa: ANN001
-        error("thread " + (args.thread.name if args.thread else "?"), "uncaught error", args.exc_value)
-        prev(args)
+        def thread_hook(args):  # noqa: ANN001
+            try:
+                error("thread " + (args.thread.name if args.thread else "?"), "uncaught error", args.exc_value)
+            except Exception:  # noqa: BLE001 - logging must never hide the real error
+                pass
+            prev_thread(args)
 
-    threading.excepthook = hook
+        thread_hook._spacedive = True  # type: ignore[attr-defined]
+        threading.excepthook = thread_hook
+    if not getattr(sys.excepthook, "_spacedive", False):
+        prev_main = sys.excepthook
+
+        def main_hook(kind, value, tb):  # noqa: ANN001
+            if not issubclass(kind, KeyboardInterrupt):
+                try:
+                    error("main thread", "uncaught error", value)
+                except Exception:  # noqa: BLE001
+                    pass
+            prev_main(kind, value, tb)
+
+        main_hook._spacedive = True  # type: ignore[attr-defined]
+        sys.excepthook = main_hook
 
 
 # ------------------------------------------------------------------ `spacedive log`

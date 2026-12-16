@@ -174,7 +174,7 @@ final class MarksWindows {
         frames = now
         for screen in NSScreen.screens {
             let w = OverlayWindow(screen: screen)
-            let host = NSHostingView(rootView: MarksView(store: store, screen: screen))
+            let host = PanelHosting.make(MarksView(store: store, screen: screen))
             host.frame = NSRect(origin: .zero, size: screen.frame.size)  // window-local, not the global frame
             w.contentView = host
             w.orderFrontRegardless()

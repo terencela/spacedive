@@ -1,0 +1,489 @@
+{
+ "app": "Mail",
+ "title": "Eingang (12 Nachrichten)",
+ "text": "Eingang 12 Nachrichten, 2 ungelesen Anna Meier Lunch on Friday? 09:12 Swiss Rail Your ticket to Bern GitHub New issue",
+ "actions": [
+  {
+   "node": 101,
+   "role": "button",
+   "label": "Postfächer ein-/ausblenden",
+   "rect": {
+    "x": 300,
+    "y": 62,
+    "w": 120,
+    "h": 20
+   },
+   "kind": "click",
+   "id": "e1"
+  },
+  {
+   "node": 102,
+   "role": "button",
+   "label": "Neue E-Mail",
+   "rect": {
+    "x": 300,
+    "y": 84,
+    "w": 120,
+    "h": 20
+   },
+   "kind": "click",
+   "id": "e2"
+  },
+  {
+   "node": 103,
+   "role": "button",
+   "label": "Archivieren",
+   "rect": {
+    "x": 300,
+    "y": 106,
+    "w": 120,
+    "h": 20
+   },
+   "kind": "click",
+   "id": "e3"
+  },
+  {
+   "node": 104,
+   "role": "button",
+   "label": "Löschen",
+   "rect": {
+    "x": 300,
+    "y": 128,
+    "w": 120,
+    "h": 20
+   },
+   "kind": "click",
+   "id": "e4"
+  },
+  {
+   "node": 105,
+   "role": "button",
+   "label": "Werbung",
+   "rect": {
+    "x": 300,
+    "y": 150,
+    "w": 120,
+    "h": 20
+   },
+   "kind": "click",
+   "id": "e5"
+  },
+  {
+   "node": 106,
+   "role": "button",
+   "label": "Antworten",
+   "rect": {
+    "x": 300,
+    "y": 172,
+    "w": 120,
+    "h": 20
+   },
+   "kind": "click",
+   "id": "e6"
+  },
+  {
+   "node": 107,
+   "role": "button",
+   "label": "Allen antworten",
+   "rect": {
+    "x": 300,
+    "y": 194,
+    "w": 120,
+    "h": 20
+   },
+   "kind": "click",
+   "id": "e7"
+  },
+  {
+   "node": 108,
+   "role": "button",
+   "label": "Weiterleiten",
+   "rect": {
+    "x": 300,
+    "y": 216,
+    "w": 120,
+    "h": 20
+   },
+   "kind": "click",
+   "id": "e8"
+  },
+  {
+   "node": 109,
+   "role": "button",
+   "label": "Markierung",
+   "rect": {
+    "x": 300,
+    "y": 238,
+    "w": 120,
+    "h": 20
+   },
+   "kind": "click",
+   "id": "e9"
+  },
+  {
+   "node": 110,
+   "role": "button",
+   "label": "Filter",
+   "rect": {
+    "x": 300,
+    "y": 260,
+    "w": 120,
+    "h": 20
+   },
+   "kind": "click",
+   "id": "e10"
+  },
+  {
+   "node": 111,
+   "role": "textfield",
+   "label": "Suchen",
+   "rect": {
+    "x": 300,
+    "y": 282,
+    "w": 120,
+    "h": 20
+   },
+   "kind": "fill",
+   "id": "e11"
+  },
+  {
+   "node": 111,
+   "role": "textfield",
+   "label": "Focus Suchen",
+   "rect": {
+    "x": 300,
+    "y": 282,
+    "w": 120,
+    "h": 20
+   },
+   "kind": "click",
+   "id": "e12"
+  },
+  {
+   "node": 112,
+   "role": "cell",
+   "label": "Eingang",
+   "rect": {
+    "x": 60,
+    "y": 304,
+    "w": 120,
+    "h": 20
+   },
+   "kind": "click",
+   "id": "e13"
+  },
+  {
+   "node": 113,
+   "role": "cell",
+   "label": "Entwürfe",
+   "rect": {
+    "x": 60,
+    "y": 326,
+    "w": 120,
+    "h": 20
+   },
+   "kind": "click",
+   "id": "e14"
+  },
+  {
+   "node": 114,
+   "role": "cell",
+   "label": "Gesendet",
+   "rect": {
+    "x": 60,
+    "y": 348,
+    "w": 120,
+    "h": 20
+   },
+   "kind": "click",
+   "id": "e15"
+  },
+  {
+   "node": 115,
+   "role": "cell",
+   "label": "Werbung",
+   "rect": {
+    "x": 60,
+    "y": 370,
+    "w": 120,
+    "h": 20
+   },
+   "kind": "click",
+   "id": "e16"
+  },
+  {
+   "node": 116,
+   "role": "cell",
+   "label": "Papierkorb",
+   "rect": {
+    "x": 60,
+    "y": 392,
+    "w": 120,
+    "h": 20
+   },
+   "kind": "click",
+   "id": "e17"
+  },
+  {
+   "node": 117,
+   "role": "cell",
+   "label": "Archiv",
+   "rect": {
+    "x": 60,
+    "y": 414,
+    "w": 120,
+    "h": 20
+   },
+   "kind": "click",
+   "id": "e18"
+  },
+  {
+   "node": 118,
+   "role": "row",
+   "label": "Anna Meier, Lunch on Friday?, 09:12",
+   "rect": {
+    "x": 300,
+    "y": 436,
+    "w": 120,
+    "h": 20
+   },
+   "kind": "click",
+   "id": "e19"
+  },
+  {
+   "node": 119,
+   "role": "row",
+   "label": "Swiss Rail, Your ticket to Bern, Gestern",
+   "rect": {
+    "x": 300,
+    "y": 458,
+    "w": 120,
+    "h": 20
+   },
+   "kind": "click",
+   "id": "e20"
+  },
+  {
+   "node": 120,
+   "role": "row",
+   "label": "GitHub, [anna-meier/notes] New issue, Montag",
+   "rect": {
+    "x": 300,
+    "y": 480,
+    "w": 120,
+    "h": 20
+   },
+   "kind": "click",
+   "id": "e21"
+  },
+  {
+   "id": "scroll_down",
+   "kind": "scroll",
+   "label": "Scroll down",
+   "delta": 560,
+   "at": {
+    "x": 700,
+    "y": 500
+   }
+  },
+  {
+   "id": "wait",
+   "kind": "wait",
+   "label": "Wait for the screen to update"
+  },
+  {
+   "id": "key:enter",
+   "kind": "key",
+   "label": "press enter / return: submit the focused field, confirm the default button, open the selected item",
+   "key": "enter"
+  },
+  {
+   "id": "key:escape",
+   "kind": "key",
+   "label": "press escape: dismiss a menu, popup, dialog, or autocomplete list",
+   "key": "escape"
+  },
+  {
+   "id": "key:tab",
+   "kind": "key",
+   "label": "press tab: move keyboard focus to the next control",
+   "key": "tab"
+  },
+  {
+   "id": "key:arrow_down",
+   "kind": "key",
+   "label": "press the down arrow: move to the next suggestion, row, or menu item",
+   "key": "arrow_down"
+  },
+  {
+   "id": "key:arrow_up",
+   "kind": "key",
+   "label": "press the up arrow: move to the previous suggestion, row, or menu item",
+   "key": "arrow_up"
+  },
+  {
+   "id": "key:backspace",
+   "kind": "key",
+   "label": "press backspace: delete the character before the caret",
+   "key": "backspace"
+  },
+  {
+   "id": "key:send_message",
+   "kind": "key",
+   "label": "press command-enter: send the message or submit the form in chat and mail apps",
+   "key": "send_message"
+  },
+  {
+   "id": "key:arrow_left",
+   "kind": "key",
+   "label": "press the left arrow: move left (text caret, games, sliders, timelines)",
+   "key": "arrow_left"
+  },
+  {
+   "id": "key:arrow_right",
+   "kind": "key",
+   "label": "press the right arrow: move right (text caret, games, sliders, timelines)",
+   "key": "arrow_right"
+  },
+  {
+   "id": "key:space",
+   "kind": "key",
+   "label": "press space: play/pause media, toggle the focused checkbox, jump in games, Quick Look in Finder",
+   "key": "space"
+  },
+  {
+   "id": "key:copy",
+   "kind": "key",
+   "label": "press command-C: copy the selected text or item to the clipboard",
+   "key": "copy"
+  },
+  {
+   "id": "key:paste",
+   "kind": "key",
+   "label": "press command-V: paste the clipboard at the caret or into the selected place",
+   "key": "paste"
+  },
+  {
+   "id": "key:cut",
+   "kind": "key",
+   "label": "press command-X: cut the selected text or item",
+   "key": "cut"
+  },
+  {
+   "id": "key:undo",
+   "kind": "key",
+   "label": "press command-Z: undo the last change (recover from a wrong step)",
+   "key": "undo"
+  },
+  {
+   "id": "key:select_all",
+   "kind": "key",
+   "label": "press command-A: select all text in the focused field, or all items",
+   "key": "select_all"
+  },
+  {
+   "id": "key:save",
+   "kind": "key",
+   "label": "press command-S: save the document",
+   "key": "save"
+  },
+  {
+   "id": "key:find",
+   "kind": "key",
+   "label": "press command-F: find or search in this window",
+   "key": "find"
+  },
+  {
+   "id": "key:new",
+   "kind": "key",
+   "label": "press command-N: new document, note, message or window",
+   "key": "new"
+  },
+  {
+   "id": "key:close_tab_or_window",
+   "kind": "key",
+   "label": "press command-W: close the tab or window",
+   "key": "close_tab_or_window"
+  },
+  {
+   "id": "key:help_search",
+   "kind": "key",
+   "label": "press shift-command-/: open the Help menu search to find any menu command by name",
+   "key": "help_search"
+  },
+  {
+   "id": "key:open_file",
+   "kind": "key",
+   "label": "press command-O: open a file or document in this app",
+   "key": "open_file"
+  },
+  {
+   "id": "key:settings",
+   "kind": "key",
+   "label": "press command-comma: open this app's settings / preferences",
+   "key": "settings"
+  },
+  {
+   "id": "app:Safari",
+   "kind": "open_app",
+   "label": "Safari",
+   "app": "Safari"
+  },
+  {
+   "id": "app:Finder",
+   "kind": "open_app",
+   "label": "Finder",
+   "app": "Finder"
+  },
+  {
+   "id": "app:Notes",
+   "kind": "open_app",
+   "label": "Notes",
+   "app": "Notes"
+  },
+  {
+   "id": "app:Mail",
+   "kind": "open_app",
+   "label": "Mail",
+   "app": "Mail"
+  },
+  {
+   "id": "app:System Settings",
+   "kind": "open_app",
+   "label": "System Settings",
+   "app": "System Settings"
+  },
+  {
+   "id": "app:Contacts",
+   "kind": "open_app",
+   "label": "Contacts",
+   "app": "Contacts"
+  },
+  {
+   "id": "app:Messages",
+   "kind": "open_app",
+   "label": "Messages",
+   "app": "Messages"
+  },
+  {
+   "id": "app:Music",
+   "kind": "open_app",
+   "label": "Music",
+   "app": "Music"
+  },
+  {
+   "id": "app:Calendar",
+   "kind": "open_app",
+   "label": "Calendar",
+   "app": "Calendar"
+  },
+  {
+   "id": "app:Google Chrome",
+   "kind": "open_app",
+   "label": "Google Chrome",
+   "app": "Google Chrome"
+  }
+ ],
+ "menu": [],
+ "fingerprint": "fixture:Mail:Eingang (12 Nachrichten)"
+}

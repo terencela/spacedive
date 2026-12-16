@@ -193,20 +193,25 @@ class Watcher:
                     return None
                 self.cond.wait(min(left, 0.1))
 
+    last_settle = ""  # how the last settle ended: "quiet" (nothing reacted), "settled" (it reacted, then stopped), "busy"
+
     def settle(self, after: float, *, first: float = 0.08, quiet: float = 0.12, cap: float = 2.0) -> float:
-        """After our input at `after`: return once the screen has stopped changing.
+        """After our input at `after`: return once the screen has stopped changing. `last_settle` says how it ended.
 
         No change within `first` s → done (most clicks). Changes → wait until none came for `quiet` s, at most `cap`
         s from `after`. A load-complete or a new dialog ends the wait early, once followed by `quiet`."""
         t0 = self.clock()
         end = after + cap
         if self.wait_change(after, max(0.0, after + first - self.clock()), kinds=SETTLE_KINDS) is None:
+            self.last_settle = "quiet"  # nothing reacted yet: a slow reaction may still come
             return self.clock() - t0
+        self.last_settle = "busy"
         while self.clock() < end:
             with self.cond:
                 newest = max((e.t for e in self.events if e.kind in SETTLE_KINDS), default=after)
             left = newest + quiet - self.clock()
             if left <= 0:
+                self.last_settle = "settled"  # our input's burst of changes is over: the screen now shows its result
                 break
             self.wait_change(newest, min(left, end - self.clock()), kinds=SETTLE_KINDS)
         return self.clock() - t0

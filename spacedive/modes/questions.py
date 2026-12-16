@@ -38,7 +38,9 @@ a matching link is not enough. BLOCKED means no supported operation can make pro
 TARGET = """Choose the best observed target if the next operation is the one specified in this question.
 Use the user's entire goal, field values, nearby text, and recent actions. This question chooses only
 a target for that operation; another question decides which operation to execute. Do not choose
-a field that already contains the requested value. Choose only an offered index."""
+a field that already contains the requested value. The goal and the screen may be in different languages
+(an English goal on a German page): match by meaning, not by spelling ("my connections" is "Kontakte",
+under "Mein Netzwerk"; "settings" is "Einstellungen"). Choose only an offered index."""
 
 APP_TARGET = """Choose the installed application to open or switch to, if the next operation is OPEN_APP.
 Match on meaning: 'chrome' means Google Chrome, 'settings' means System Settings, 'browser' means the

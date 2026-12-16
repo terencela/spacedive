@@ -6,7 +6,6 @@ import os
 import shlex
 import subprocess
 import time
-from functools import lru_cache
 from pathlib import Path
 from urllib.parse import quote_plus
 
@@ -27,16 +26,58 @@ ALWAYS_APPS = ["Finder", "Safari", "Terminal", "System Settings", "Notes", "Mess
                "TextEdit", "Preview", "Activity Monitor", "FaceTime", "Maps"]
 
 
-@lru_cache(maxsize=1)
-def installed_apps() -> list[str]:
-    names: set[str] = set(ALWAYS_APPS)
-    for d in APP_DIRS:
-        if not d.exists():
+APPS_TTL_S = 60.0  # an app installed while Spacedive runs is offered within a minute
+_APPS: dict[str, object] = {"at": None, "names": []}
+
+
+def app_bundles(dirs: list[Path] | None = None) -> list[Path]:
+    """Every .app in the app folders, and one folder deeper (suites keep theirs in a folder of their own:
+    /Applications/Adobe Photoshop 2025/Adobe Photoshop 2025.app)."""
+    out: list[Path] = []
+    for d in dirs if dirs is not None else APP_DIRS:
+        try:
+            entries = sorted(Path(d).iterdir())
+        except OSError:
             continue
-        for p in d.iterdir():
+        for p in entries:
             if p.suffix == ".app":
-                names.add(p.stem)
-    return sorted(names, key=str.lower)
+                out.append(p)
+            elif p.is_dir() and not p.name.startswith(".") and not p.is_symlink() and p.name != "Utilities":
+                try:
+                    out.extend(q for q in sorted(p.iterdir()) if q.suffix == ".app")
+                except OSError:
+                    continue
+    return out
+
+
+def running_apps() -> list[str]:
+    """Names of the regular apps running now (Dock apps; no helpers, no menu-bar agents)."""
+    try:
+        from AppKit import NSWorkspace  # type: ignore
+
+        return [str(a.localizedName()) for a in NSWorkspace.sharedWorkspace().runningApplications()
+                if int(a.activationPolicy()) == 0 and a.localizedName()]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def installed_apps(*, now: float | None = None, dirs: list[Path] | None = None, running: object = None) -> list[str]:
+    """App names to offer: the app folders (one level of subfolders too), the running apps, and the always-there
+    ones. Read again after APPS_TTL_S."""
+    t = time.monotonic() if now is None else now
+    at = _APPS["at"]
+    if dirs is None and running is None and at is not None and t - float(at) < APPS_TTL_S:  # type: ignore[arg-type]
+        return list(_APPS["names"])  # type: ignore[arg-type]
+    names: set[str] = set(ALWAYS_APPS)
+    names.update(p.stem for p in app_bundles(dirs))
+    names.update(n for n in (running or running_apps)() if n)  # type: ignore[operator]
+    out = sorted(names, key=str.lower)
+    if dirs is None and running is None:
+        _APPS.update(at=t, names=out)
+    return out
+
+
+installed_apps.cache_clear = lambda: _APPS.update(at=None)  # type: ignore[attr-defined]  (callers of the old cache)
 
 
 def frontmost_pid() -> int:
@@ -72,8 +113,36 @@ def frontmost_app() -> str:
         return ""
 
 
-def open_app(name: str) -> None:
-    subprocess.Popen(["open", "-a", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+def app_exists(name: str) -> bool:
+    """macOS knows an app by this name (installed anywhere Launch Services looks)."""
+    try:
+        from AppKit import NSWorkspace  # type: ignore
+
+        return bool(NSWorkspace.sharedWorkspace().fullPathForApplication_(name))
+    except Exception:  # noqa: BLE001  (cannot tell: let `open -a` try)
+        return True
+
+
+def open_app(name: str) -> bool:
+    """Start (or bring up) an app. False, and nothing is run, when no app by that name is installed."""
+    from spacedive.act import app_names
+
+    resolved = app_names.resolve(name)  # "Rechner" opens Calculator (its German name), never another app
+    if resolved is None and _tied(name):
+        return False  # two apps answer to that name equally well: ask, never guess
+    if resolved is None and not app_exists(name):
+        return False
+    subprocess.Popen(["open", "-a", resolved or name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return True
+
+
+def _tied(name: str) -> bool:
+    try:
+        from spacedive.act import app_names
+
+        return bool(app_names.ties(name, app_names._INDEX.apps()))
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _activate(name: str) -> bool:
@@ -86,8 +155,10 @@ def _activate(name: str) -> bool:
 
         from AppKit import NSWorkspace  # type: ignore
 
+        from spacedive.act import app_names
+
         pid = next((int(a.processIdentifier()) for a in NSWorkspace.sharedWorkspace().runningApplications()
-                    if str(a.localizedName()).lower() == name.lower()), None)
+                    if app_names.same_app(str(a.localizedName()), name)), None)
         if pid is None:
             return False
         try:
@@ -109,15 +180,102 @@ def _activate(name: str) -> bool:
         return False
 
 
+def bundle_of(name: str) -> str:
+    """The bundle id of the app `name` opens ("" when unknown)."""
+    try:
+        from AppKit import NSBundle, NSWorkspace  # type: ignore
+
+        path = NSWorkspace.sharedWorkspace().fullPathForApplication_(name)
+        b = NSBundle.bundleWithPath_(path) if path else None
+        return str(b.bundleIdentifier() or "") if b is not None else ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def front_bundle() -> str:
+    try:
+        from AppKit import NSRunningApplication  # type: ignore
+
+        pid = frontmost_pid()
+        app = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid) if pid else None
+        return str(app.bundleIdentifier() or "") if app is not None else ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def is_front(name: str, front: str, front_id: str = "", want_id: str = "") -> bool:
+    """Is the app in front (`front`, its bundle `front_id`) the app `name` (bundle `want_id`)? When both bundle ids
+    are known they decide: two apps can carry the same visible name, and a renamed .app keeps its id."""
+    if front_id and want_id:
+        return front_id == want_id
+    from spacedive.act import app_names
+
+    return bool(front) and (front.lower() == name.lower() or app_names.same_app(front, name))
+
+
+def _front_is(name: str, want_id: str) -> bool:
+    return is_front(name, frontmost_app(), front_bundle() if want_id else "", want_id)
+
+
+REOPEN_WAIT_S = 0.5
+
+
+def _has_window(pid: int) -> bool:
+    try:
+        from spacedive.see import screen
+
+        return screen.front_window(pid) is not None
+    except Exception:  # noqa: BLE001  (cannot tell: count it as there)
+        return True
+
+
+def _unminimize(pid: int) -> bool:
+    try:
+        import ApplicationServices as AS  # type: ignore
+
+        app_el = AS.AXUIElementCreateApplication(int(pid))
+        err, wins = AS.AXUIElementCopyAttributeValue(app_el, "AXWindows", None)
+        for w in (list(wins) if err == 0 and wins is not None else []):
+            e, mini = AS.AXUIElementCopyAttributeValue(w, "AXMinimized", None)
+            if e == 0 and bool(mini):
+                return AS.AXUIElementSetAttributeValue(w, "AXMinimized", False) == 0
+    except Exception:  # noqa: BLE001
+        pass
+    return False
+
+
+def bring_back_window(name: str, pid: int, *, has_window: object = None, reopen: object = None,
+                      unminimize: object = None, sleep: object = time.sleep) -> bool:
+    """The app is in front but shows no window (all minimized, or none open): reopen it the way a Dock click does
+    (unhides, un-minimizes, makes a window); still none after REOPEN_WAIT_S: un-minimize the first one directly.
+    True when a window is there in the end. Never starts a second copy."""
+    has = has_window or _has_window
+    if not pid or has(pid):  # type: ignore[operator]
+        return True
+    (reopen or open_app)(name)  # type: ignore[operator]
+    sleep(REOPEN_WAIT_S)  # type: ignore[operator]
+    if has(pid):  # type: ignore[operator]
+        return True
+    (unminimize or _unminimize)(pid)  # type: ignore[operator]
+    sleep(0.2)  # type: ignore[operator]
+    return bool(has(pid))  # type: ignore[operator]
+
+
 def focus_app(name: str, timeout: float = 2.0) -> bool:
     """Open/activate an app and wait until it is frontmost (so keystrokes land in it)."""
-    if frontmost_app().lower() == name.lower():
+    from spacedive.act import app_names
+
+    name = app_names.resolve(name) or name
+    want_id = bundle_of(name)
+    if _front_is(name, want_id):
+        bring_back_window(name, frontmost_pid())  # in front with every window minimized: bring one back
         return True
-    open_app(name)
+    if not open_app(name):
+        return False  # no app by that name: nothing will come to the front
     t0 = time.time()
     last_ax = 0.0
     while time.time() - t0 < timeout:
-        if frontmost_app().lower() == name.lower():
+        if _front_is(name, want_id):  # "Rechner" in front is Calculator; same name, other bundle is not
             time.sleep(0.15)  # let the window take key focus
             return True
         if time.time() - last_ax > 0.25:
@@ -245,10 +403,16 @@ def web_search(engine: str, query: str) -> None:
 
 # ---------------------------------------------------------------- keyboard
 
-def _osascript(script: str) -> str:
+def _osascript(script: str, target_pid: int | None = None) -> str:
     if "keystroke" in script or "key code" in script:  # System Events input has no tag: not the person's (takeover)
         from spacedive import control
+        from spacedive.act import synth
 
+        if synth.stop_requested():  # the same last-moment stop check as every event through synth.post
+            raise synth.Stopped("stopped before these keys went out")
+        from spacedive.act import typing
+
+        typing.guard_secure_input(target_pid, front=frontmost_pid)  # never into another app's password prompt
         control.expect_own_input(1.5 + 0.02 * len(script))
     out = subprocess.run(["osascript", "-e", script], capture_output=True, text=True)
     if out.returncode != 0:
@@ -329,6 +493,9 @@ def press(shortcut: str, times: int = 1) -> None:
     press_keys(key, mods, times)
 
 
+PRESS_BATCH = 5  # repeats per System Events call
+
+
 def press_keys(key: str, mods: list[str] | tuple[str, ...], times: int = 1) -> None:
     """One key (a character or "code:NN") with modifiers, e.g. a menu item's own shortcut or one the user named."""
     using = ""
@@ -339,12 +506,21 @@ def press_keys(key: str, mods: list[str] | tuple[str, ...], times: int = 1) -> N
     else:
         safe = key.replace("\\", "\\\\").replace('"', '\\"')
         cmd = f'keystroke "{safe}"{using}'
-    body = "\n".join([cmd] * max(1, times))
-    if key == "code:53" and not mods:  # Escape sent by System Events: not the user's Esc-Esc quit (spacedive/control)
-        from spacedive import control
+    from spacedive.act import synth
 
-        control.autodo_pressed_esc(max(1, times))
-    _osascript(f'tell application "System Events"\n{body}\nend tell')
+    left = max(1, times)
+    while left > 0:
+        # Small batches, a stop check before each: Stop lands between repeats, not after all forty.
+        n = min(PRESS_BATCH, left)
+        if synth.stop_requested():
+            raise synth.Stopped("stopped before these keys went out")
+        if key == "code:53" and not mods:  # Escape sent by System Events: not the user's Esc-Esc quit (spacedive/control)
+            from spacedive import control
+
+            control.autodo_pressed_esc(n)  # credit only for Escapes that really go out (after the stop check)
+        body = "\n".join([cmd] * n)
+        _osascript(f'tell application "System Events"\n{body}\nend tell')
+        left -= n
 
 
 # ---------------------------------------------------------------- scroll
@@ -352,7 +528,7 @@ def press_keys(key: str, mods: list[str] | tuple[str, ...], times: int = 1) -> N
 def scroll(direction: str, amount: str = "page") -> None:
     """direction: up|down|top|bottom ; amount: little|page|a_lot."""
     if direction in ("top", "bottom"):
-        press("arrow_up" if direction == "top" else "arrow_down")  # focus safety no-op
+        # Command-Up / Command-Down only: an arrow press first would move the selection (in Finder, ⌘↓ then opens it).
         _osascript(
             'tell application "System Events" to key code %d using {command down}'
             % (126 if direction == "top" else 125)
@@ -360,13 +536,17 @@ def scroll(direction: str, amount: str = "page") -> None:
         return
     lines = {"little": 5, "page": 15, "a_lot": 40}.get(amount, 15)
     sign = 1 if direction == "up" else -1
+    from spacedive.act import synth
+
     try:
         import Quartz  # type: ignore
 
         for _ in range(lines):
-            ev = Quartz.CGEventCreateScrollWheelEvent(None, Quartz.kCGScrollEventUnitLine, 1, sign * 3)
-            synth_post(ev, Q=Quartz)
+            ev = Quartz.CGEventCreateScrollWheelEvent(synth.source(Quartz), Quartz.kCGScrollEventUnitLine, 1, sign * 3)
+            synth_post(synth.set_flags(ev, 0, Quartz), Q=Quartz)  # a held Control would zoom the screen instead
             time.sleep(0.004)
+    except synth.Stopped:
+        raise  # a stop is a stop: never "scroll" on with arrow keys
     except Exception:
         press("arrow_up" if direction == "up" else "arrow_down", times=lines)
 

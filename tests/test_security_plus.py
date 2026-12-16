@@ -435,8 +435,8 @@ def test_new_commands_get_one_line_while_paused(monkeypatch):
 
 def test_talk_key_only_shows_the_line_while_paused():
     src = (ROOT / "spacedive/main.py").read_text()
-    i = src.index("def on_press(*, via_click: bool = False)")
-    body = src[i:i + 900]
+    i = src.index("def on_press(*, via_click: bool = False")
+    body = src[i:i + 2400]
     assert "safety.paused()" in body and "safety.PAUSED_LINE" in body and body.index("safety.paused()") < body.index("new_task")
 
 
@@ -580,7 +580,8 @@ def test_what_can_be_undone(action, op, app, want):
 def test_undo_last_presses_command_z_in_the_right_app():
     safety.remember_undo("Notes", "hello", "t1")
     pressed, activated, sent = [], [], []
-    line = safety.undo_last(front=lambda: "Safari", activate=lambda a: activated.append(a) or True,
+    line = safety.undo_last(front=lambda: activated[-1] if activated else "Safari",  # Notes comes to the front
+                            activate=lambda a: activated.append(a) or True, wait=lambda s: None,
                             press=lambda: pressed.append(1), send=lambda **m: sent.append(m) or True, tell=lambda s: None)
     assert line == "Undid “hello”" and activated == ["Notes"] and pressed == [1]
     assert sent[0]["cmd"] == "step_done" and sent[0]["id"] == "t1" and sent[0]["label"] == "Undid “hello”"

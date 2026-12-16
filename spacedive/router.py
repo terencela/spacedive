@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 from pathlib import Path
 from typing import Any
@@ -178,13 +179,49 @@ def decide(utterance: str, available: dict[str, str], chat=llm.chat_json) -> str
     if ans.get("lang"):  # the reply language when the words alone gave no clear signal (spacedive.lang.hint)
         from spacedive import lang
 
-        lang.hint(str(ans["lang"]))
-    return r if r in available else "desktop"
+        lang.hint(str(ans["lang"]), utterance)
+    r = r if r in available else "desktop"
+    return on_page(r, utterance) if chat is llm.chat_json else r
+
+
+def on_page(route: str, utterance: str, front: str | None = None, title: str | None = None) -> str:
+    """"browser" works in a separate browser with no sign-ins. With the person's own browser in front, a request that
+    names no other site, URL or web search is about the page in front ("go to my connections" on LinkedIn): desktop."""
+    if route != "browser":
+        return route
+    if front is None:
+        try:
+            from spacedive.act import actions
+
+            front = actions.frontmost_app() or ""
+            title = front_context() if title is None else title
+        except Exception:  # noqa: BLE001
+            return route
+    from spacedive.see.desktop import BROWSERS
+
+    if (front or "").lower() not in BROWSERS:
+        return route
+    from spacedive.brain import settle
+
+    site = settle.site_url(settle.rest_words(utterance)) if settle.starts_like_go(utterance) else None
+    if site is not None and site[0].split(".")[0].replace("_", " ") not in (title or "").lower():
+        return route  # another site by name or address
+    if settle.searches(utterance) and site is None and not settle.points_in_page(utterance):
+        return route  # a web search
+    print("  ⇢ route: desktop (the browser in front shows the page)")
+    return "desktop"
 
 
 
 
-def handle(utterance: str, *, available: dict[str, str] | None = None, chat=llm.chat_json) -> str | None:
+def handle(utterance: str, *, available: dict[str, str] | None = None, chat=llm.chat_json, screen: bool = False,
+           intent: str | None = None, speaker: Any = None) -> str | None:
+    """screen: the request points at the app in front (spacedive/brain/settle.py): the phrase checks still run, the route
+    model does not, and the answer is the click loop (None).
+
+    intent: what the intent model made of the words ("none", "task" …). A remark or a question then gets one quick
+    call (spacedive/modes/quick.py) that answers, looks at the screen, hands over to the routes, or stays quiet; `speaker`
+    speaks its answer from the first sentence."""
     from spacedive import lang
 
     lang.heard(utterance)  # replies follow the language of what was just said
@@ -221,12 +258,22 @@ def handle(utterance: str, *, available: dict[str, str] | None = None, chat=llm.
 
         talk.last_route = "desktop"
         return None
+    if screen:
+        print("  ⇢ route: desktop (on the screen in front)")
+        from spacedive.voice import talk
+
+        talk.last_route = "desktop"
+        return guide.handle(utterance) if guide.always() and chat is llm.chat_json else None
     if available is None and chat is llm.chat_json:
         from spacedive.routes import docs
 
         said = docs.counted(utterance, text=lambda: "")  # "how many words …" with Word in front: Word's own count
         if said is not None:
             print("  ⇢ route: document (Word's own count)")
+            return said
+    if available is None and chat is llm.chat_json:
+        said = _quick(utterance, intent, speaker)
+        if said is not _ROUTE:
             return said
     av = available if available is not None else available_routes()
     from spacedive import prep
@@ -242,8 +289,10 @@ def handle(utterance: str, *, available: dict[str, str] | None = None, chat=llm.
     talk.last_route = route
     pack = packs.active() if os.environ.get("SPACEDIVE_PACK") else None
     context = pack.context(utterance) if pack else ""
-    if route == "ignore":
-        return ""
+    if route == "ignore":  # said while holding the key: talking to us, so answer out loud (spacedive/modes/answer.py)
+        from spacedive.modes import answer
+
+        return answer.handle(utterance)
     if route == "desktop":
         if guide.always() and chat is llm.chat_json:  # Settings → Show me how → Always: teach the screen task
             talk.last_route = "guide"
@@ -289,6 +338,46 @@ def handle(utterance: str, *, available: dict[str, str] | None = None, chat=llm.
 
         return _reach(utterance, reach)
     return None  # an unknown route: the click loop
+
+
+_ROUTE = object()  # the quick call says: a task, go on with the routes
+
+
+def _quick(utterance: str, intent: str | None, speaker: Any) -> Any:
+    """One fast call instead of the route model + the answer model (spacedive/modes/quick.py). Returns the reply ("" =
+    stay quiet), None for the click loop, or _ROUTE to go on with the route model."""
+    from spacedive.modes import quick
+
+    if not quick.wanted(utterance, intent):
+        return _ROUTE
+    from spacedive.voice import talk
+
+    if intent == "task":  # a task asked as a question: the route (and first screen step) is prepared meanwhile
+        from spacedive import prep
+
+        prep.start(utterance)
+    r = quick.decide(utterance, speaker=speaker)
+    print(f"  ⇢ quick: {r.kind} ({r.ms_first} ms to decide, {r.ms_total} ms in all)", flush=True)
+    if r.kind == "answer":
+        talk.last_route = "answer"
+        return r.text
+    if r.kind == "silent":
+        talk.last_route = "ignore"
+        return ""
+    if r.kind == "screen":
+        from spacedive import prep
+
+        talk.last_route = "ask"
+        if prep.route_for(utterance) == "document" or quick.wants_document(utterance):
+            from spacedive.routes import docs
+
+            if docs.front_document() is not None:
+                talk.last_route = "document"
+                return docs.handle(utterance)
+        from spacedive.modes import explain
+
+        return explain.handle(utterance)
+    return _ROUTE  # task, or the quick call failed: the route model decides as before
 
 
 def _reach(utterance: str, reach: Any) -> str:

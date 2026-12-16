@@ -18,6 +18,7 @@ Optional fields:
   {"cmd":"step_done","id":<that step's task>,"label":"Undid “…”","ms":…}; with nothing to undo, one line instead.
 - step_note: something to know about the task. kind "injection": text on the screen tried to give orders; the next
   step that is not free asks first. `text` is a short quote.
+- task_end "text": the reply, up to 2000 characters (the landing card's Copy takes all of it).
 - task_end "path": up to 24 [x, y] points, 0..1 of the main screen from the top left, where the task acted (a replay
   drawing in the panel). Left out when the task did not act on a place.
 
@@ -226,10 +227,12 @@ class TaskFeed:
         if tid is None:
             return False
         extra = {"path": thin(path)} if path else {}
-        return self._emit(cmd="task_end", id=tid, status=status, text=(text or "")[:120], **extra)
+        # The whole answer (up to REPLY_MAX): the landing card's Copy copies it; the card itself shows a few lines.
+        return self._emit(cmd="task_end", id=tid, status=status, text=(text or "")[:REPLY_MAX], **extra)
 
 
 PATH_MAX = 24
+REPLY_MAX = 2000
 
 
 def thin(points: list[list[float]], most: int = PATH_MAX) -> list[list[float]]:
@@ -297,7 +300,12 @@ def talk_key_label(value: str | None = None) -> str:
     if value in TALK_KEY_LABELS:
         return TALK_KEY_LABELS[value]
     if value and value.startswith("key:"):
-        return "key " + value.split(":")[1]
+        try:
+            from spacedive.voice import hotkey
+
+            return hotkey.key_label(value)
+        except Exception:  # noqa: BLE001
+            return "key " + value.split(":")[1]
     return "§"
 
 

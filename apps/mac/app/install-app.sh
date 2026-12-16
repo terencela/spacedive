@@ -36,8 +36,8 @@ PLIST="<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 <key>LSUIElement</key><true/>
 <key>NSMicrophoneUsageDescription</key><string>$NAME listens while you hold the talk key.</string>
 <key>NSCameraUsageDescription</key><string>$NAME looks through the camera only when you ask it to read something you hold up, like a recipe or a receipt.</string>
-<key>NSSpeechRecognitionUsageDescription</key><string>$NAME turns what you say into text on your Mac while you hold the talk key.</string>
-<key>NSAppleEventsUsageDescription</key><string>$NAME uses Notes, Reminders and Calendar when you ask it to, and shows approval questions.</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>$NAME can show your words live while you hold the talk key.</string>
+<key>NSAppleEventsUsageDescription</key><string>$NAME shows approval questions and works with your apps when you ask it to.</string>
 </dict></plist>"
 
 BUILD_ID="$( { cat "$HERE/launcher.c"; printf '%s' "$PLIST"; [ "$STABLE" = 1 ] && printf 'stable'; } | shasum -a 256 | cut -c1-16)"

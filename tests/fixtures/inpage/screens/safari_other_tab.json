@@ -1,0 +1,577 @@
+{
+ "app": "Safari",
+ "title": "Enhance Speech from Adobe | Free AI filter for cleaning up spoken audio",
+ "text": "Enhance Speech from Adobe. Make voice recordings sound as if they were recorded in a professional studio. Choose files Upload",
+ "actions": [
+  {
+   "node": 101,
+   "role": "menubutton",
+   "label": "Tab Group picker",
+   "rect": {
+    "x": 300,
+    "y": 62,
+    "w": 120,
+    "h": 20
+   },
+   "chrome": true,
+   "kind": "click",
+   "id": "e1"
+  },
+  {
+   "node": 102,
+   "role": "button",
+   "label": "show sidebar",
+   "rect": {
+    "x": 300,
+    "y": 84,
+    "w": 120,
+    "h": 20
+   },
+   "chrome": true,
+   "kind": "click",
+   "id": "e2"
+  },
+  {
+   "node": 103,
+   "role": "button",
+   "label": "Go back",
+   "rect": {
+    "x": 300,
+    "y": 106,
+    "w": 120,
+    "h": 20
+   },
+   "subrole": "Segment",
+   "chrome": true,
+   "kind": "click",
+   "id": "e3"
+  },
+  {
+   "node": 104,
+   "role": "button",
+   "label": "Page Menu",
+   "rect": {
+    "x": 300,
+    "y": 128,
+    "w": 120,
+    "h": 20
+   },
+   "chrome": true,
+   "kind": "click",
+   "id": "e4"
+  },
+  {
+   "node": 105,
+   "role": "textfield",
+   "label": "smart search field",
+   "rect": {
+    "x": 300,
+    "y": 150,
+    "w": 120,
+    "h": 20
+   },
+   "chrome": true,
+   "kind": "fill",
+   "id": "e5"
+  },
+  {
+   "node": 105,
+   "role": "textfield",
+   "label": "Focus smart search field",
+   "rect": {
+    "x": 300,
+    "y": 150,
+    "w": 120,
+    "h": 20
+   },
+   "chrome": true,
+   "kind": "click",
+   "id": "e6"
+  },
+  {
+   "node": 106,
+   "role": "button",
+   "label": "Reload this page",
+   "rect": {
+    "x": 300,
+    "y": 172,
+    "w": 120,
+    "h": 20
+   },
+   "chrome": true,
+   "kind": "click",
+   "id": "e7"
+  },
+  {
+   "node": 107,
+   "role": "button",
+   "label": "Share",
+   "rect": {
+    "x": 300,
+    "y": 194,
+    "w": 120,
+    "h": 20
+   },
+   "chrome": true,
+   "kind": "click",
+   "id": "e8"
+  },
+  {
+   "node": 108,
+   "role": "button",
+   "label": "New Tab",
+   "rect": {
+    "x": 300,
+    "y": 216,
+    "w": 120,
+    "h": 20
+   },
+   "chrome": true,
+   "kind": "click",
+   "id": "e9"
+  },
+  {
+   "node": 109,
+   "role": "button",
+   "label": "Tab Overview",
+   "rect": {
+    "x": 300,
+    "y": 238,
+    "w": 120,
+    "h": 20
+   },
+   "chrome": true,
+   "kind": "click",
+   "id": "e10"
+  },
+  {
+   "node": 110,
+   "role": "radiobutton",
+   "label": "Enhance Speech from Adobe | Free AI filter for cleaning up spoken audio",
+   "rect": {
+    "x": 300,
+    "y": 260,
+    "w": 120,
+    "h": 20
+   },
+   "subrole": "TabButton",
+   "selected": true,
+   "chrome": true,
+   "kind": "click",
+   "id": "e11"
+  },
+  {
+   "node": 111,
+   "role": "radiobutton",
+   "label": "Senior Data Engineer (80-100%) | Example AG | LinkedIn",
+   "rect": {
+    "x": 300,
+    "y": 282,
+    "w": 120,
+    "h": 20
+   },
+   "subrole": "TabButton",
+   "selected": false,
+   "chrome": true,
+   "kind": "click",
+   "id": "e12"
+  },
+  {
+   "node": 112,
+   "role": "radiobutton",
+   "label": "Anna Meier | LinkedIn",
+   "rect": {
+    "x": 300,
+    "y": 304,
+    "w": 120,
+    "h": 20
+   },
+   "subrole": "TabButton",
+   "selected": false,
+   "chrome": true,
+   "kind": "click",
+   "id": "e13"
+  },
+  {
+   "node": 113,
+   "role": "radiobutton",
+   "label": "(3) Feed | LinkedIn",
+   "rect": {
+    "x": 300,
+    "y": 326,
+    "w": 120,
+    "h": 20
+   },
+   "subrole": "TabButton",
+   "selected": false,
+   "chrome": true,
+   "kind": "click",
+   "id": "e14"
+  },
+  {
+   "node": 114,
+   "role": "radiobutton",
+   "label": "wetter zürich - Google Suche",
+   "rect": {
+    "x": 300,
+    "y": 348,
+    "w": 120,
+    "h": 20
+   },
+   "subrole": "TabButton",
+   "selected": false,
+   "chrome": true,
+   "kind": "click",
+   "id": "e15"
+  },
+  {
+   "node": 115,
+   "role": "button",
+   "label": "close button",
+   "rect": {
+    "x": 300,
+    "y": 370,
+    "w": 120,
+    "h": 20
+   },
+   "subrole": "CloseButton",
+   "chrome": true,
+   "kind": "click",
+   "id": "e16"
+  },
+  {
+   "node": 116,
+   "role": "button",
+   "label": "minimize button",
+   "rect": {
+    "x": 300,
+    "y": 392,
+    "w": 120,
+    "h": 20
+   },
+   "subrole": "MinimizeButton",
+   "chrome": true,
+   "kind": "click",
+   "id": "e17"
+  },
+  {
+   "node": 117,
+   "role": "link",
+   "label": "Adobe",
+   "rect": {
+    "x": 300,
+    "y": 414,
+    "w": 120,
+    "h": 20
+   },
+   "web": true,
+   "kind": "click",
+   "id": "e18"
+  },
+  {
+   "node": 118,
+   "role": "link",
+   "label": "Podcast",
+   "rect": {
+    "x": 300,
+    "y": 436,
+    "w": 120,
+    "h": 20
+   },
+   "web": true,
+   "kind": "click",
+   "id": "e19"
+  },
+  {
+   "node": 119,
+   "role": "link",
+   "label": "Enhance Speech",
+   "rect": {
+    "x": 300,
+    "y": 458,
+    "w": 120,
+    "h": 20
+   },
+   "web": true,
+   "kind": "click",
+   "id": "e20"
+  },
+  {
+   "node": 120,
+   "role": "link",
+   "label": "Mic Check",
+   "rect": {
+    "x": 300,
+    "y": 480,
+    "w": 120,
+    "h": 20
+   },
+   "web": true,
+   "kind": "click",
+   "id": "e21"
+  },
+  {
+   "node": 121,
+   "role": "link",
+   "label": "Sign in",
+   "rect": {
+    "x": 300,
+    "y": 502,
+    "w": 120,
+    "h": 20
+   },
+   "web": true,
+   "kind": "click",
+   "id": "e22"
+  },
+  {
+   "node": 122,
+   "role": "button",
+   "label": "Choose files",
+   "rect": {
+    "x": 300,
+    "y": 524,
+    "w": 120,
+    "h": 20
+   },
+   "web": true,
+   "kind": "click",
+   "id": "e23"
+  },
+  {
+   "node": 123,
+   "role": "link",
+   "label": "Upload",
+   "rect": {
+    "x": 300,
+    "y": 546,
+    "w": 120,
+    "h": 20
+   },
+   "web": true,
+   "kind": "click",
+   "id": "e24"
+  },
+  {
+   "id": "scroll_down",
+   "kind": "scroll",
+   "label": "Scroll down",
+   "delta": 560,
+   "at": {
+    "x": 700,
+    "y": 500
+   }
+  },
+  {
+   "id": "wait",
+   "kind": "wait",
+   "label": "Wait for the screen to update"
+  },
+  {
+   "id": "key:enter",
+   "kind": "key",
+   "label": "press enter / return: submit the focused field, confirm the default button, open the selected item",
+   "key": "enter"
+  },
+  {
+   "id": "key:escape",
+   "kind": "key",
+   "label": "press escape: dismiss a menu, popup, dialog, or autocomplete list",
+   "key": "escape"
+  },
+  {
+   "id": "key:tab",
+   "kind": "key",
+   "label": "press tab: move keyboard focus to the next control",
+   "key": "tab"
+  },
+  {
+   "id": "key:arrow_down",
+   "kind": "key",
+   "label": "press the down arrow: move to the next suggestion, row, or menu item",
+   "key": "arrow_down"
+  },
+  {
+   "id": "key:arrow_up",
+   "kind": "key",
+   "label": "press the up arrow: move to the previous suggestion, row, or menu item",
+   "key": "arrow_up"
+  },
+  {
+   "id": "key:backspace",
+   "kind": "key",
+   "label": "press backspace: delete the character before the caret",
+   "key": "backspace"
+  },
+  {
+   "id": "key:send_message",
+   "kind": "key",
+   "label": "press command-enter: send the message or submit the form in chat and mail apps",
+   "key": "send_message"
+  },
+  {
+   "id": "key:new_tab",
+   "kind": "key",
+   "label": "press command-T: open a new, empty browser tab (use this before navigating when the current tab shows the user's own unrelated page)",
+   "key": "new_tab"
+  },
+  {
+   "id": "key:address_bar",
+   "kind": "key",
+   "label": "press command-L: focus the browser address bar so a URL or search can be typed",
+   "key": "address_bar"
+  },
+  {
+   "id": "key:arrow_left",
+   "kind": "key",
+   "label": "press the left arrow: move left (text caret, games, sliders, timelines)",
+   "key": "arrow_left"
+  },
+  {
+   "id": "key:arrow_right",
+   "kind": "key",
+   "label": "press the right arrow: move right (text caret, games, sliders, timelines)",
+   "key": "arrow_right"
+  },
+  {
+   "id": "key:space",
+   "kind": "key",
+   "label": "press space: play/pause media, toggle the focused checkbox, jump in games, Quick Look in Finder",
+   "key": "space"
+  },
+  {
+   "id": "key:copy",
+   "kind": "key",
+   "label": "press command-C: copy the selected text or item to the clipboard",
+   "key": "copy"
+  },
+  {
+   "id": "key:paste",
+   "kind": "key",
+   "label": "press command-V: paste the clipboard at the caret or into the selected place",
+   "key": "paste"
+  },
+  {
+   "id": "key:cut",
+   "kind": "key",
+   "label": "press command-X: cut the selected text or item",
+   "key": "cut"
+  },
+  {
+   "id": "key:undo",
+   "kind": "key",
+   "label": "press command-Z: undo the last change (recover from a wrong step)",
+   "key": "undo"
+  },
+  {
+   "id": "key:select_all",
+   "kind": "key",
+   "label": "press command-A: select all text in the focused field, or all items",
+   "key": "select_all"
+  },
+  {
+   "id": "key:save",
+   "kind": "key",
+   "label": "press command-S: save the document",
+   "key": "save"
+  },
+  {
+   "id": "key:find",
+   "kind": "key",
+   "label": "press command-F: find or search in this window",
+   "key": "find"
+  },
+  {
+   "id": "key:new",
+   "kind": "key",
+   "label": "press command-N: new document, note, message or window",
+   "key": "new"
+  },
+  {
+   "id": "key:close_tab_or_window",
+   "kind": "key",
+   "label": "press command-W: close the tab or window",
+   "key": "close_tab_or_window"
+  },
+  {
+   "id": "key:help_search",
+   "kind": "key",
+   "label": "press shift-command-/: open the Help menu search to find any menu command by name",
+   "key": "help_search"
+  },
+  {
+   "id": "key:open_file",
+   "kind": "key",
+   "label": "press command-O: open a file or document in this app",
+   "key": "open_file"
+  },
+  {
+   "id": "key:settings",
+   "kind": "key",
+   "label": "press command-comma: open this app's settings / preferences",
+   "key": "settings"
+  },
+  {
+   "id": "app:Safari",
+   "kind": "open_app",
+   "label": "Safari",
+   "app": "Safari"
+  },
+  {
+   "id": "app:Finder",
+   "kind": "open_app",
+   "label": "Finder",
+   "app": "Finder"
+  },
+  {
+   "id": "app:Notes",
+   "kind": "open_app",
+   "label": "Notes",
+   "app": "Notes"
+  },
+  {
+   "id": "app:Mail",
+   "kind": "open_app",
+   "label": "Mail",
+   "app": "Mail"
+  },
+  {
+   "id": "app:System Settings",
+   "kind": "open_app",
+   "label": "System Settings",
+   "app": "System Settings"
+  },
+  {
+   "id": "app:Contacts",
+   "kind": "open_app",
+   "label": "Contacts",
+   "app": "Contacts"
+  },
+  {
+   "id": "app:Messages",
+   "kind": "open_app",
+   "label": "Messages",
+   "app": "Messages"
+  },
+  {
+   "id": "app:Music",
+   "kind": "open_app",
+   "label": "Music",
+   "app": "Music"
+  },
+  {
+   "id": "app:Calendar",
+   "kind": "open_app",
+   "label": "Calendar",
+   "app": "Calendar"
+  },
+  {
+   "id": "app:Google Chrome",
+   "kind": "open_app",
+   "label": "Google Chrome",
+   "app": "Google Chrome"
+  }
+ ],
+ "menu": [],
+ "fingerprint": "fixture:Safari:Enhance Speech from Adobe | Free AI filter for cleaning up spoken audio"
+}

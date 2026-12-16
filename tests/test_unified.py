@@ -122,12 +122,21 @@ def test_no_console_script_named_jev():
 def test_dialog_approver_reads_osascript(monkeypatch):
     import subprocess
 
+    from spacedive import lang
+
+    # The dialog's language must not depend on this Mac: with no language known yet, lang.current() asks macOS
+    # (`defaults read`), and that call used to take the first faked dialog answer.
+    monkeypatch.setenv("SPACEDIVE_LANG", "de")
+    monkeypatch.setitem(lang._last, "code", None)
     outs = iter([(0, "button returned:Einmal erlauben, gave up:false"), (1, ""), (0, "button returned:, gave up:true"),
                  (0, "button returned:Immer erlauben, gave up:false"), (0, "button returned:Nicht jetzt, gave up:false")])
 
     def fake_run(*a, **k):
+        cmd = a[0] if a else k.get("args")
+        if not (isinstance(cmd, list) and cmd and cmd[0] == "osascript"):
+            return subprocess.CompletedProcess(cmd, 0, "", "")  # any other command: answered, never a dialog answer
         code, out = next(outs)
-        return subprocess.CompletedProcess(a, code, out, "")
+        return subprocess.CompletedProcess(cmd, code, out, "")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
     ap = broker.DialogApprover(timeout_s=1)

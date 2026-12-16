@@ -186,7 +186,9 @@ def probe() -> dict:
 
 def request(perms: dict, wait_s: float = 120) -> dict:
     """--fix, inside the app: let macOS ask for what is missing. Each prompt names the app and adds it to the list in
-    System Settings (Accessibility and Input Monitoring then only need the switch turned on)."""
+    System Settings (Accessibility and Input Monitoring then only need the switch turned on).
+    Only what the free path needs: Microphone, Accessibility, Input Monitoring. Never Speech Recognition (optional
+    live text), Camera or Automation: those are asked the first time they are used, if ever."""
     done: list[str] = []
     try:
         if perms.get("microphone") == "not_asked":
@@ -195,16 +197,10 @@ def request(perms: dict, wait_s: float = 120) -> dict:
             AVCaptureDevice.requestAccessForMediaType_completionHandler_(AVMediaTypeAudio, lambda ok: done.append("microphone"))
         else:
             done.append("microphone")
-        if perms.get("speech") == "not_asked":
-            from Speech import SFSpeechRecognizer  # type: ignore
-
-            SFSpeechRecognizer.requestAuthorization_(lambda st: done.append("speech"))
-        else:
-            done.append("speech")
         from Foundation import NSDate, NSRunLoop  # type: ignore
 
         end = time.time() + wait_s
-        while len(done) < 2 and time.time() < end:
+        while not done and time.time() < end:
             NSRunLoop.currentRunLoop().runUntilDate_(NSDate.dateWithTimeIntervalSinceNow_(0.25))
         if perms.get("input_monitoring") is False:
             import Quartz  # type: ignore
@@ -263,12 +259,16 @@ def _source_label(src) -> str:
 
 
 def validate_key(key: str, client: httpx.Client | None = None) -> str:
-    """ok | invalid | unreachable. Free requests (key info, credits), no tokens spent. Details: key_status()."""
+    """ok | invalid | no_credits | key_limit | unreachable. Free requests (key info, credits), no tokens spent.
+    A key without credits or over its own limit is not "ok": every command would fail with HTTP 402.
+    Details: key_status()."""
     from spacedive import apikey
 
     st = apikey.check(key, client=client)
-    if st.status in apikey.OK_STATES or st.status in ("no_credits", "key_limit"):
+    if st.status in apikey.OK_STATES:
         return "ok"
+    if st.status in ("no_credits", "key_limit"):
+        return st.status
     return "invalid" if st.status in apikey.NEEDS_NEW_KEY else "unreachable"
 
 
@@ -356,40 +356,38 @@ def evaluate(perms: dict, holder: str, macos_major: int, app_path: str = "", vis
             out.append(Check(pid, label, "unknown", f"could not read it for {holder}"))
         else:
             out.append(Check(pid, label, "missing", f"not on for {holder}", f"{where(pid)}: turn on {holder}.{add}{extra}"))
-    for pid, label in (("microphone", "Microphone"), ("speech", "Speech Recognition")):
-        v = perms.get(pid)
-        if v == "granted":
-            out.append(Check(pid, label, "ok", holder))
-        elif v == "not_asked":
-            out.append(Check(pid, label, "later", f"{holder} has not asked yet",
-                             f"Start Spacedive, hold ⌃Space and speak once. Click Allow when macOS asks for {label}."))
-        elif v in ("denied", "restricted"):
-            hint = " (blocked by a device profile: ask whoever manages this Mac)" if v == "restricted" else ""
-            out.append(Check(pid, label, "missing", f"{v} for {holder}{hint}", f"{where(pid)}: turn on {holder}."))
-        else:
-            out.append(Check(pid, label, "unknown", f"could not read it for {holder}"))
+    v = perms.get("microphone")
+    if v == "granted":
+        out.append(Check("microphone", "Microphone", "ok", holder))
+    elif v == "not_asked":
+        out.append(Check("microphone", "Microphone", "later", f"{holder} has not asked yet",
+                         "Start Spacedive, hold ⌃Space and speak once. Click Allow when macOS asks for Microphone."))
+    elif v in ("denied", "restricted"):
+        hint = " (blocked by a device profile: ask whoever manages this Mac)" if v == "restricted" else ""
+        out.append(Check("microphone", "Microphone", "missing", f"{v} for {holder}{hint}", f"{where('microphone')}: turn on {holder}."))
+    else:
+        out.append(Check("microphone", "Microphone", "unknown", f"could not read it for {holder}"))
+    out.append(speech_check(perms.get("speech"), holder, where("speech")))
     v = perms.get("screen_recording")
     if vision is None:
         from spacedive.brain import multimodal
 
         vision = multimodal.mode() != "off"
-    # Vision is on by default (SPACEDIVE_VISION=auto): it reads the front window on this Mac, so the
-    # permission is required. Only read here (CGPreflightScreenCaptureAccess); never requested.
+    # One rule with setup and onboarding (setup.required_missing): Screen Recording is optional. With vision on
+    # (SPACEDIVE_VISION=auto, the default) it lets Spacedive see canvases, games and grids; without it Spacedive works
+    # from the window's text. Only read here (CGPreflightScreenCaptureAccess); never requested.
     if vision:
-        label = "Screen Recording (vision: sees canvases, games, timelines, grids)"
+        label = "Screen Recording (optional: vision sees canvases, games, timelines, grids)"
+        note = "off for {}; Spacedive works from the window's text, but is blind to canvases, games and grids"
     else:
         label = "Screen Recording (optional: questions about what is on screen)"
+        note = "off for {}; Spacedive still works from the window's text"
     if v is True:
-        out.append(Check("screen_recording", label, "ok", holder, required=vision))
-    elif vision:
-        out.append(Check("screen_recording", label, "missing",
-                         f"off for {holder}; without it Spacedive is blind to canvases, games and grids (it still works from the window's text)",
-                         f"{where('screen_recording')}: turn on {holder}.{add} Then quit Spacedive (menu bar > Quit) and start it again. "
-                         "Or turn vision off: SPACEDIVE_VISION=off", required=True))
+        out.append(Check("screen_recording", label, "ok", holder, required=False))
     else:
-        out.append(Check("screen_recording", label, "optional",
-                         f"off for {holder}; Spacedive still works from the window's text",
-                         f"{where('screen_recording')}: turn on {holder}.{add} Then restart Spacedive.", required=False))
+        out.append(Check("screen_recording", label, "optional", note.format(holder),
+                         f"{where('screen_recording')}: turn on {holder}.{add} Then quit Spacedive (menu bar > Quit) and start it again.",
+                         required=False))
     for app, st in (perms.get("automation") or {}).items():
         label = f"Automation: {app} (optional)"
         if st == "granted":
@@ -416,6 +414,11 @@ def local_checks(st: dict, on_device_speech: bool | None = None) -> list[Check]:
     if not st["local_base"]:
         out.append(Check("local", "Local only: model server", "missing", f"{st['base']} is not on this Mac",
                          "Set SPACEDIVE_LOCAL_BASE_URL to a server on this Mac, e.g. http://127.0.0.1:11434/v1"))
+    elif not st["reachable"] and st.get("found"):
+        other = st["found"][0]
+        out.append(Check("local", "Local only: model server", "missing",
+                         f"nothing answers at {st['base']}, but a model server answers at {other['base']}",
+                         f"To use it: SPACEDIVE_LOCAL_BASE_URL={other['base']}"))
     elif not st["reachable"]:
         out.append(Check("local", "Local only: model server", "missing", f"nothing answers at {st['base']}",
                          "Start Ollama (open the Ollama app, or run: ollama serve)"))
@@ -425,9 +428,14 @@ def local_checks(st: dict, on_device_speech: bool | None = None) -> list[Check]:
 
     for cid, label, name, required in (("local_model", "Local only: text model", st["model"], True),
                                         ("local_vision", "Local only: vision model", st["vision_model"], False)):
-        if not name:
+        if not name and cid == "local_vision" and st.get("text_sees"):
+            out.append(Check(cid, label, "ok", f"{st['model']} (the text model reads images too)", required=False))
+        elif not name:
             out.append(Check(cid, label, "optional", "none; screen questions use the Accessibility text only",
                              "For screenshots: SPACEDIVE_LOCAL_VISION_MODEL=gemma4", required=False))
+        elif cid == "local_vision" and st.get("vision_sees") is False:
+            out.append(Check(cid, label, "missing", f"{name} can't read images",
+                             "Pick a model that reads images, e.g. SPACEDIVE_LOCAL_VISION_MODEL=gemma4", required=False))
         elif not st["reachable"]:
             there = has_model(name, st["models"])
             out.append(Check(cid, label, "unknown" if there else "missing",
@@ -449,6 +457,24 @@ def local_checks(st: dict, on_device_speech: bool | None = None) -> list[Check]:
         out.append(Check("local_speech", "Local only: speech on this Mac", "unknown", "checked inside Spacedive.app only",
                          required=False))
     return out
+
+
+def local_status() -> dict:
+    """local.status() plus what the server says the models can do (does the vision model, or the text model, read images)."""
+    from spacedive import local
+
+    st = local.status()
+    if st["enabled"] and st["reachable"]:
+        try:
+            if st["vision_model"]:
+                caps = local.capabilities(st["vision_model"])
+                st["vision_sees"] = None if caps is None else "vision" in caps
+            else:
+                caps = local.capabilities(st["model"])
+                st["text_sees"] = bool(caps and "vision" in caps)
+        except Exception:  # noqa: BLE001
+            pass
+    return st
 
 
 def buddy_check(root: Path, has_swiftc: bool) -> Check:
@@ -528,6 +554,22 @@ def voice_check(langs: list[str] | None = None, engines: list[str] | None = None
 
 # ------------------------------------------------------------------ run
 
+def speech_check(st: str | None, holder: str, where: str) -> Check:
+    """Speech Recognition (optional: your words live in the pill). Never asked: the talk key's clip is turned into text
+    by the model provider, Apple's speech only adds live text when it is already allowed. Never "missing"."""
+    label = "Speech Recognition (optional: live text while you hold the talk key)"
+    if st == "granted":
+        return Check("speech", label, "ok", holder, required=False)
+    if st in ("denied", "restricted"):
+        hint = " (blocked by a device profile)" if st == "restricted" else ""
+        return Check("speech", label, "optional", f"{st} for {holder}{hint}; your words still turn into text after you let go",
+                     f"{where}: turn on {holder}.", required=False)
+    if st == "not_asked":
+        return Check("speech", label, "optional", "not asked; not needed, your words turn into text after you let go",
+                     required=False)
+    return Check("speech", label, "unknown", f"could not read it for {holder}", required=False)
+
+
 
 
 def gather(offline: bool = False, use_app: bool = True, run: Callable = subprocess.run, client: httpx.Client | None = None,
@@ -573,7 +615,7 @@ def gather(offline: bool = False, use_app: bool = True, run: Callable = subproce
             term = TERMINALS.get(os.environ.get("TERM_PROGRAM", ""), os.environ.get("TERM_PROGRAM") or "this terminal")
             holder, perms, app_path = term, probe(), ""
     checks += evaluate(perms, holder, macos, app_path)
-    checks += local_checks(local.status(), (perms or {}).get("on_device_speech"))
+    checks += local_checks(local_status(), (perms or {}).get("on_device_speech"))
     if not me:
         checks.append(signing_check(app))
     checks.append(mode_check())
@@ -734,7 +776,7 @@ def fix(checks: list[Check], opener: Callable[[str], object] | None = None, ask_
         elif c.id == "buddy" and c.status == "optional" and "build-buddy.sh" in c.fix and not c.fix.startswith("Install"):
             out("  buddy: building")
             subprocess.run([c.fix.split("Run: ", 1)[1]], check=False)
-    perm_ids = {"accessibility", "input_monitoring", "microphone", "speech"}
+    perm_ids = {"accessibility", "input_monitoring", "microphone"}  # what --request asks; never Speech, Camera, Automation
     if app is not None and any(c.id in perm_ids and c.status in ("missing", "later") for c in checks):
         out(f"  asking macOS for {app.stem}'s permissions: answer the dialogs that appear (up to 2 minutes)")
         perms = probe_in_app(app, run, timeout=150, mode="--request")

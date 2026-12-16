@@ -15,6 +15,7 @@ Three parts, all plain code (no model):
 """
 from __future__ import annotations
 from spacedive.act.synth import post as synth_post  # tagged, held keys/buttons tracked (spacedive/act/synth.py)
+from spacedive.act.synth import mouse_event  # explicit modifier flags, one shared source
 
 import datetime as dt
 import math
@@ -63,22 +64,23 @@ class RecordingSink:
     def __init__(self) -> None:
         self.events: list[tuple[str, float, float]] = []
 
-    def post(self, kind: str, x: float, y: float) -> None:
+    def post(self, kind: str, x: float, y: float, always: bool = False) -> None:
         self.events.append((kind, round(x, 2), round(y, 2)))
 
 
 class QuartzSink:
     """Real HID mouse events (left button). kind: move | down | drag | up."""
 
-    def post(self, kind: str, x: float, y: float) -> None:
+    def post(self, kind: str, x: float, y: float, always: bool = False) -> None:
+        """`always`: cleanup after a stop (carry the item back, let go) goes out even though a stop was asked for."""
         import Quartz  # type: ignore
 
         types = {"move": Quartz.kCGEventMouseMoved, "down": Quartz.kCGEventLeftMouseDown,
                  "drag": Quartz.kCGEventLeftMouseDragged, "up": Quartz.kCGEventLeftMouseUp}
-        ev = Quartz.CGEventCreateMouseEvent(None, types[kind], (x, y), Quartz.kCGMouseButtonLeft)
+        ev = mouse_event(types[kind], (x, y), Quartz.kCGMouseButtonLeft, Q=Quartz)  # no held modifier rides along
         if kind != "move":
             Quartz.CGEventSetIntegerValueField(ev, Quartz.kCGMouseEventClickState, 1)
-        synth_post(ev, Q=Quartz)
+        synth_post(ev, Q=Quartz, always=always)
 
 
 def _mark_own(x: float, y: float) -> None:
@@ -120,13 +122,40 @@ def perform(start: tuple[float, float], end: tuple[float, float], *, sink: Sink 
         released = True
     finally:
         if not released:
-            # Interrupted mid-gesture (Ctrl-C, a failed event post): never leave the left button held down
-            # system-wide. Release where the pointer is now.
-            try:
-                post("up", *last)
-            except Exception:  # noqa: BLE001
-                pass
+            # Stopped (Esc, the talk key) or a failed post mid-gesture: carry the item back and let go where it was
+            # picked up, so nothing is dropped half-way. These events go out even though a stop was asked for.
+            _put_back(sink, last, start, mark)
     return pts
+
+
+def _cleanup_post(sink: Sink, kind: str, x: float, y: float) -> None:
+    import inspect
+
+    try:
+        takes_always = "always" in inspect.signature(sink.post).parameters
+    except (TypeError, ValueError):
+        takes_always = False
+    if takes_always:
+        sink.post(kind, x, y, always=True)  # type: ignore[call-arg]
+    else:
+        sink.post(kind, x, y)
+
+
+def _put_back(sink: Sink, at: tuple[float, float], start: tuple[float, float],
+              mark: Callable[[float, float], None]) -> None:
+    """Glide back from `at` to `start` (a few dragged events), then release at `start`. Never raises."""
+    try:
+        if at != start:
+            for x, y in path(at, start, MIN_STEPS)[:: max(1, MIN_STEPS // 4)] + [start]:
+                mark(x, y)
+                _cleanup_post(sink, "drag", x, y)
+        mark(*start)
+        _cleanup_post(sink, "up", *start)
+    except Exception:  # noqa: BLE001
+        try:  # whatever happened, the button must not stay down
+            _cleanup_post(sink, "up", *at)
+        except Exception:  # noqa: BLE001
+            pass
 
 
 # ------------------------------------------------------------------ phrases

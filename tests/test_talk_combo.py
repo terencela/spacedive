@@ -86,7 +86,7 @@ def tap(monkeypatch):
     monkeypatch.delenv("SPACEDIVE_TALK_KEY", raising=False)
     events: list[str] = []
     t = h.F8HoldListener(lambda: events.append("press"), lambda: events.append("release"))
-    t._dispatch = lambda fn: fn()  # synchronous for the test
+    t._dispatch = lambda fn, at=None: fn()  # synchronous for the test
     t.events = events
     return t
 

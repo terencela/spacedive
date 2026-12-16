@@ -195,11 +195,16 @@ class Brain:
             # No model at all yet: start anyway. evaluate() answers every command with providers.no_model_line();
             # instant commands never reach it (spacedive/fast/instant.py).
         self.model = model or config.SPACEDIVE_MODEL
+        from spacedive.brain import warm
+
         self.http = httpx.Client(
             timeout=15.0,
             headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"},
             http2=False,
+            limits=warm.limits(),
         )
+        if self.api_key:
+            warm.register(self.http, lambda: config.TYPESAFE_URL)  # the router's host, warmed when listening starts
         # Keep the TCP+TLS connection warm so the first real command is fast.
         try:
             if not self.api_key:
@@ -363,11 +368,17 @@ class Brain:
         }
         payload = {"state": state, "model": self.model, "questions": self._questions(cands, apps)}
         t0 = time.perf_counter()
-        r = self.http.post(config.TYPESAFE_URL, json=payload)
+        from spacedive.brain import http_retry, llm
+
+        url = llm.check_base(config.TYPESAFE_URL)  # the key never goes out over plain http to another machine
+        r = http_retry.send(lambda: self.http.post(url, json=payload))  # one 502 no longer fails the whole command
         r.raise_for_status()
         data = r.json()
         ms = int((time.perf_counter() - t0) * 1000)
-        return self._to_plan(utterance, data["answers"], cands, ms)
+        from spacedive.brain import settle
+
+        # Runs at once only what the words show (an app or site by name, a URL, volume …); the rest looks at the screen.
+        return settle.settle(self._to_plan(utterance, data["answers"], cands, ms), front=state["frontmost_app"])
 
     def _to_plan(self, utterance: str, ans: dict[str, Any], cands: dict[str, str], ms: int) -> Plan:
         act = ans["action"]
@@ -387,6 +398,9 @@ class Brain:
                 site = site_in(utterance)
                 if site:
                     action, args = "open_website", {"url": actions.SITES[site], "site": site}
+                else:  # "go to my connections": no app, no site: something on the screen in front, so look at it
+                    action, args = "task", {"compound": False, "screen_only": True}
+                    conf = max(conf, config.ACTION_MIN_CONFIDENCE)
         elif action == "open_website":
             site, c = ch("site")
             if site != "other":

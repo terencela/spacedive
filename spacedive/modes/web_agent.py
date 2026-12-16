@@ -28,6 +28,7 @@ def step(goal: str, tree: str, history: list[str], context: str = "", chat=llm.c
 
 def run(goal: str, *, browser: Browser | None = None, context: str = "", chat=llm.chat_json, attached: bool = False) -> str:
     """attached: the browser already shows a page (an Electron app over CDP), so read it before the first step."""
+    own = browser is None
     b = browser or Browser()
     history: list[str] = []
     tree = ""
@@ -62,6 +63,10 @@ def run(goal: str, *, browser: Browser | None = None, context: str = "", chat=ll
         except BrowserError as e:
             if "Not approved" in str(e):
                 return lang.t("Abgebrochen.", "Cancelled.")
+            if str(e) == "timed out":  # the browser hangs: end the run and its session, so the next run starts fresh
+                if own and not attached:
+                    b.close()
+                return lang.t("Der Browser hat nicht mehr geantwortet.", "The browser stopped answering.")
             history.append(f"{n}. error {str(e)[:120]}")
             print(f"  ! browser {history[-1]}")
         except (KeyError, ValueError) as e:

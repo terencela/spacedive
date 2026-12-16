@@ -3,7 +3,7 @@
 Open it with the shortcut (⌘⇧Space by default, `SPACEDIVE_TYPE_KEY`), by clicking the working bar, or with menu bar →
 "Type a command…". Enter sends {"event":"typed","text":…}; that text takes the same path as a spoken final
 transcript (main.run_option_space on_final): with no task running it is a new command, while a task runs it is a
-correction ("no, the other one", "stop, do X instead", "also add Y") or "stop" (spacedive/amend). Voice and text mix
+correction ("no, the second one", "stop, do X instead", "also add Y") or "stop" (spacedive/amend). Voice and text mix
 freely: hold the talk key any time, also while the field is open.
 
 The field takes the keyboard only after a click or the shortcut. While it has it the buddy says

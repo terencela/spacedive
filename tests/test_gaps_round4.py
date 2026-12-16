@@ -235,7 +235,7 @@ def test_esc_stops_any_running_task(monkeypatch):
 
 def test_talk_key_path_in_main_uses_it():
     s = (ROOT / "spacedive/main.py").read_text()
-    assert "if press_stops_task(control):" in s and 'is_stop_tap(session.pop("stopped_at", 0.0)' in s
+    assert "and press_stops_task(control):" in s and 'is_stop_tap(session.pop("stopped_at", 0.0)' in s
     assert s.index("press_stops_task(control)") < s.index("_barge_in(s.speaker)  # talking over")
 
 

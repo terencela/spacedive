@@ -11,6 +11,8 @@
 //   {"cmd":"caption","text":"…","secs":5}               caption above the Dock (empty text hides)
 //   {"cmd":"type"}                                       open the pill's text field (also the shortcut, ⌘⇧Space)
 //   {"cmd":"marks_clear"}
+//   {"cmd":"input","on":true|false}                      Spacedive's own click goes out now: the pill and the bar
+//                                                       let clicks through (at most 0.5 s per "on")
 // Events back on stdout, one JSON per line: {"event":"stop_job","id":"…"}, {"event":"landed","id":"…"},
 // {"event":"typed","text":"…"} (Enter in the field), {"event":"typing","on":true|false} (the field has the keyboard),
 // and at start {"event":"hello","caps":[…]} so Spacedive knows this build sends "landed".
@@ -104,6 +106,10 @@ func num(_ msg: [String: Any], _ k: String) -> Double? { (msg[k] as? NSNumber)?.
     case "notice":  // a short result from a panel action ("Saved Spacedive-log-….csv in Downloads")
         marks.ensure()
         marks.store.setCaption(msg["text"] as? String, secs: num(msg, "secs") ?? 4)
+    case "input":
+        let on = (msg["on"] as? Bool) ?? false
+        overlays.syntheticInput(on)
+        bubble.syntheticInput(on)
     case "quit":
         NSApp.terminate(nil)
     default:
@@ -132,7 +138,7 @@ let menuPanel = MainActor.assumeIsolated { () -> MenuBarPanel? in
     return p
 }
 
-var caps = ["landed", "level", "typing", "ring_label", "marks_on_hide_clear", "companion", "confirm", "circle", "feed", "onboarding", "notice"]
+var caps = ["landed", "level", "typing", "ring_label", "marks_on_hide_clear", "companion", "confirm", "circle", "feed", "onboarding", "notice", "input"]
 if panelOn { caps.append("panel") }
 emit(["event": "hello", "caps": caps, "type_key": typeKey])
 

@@ -1,11 +1,12 @@
 """`spacedive try`: a 30-second self test that never touches the screen.
 
-    spacedive try            key, router (3 sentences), one click decision on a recorded window, voice, microphone
+    spacedive try            key, router (3 sentences), one spoken command the way Spacedive plans it ("open Safari"),
+                             one click decision on a recorded window, voice, microphone
     spacedive try --json     the same as JSON
 
 Nothing is clicked, typed or opened: the click decision is made on a recorded Mail window (text only), the voice is
-rendered into a file (not played), and the microphone state is only read. Costs a fraction of a cent (3 router calls,
-1 Spacedive decision).
+rendered into a file (not played), the planned command is only planned (Safari is not opened), and the microphone
+state is only read. Costs a fraction of a cent (3 router calls, 1 command plan, 1 Spacedive decision).
 """
 from __future__ import annotations
 
@@ -39,6 +40,7 @@ SENTENCES = [
     ("Wo ist der Teilen-Knopf?", "ask"),
 ]
 GOAL = "write Sam Miller an email with the subject Lunch"
+COMMAND, COMMAND_FRONT, COMMAND_APP = "open Safari", "Finder", "Safari"  # planned like a real command, never run
 
 
 @dataclass
@@ -98,7 +100,7 @@ def _timed(fn: Callable[[], Any], timeout: float = STEP_TIMEOUT_S) -> tuple[Any,
     th.join(timeout)
     ms = int((time.perf_counter() - t0) * 1000)
     if th.is_alive():
-        return None, TimeoutError(f"no answer within {timeout:.0f} s"), ms
+        return None, TimeoutError(f"nothing came back in {timeout:.0f} s"), ms
     return box.get("v"), box.get("e"), ms
 
 
@@ -135,6 +137,37 @@ def step_router(chat=None) -> list[Result]:
         out.append(Result("router", status, ms, f'"{text}" -> {got}{why}{slow}',
                           "" if fast else "A slow network or a busy model. Run it again; if it stays slow, try another Wi-Fi."))
     return out
+
+
+def step_command(evaluate: Callable[[str, str], Any] | None = None) -> Result:
+    """The path a real spoken command takes (Brain().evaluate, the same request and model), not the router's chat
+    call: "open Safari" with Finder in front must plan open_app Safari. Only planned; nothing is opened."""
+    def plan() -> Any:
+        if evaluate is not None:
+            return evaluate(COMMAND, COMMAND_FRONT)
+        from spacedive.brain.brain import Brain
+
+        return Brain().evaluate(COMMAND, front=COMMAND_FRONT)
+
+    p, err, ms = _timed(plan)
+    if isinstance(err, SystemExit):  # Brain() without a key
+        return Result("command", "fail", ms, str(err.code or "no key"), "Run: spacedive key")
+    if err or p is None:
+        return Result("command", "fail", ms, f'"{COMMAND}": the model did not answer: {err or "no plan"}', "Run: spacedive key")
+    action = getattr(p, "action", "?")
+    if action == "no_model":
+        from spacedive.brain import providers
+
+        return Result("command", "fail", ms, f'"{COMMAND}": no model yet', providers.no_model_line())
+    app = str((getattr(p, "args", None) or {}).get("app") or "")
+    right = action == "open_app" and app.lower() == COMMAND_APP.lower()
+    fast = ms <= DECISION_LIMIT_S * 1000
+    got = f"{action} {app}".strip()
+    status = "fail" if not right or ms > ROUTER_FAIL_S * 1000 else ("pass" if fast else "slow")
+    return Result("command", status, ms,
+                  f'"{COMMAND}" (Finder in front) -> {got}' + ("" if right else f" (expected open_app {COMMAND_APP})")
+                  + ("" if fast else f" (slower than {DECISION_LIMIT_S} s)"),
+                  "" if right and fast else ("Run it again; if it stays slow, try another Wi-Fi." if right else "Run: spacedive key"))
 
 
 def step_decision(choose=None) -> Result:
@@ -260,6 +293,7 @@ def run(out=print, steps: dict[str, Callable[[], Any]] | None = None) -> list[Re
 
     add(s.get("key", lambda: step_key(client=llm.shared_client()))())  # same kept-alive connection the router uses
     add(s.get("router", step_router)())
+    add(s.get("command", step_command)())
     add(s.get("decision", step_decision)())
     add(s.get("voice", step_voice)())
     add(s.get("elevenlabs", step_elevenlabs)())

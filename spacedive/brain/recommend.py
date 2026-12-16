@@ -224,7 +224,9 @@ def filter_constraints(goal: str, listings: list[dict[str, Any]]) -> list[dict[s
     )
     max_price = re.search(
         r"(?:price\s*max(?:imum)?(?:\s*(?:to|of|:))?|max(?:imum)?\s*price(?:\s*(?:to|of|:))?|priced\s+under|under|below|less than|up to)"
-        r"\s*\$?\s*([\d,]{3,})(?!\s*km)",
+        # the whole number, then no distance unit: "under 100,000 km" is a mileage, not a $10,000 cap (backtracking
+        # to "100,00" used to slip past the unit check)
+        r"\s*\$?\s*([\d,]{3,})(?![\d,])(?!\s*(?:km|kms|kilomet|mi\b|miles|meilen))",
         goal, re.I,
     )
     if min_year:

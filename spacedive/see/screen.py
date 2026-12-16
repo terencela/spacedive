@@ -1,6 +1,7 @@
 """Cheap pixels of the front window, kept in memory for one task.
 
-* ``capture_front()`` grabs only the frontmost app's frontmost window, at nominal resolution
+* ``capture_front()`` grabs only the frontmost app's frontmost window, with any menu, popup, dropdown list or tooltip
+  floating over it (``capture_list``; never our own windows), at nominal resolution
   (1 pixel = 1 screen point, not retina), with ``CGWindowListCreateImage``; ScreenCaptureKit's
   single-frame screenshot is the fallback where that call is gone. Nothing is written to disk.
 * ``CACHE.prime()`` runs at talk-key down in a background thread: capture + on-device reading are
@@ -60,7 +61,7 @@ def capture_allowed() -> bool:
 
 
 def front_window(pid: int | None = None) -> dict[str, Any] | None:
-    """The frontmost normal window of `pid` (default: the frontmost app). Window list is front-to-back."""
+    """The frontmost normal, visible window of `pid` (default: the frontmost app). Window list is front-to-back."""
     if pid is None:
         from spacedive.act import actions
 
@@ -71,6 +72,8 @@ def front_window(pid: int | None = None) -> dict[str, Any] | None:
     for w in Quartz.CGWindowListCopyWindowInfo(opts, Quartz.kCGNullWindowID) or []:
         if int(w.get("kCGWindowOwnerPID", 0)) != pid or int(w.get("kCGWindowLayer", 1)) != 0:
             continue
+        if float(w.get("kCGWindowAlpha", 1.0)) <= 0.01:
+            continue  # an invisible window some apps keep in front: its picture would be blank
         b = w.get("kCGWindowBounds") or {}
         if float(b.get("Width", 0)) < 50 or float(b.get("Height", 0)) < 50:
             continue
@@ -86,6 +89,60 @@ def _cg_window_image(window_id: int) -> Any:
         return None
     return fn(Quartz.CGRectNull, Quartz.kCGWindowListOptionIncludingWindow, window_id,
               Quartz.kCGWindowImageBoundsIgnoreFraming | Quartz.kCGWindowImageNominalResolution)
+
+
+# Window layers that float over an app's window and belong in its picture: floating panels and palettes (1-19),
+# menus, popups and dropdown lists (101), tooltips and help tags (up to 500). Not the Dock, menu bar, notification
+# banners (20-100), the screen saver, the cursor or assistive overlays (1000 and up).
+FLOAT_LAYERS = (range(1, 20), range(101, 501))
+SYSTEM_OWNERS = {"window server", "dock", "systemuiserver", "control center", "notification center"}
+OWN_NAMES = ("spacedive", "jev")  # our app, its voice helper and its pointer overlay
+
+
+def _overlaps(a: dict[str, float], b: dict[str, float]) -> bool:
+    return a["x"] < b["x"] + b["w"] and b["x"] < a["x"] + a["w"] and a["y"] < b["y"] + b["h"] and b["y"] < a["y"] + a["h"]
+
+
+def own_pids(infos: list[dict[str, Any]], me: int | None = None) -> set[int]:
+    """Our own processes among the window owners (this process, and any owner named like our app)."""
+    pids = {int(me if me is not None else os.getpid())}
+    for w in infos:
+        if any(n in str(w.get("kCGWindowOwnerName") or "").lower() for n in OWN_NAMES):
+            pids.add(int(w.get("kCGWindowOwnerPID", 0)))
+    return pids
+
+
+def capture_list(target: dict[str, Any], infos: list[dict[str, Any]], own: set[int]) -> list[int]:
+    """The windows to capture for `target` (front_window's dict): the windows in front of it that float over it and
+    overlap it (menus, popups, dropdown lists, tooltips; any process but ours and the system's), front to back,
+    then the target window itself. `infos` is CGWindowListCopyWindowInfo, front to back."""
+    out: list[int] = []
+    for w in infos:
+        wid = int(w.get("kCGWindowNumber", 0))
+        if wid == target["window_id"]:
+            break
+        layer = int(w.get("kCGWindowLayer", 0))
+        if not any(layer in r for r in FLOAT_LAYERS) or int(w.get("kCGWindowOwnerPID", 0)) in own:
+            continue
+        if str(w.get("kCGWindowOwnerName") or "").lower() in SYSTEM_OWNERS or float(w.get("kCGWindowAlpha", 1.0)) <= 0:
+            continue
+        b = w.get("kCGWindowBounds") or {}
+        box = {"x": float(b.get("X", 0)), "y": float(b.get("Y", 0)), "w": float(b.get("Width", 0)), "h": float(b.get("Height", 0))}
+        if box["w"] > 0 and box["h"] > 0 and _overlaps(box, target["bounds"]):
+            out.append(wid)
+    return [*out, target["window_id"]]
+
+
+def _cg_windows_image(ids: list[int], bounds: dict[str, float]) -> Any:
+    """The windows in `ids` composited over each other, cut to `bounds` (the target window: same frame as before)."""
+    fn = getattr(Quartz, "CGWindowListCreateImageFromArray", None)
+    if fn is None:
+        return None
+    try:
+        rect = Quartz.CGRectMake(bounds["x"], bounds["y"], bounds["w"], bounds["h"])
+        return fn(rect, ids, Quartz.kCGWindowImageBoundsIgnoreFraming | Quartz.kCGWindowImageNominalResolution)
+    except Exception:  # noqa: BLE001  (the single-window capture below still works)
+        return None
 
 
 def _sck_window_image(window_id: int, bounds: dict[str, float], timeout: float = 1.0) -> Any:
@@ -120,16 +177,32 @@ def _sck_window_image(window_id: int, bounds: dict[str, float], timeout: float =
 
 
 def capture_front(pid: int | None = None) -> Frame | None:
-    """Capture the front window (memory only). None without permission or window."""
+    """Capture the front window (memory only), password fields blacked out. None without permission or window, or
+    while a password field cannot be hidden."""
     if not capture_allowed():
         return None
     win = front_window(pid)
     if win is None:
         return None
     t0 = time.perf_counter()
-    image = _cg_window_image(win["window_id"]) or _sck_window_image(win["window_id"], win["bounds"])
+    image = None
+    try:
+        infos = list(Quartz.CGWindowListCopyWindowInfo(
+            Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements, Quartz.kCGNullWindowID) or [])
+        ids = capture_list(win, infos, own_pids(infos))
+    except Exception:  # noqa: BLE001
+        ids = [win["window_id"]]
+    if len(ids) > 1:  # something floats over the window (an open menu, a popup): capture it with the window
+        image = _cg_windows_image(ids, win["bounds"])
+    image = image or _cg_window_image(win["window_id"]) or _sck_window_image(win["window_id"], win["bounds"])
     if image is None or Quartz.CGImageGetWidth(image) < 20:
         return None
+    from spacedive.see import mask
+
+    try:  # password fields are blacked out before anything reads or sends the picture
+        image = mask.guard(image, win["bounds"], win["pid"])
+    except mask.Held:
+        return None  # a password field cannot be hidden: no picture (spacedive/see/mask.py)
     return Frame(image=image, bounds=win["bounds"], pid=win["pid"], window_id=win["window_id"], app=win["app"],
                  title=win["title"], capture_ms=round((time.perf_counter() - t0) * 1000))
 

@@ -26,6 +26,9 @@ from spacedive.act.tools import (
 )
 
 
+STALE_RETRIES = 3  # times in one run a changed screen is told back to the model before the run stops
+
+
 def _history_blob(history: list[dict[str, Any]]) -> str:
     if not history:
         return "(none yet)"
@@ -159,6 +162,7 @@ def run_tool_loop(goal: str, *, quiet: bool = True) -> dict[str, Any]:
     )
     trace: list[dict[str, Any]] = []
     status = "running"
+    stale_left = STALE_RETRIES
     try:
         from spacedive import control
 
@@ -169,7 +173,14 @@ def run_tool_loop(goal: str, *, quiet: bool = True) -> dict[str, Any]:
             screen = observe_front(state)
             blob = screen_summary(screen)
             print(f"  ⌕ {blob[:200]}")
-            decision = _choose_action(state, client, blob)
+            try:
+                decision = _choose_action(state, client, blob)
+            except Exception as e:  # noqa: BLE001  (model down, bad answer: the run ends with a reason, not a crash)
+                status = "failed"
+                print(f"  ! choosing the next step failed: {e}")
+                trace.append({"step": step, "tool": "(choose)", "args": {}, "observation": f"FAILED: {e}"[:500],
+                              "luna": False, "next": "stop"})
+                break
             tool = decision["tool"]
             args = decision["args"]
             print(
@@ -191,6 +202,19 @@ def run_tool_loop(goal: str, *, quiet: bool = True) -> dict[str, Any]:
                     result = executor(state, args)
                     obs, luna = result.observation, result.luna_called
                 except Exception as e:  # noqa: BLE001
+                    from spacedive.see.desktop import StaleScreen
+
+                    if isinstance(e, StaleScreen) and stale_left > 0:
+                        # Nothing was sent: the screen moved under the decision (or the step was refused with a
+                        # reason). Tell the model and look again, instead of ending the run.
+                        stale_left -= 1
+                        obs, luna = f"The screen changed: {e} Look again.", False
+                        entry = {"step": step, "tool": tool, "args": args, "observation": obs[:500], "luna": luna,
+                                 "next": "(pending)"}
+                        state.history.append(entry)
+                        trace.append(entry)
+                        print(f"  · {obs[:220]}")
+                        continue
                     obs, luna = f"FAILED: {e}", False
                     print(f"  ! {obs}")
                     status = "failed"

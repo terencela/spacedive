@@ -27,7 +27,7 @@ import httpx
 from spacedive import config, local
 from spacedive.modes.questions import APP_TARGET, KEY_TARGET, NEXT_ACTION, TARGET, TEXT_SELECT, TEXT_VALUE
 
-CLIENT = httpx.Client(http2=False, timeout=25)
+CLIENT = httpx.Client(http2=False, timeout=25, limits=httpx.Limits(keepalive_expiry=30.0))  # spacedive/brain/warm.py
 
 OPERATIONS = {"click": "CLICK", "fill": "TYPE_TEXT", "open_app": "OPEN_APP", "key": "PRESS_KEY"}
 LABELS = {
@@ -142,24 +142,21 @@ def batch_enabled() -> bool:
 
 
 def post_json(url: str, key: str, body: dict[str, Any], headers: dict[str, str] | None = None) -> dict[str, Any]:
-    for attempt in range(3):
-        try:
-            response = CLIENT.post(url, json=body, headers={"Authorization": f"Bearer {key}", **(headers or {})})
-        except httpx.ConnectError:  # refused/reset before the request went out: safe and cheap to try again
-            if attempt < 2:
-                time.sleep(0.5 * 2**attempt)
-                continue
-            raise RuntimeError("Model connection failed; no action executed.") from None
-        except httpx.HTTPError:  # a timeout is not retried: three of them would stall the task for over a minute
-            raise RuntimeError("Model connection failed; no action executed.") from None
-        # 502/504: the router's upstream hiccuped (seen live on OpenRouter); like 429/503 it is worth a second try.
-        if response.status_code in {429, 502, 503, 504, 529} and attempt < 2:
-            time.sleep(0.5 * 2**attempt)
-            continue
-        if response.is_error:
-            raise RuntimeError(f"Model provider returned HTTP {response.status_code}; no action executed.")
-        return response.json()
-    raise RuntimeError("Model unavailable")
+    from spacedive.brain import http_retry, llm
+
+    llm.check_base(url)  # https, or a server on this Mac: the key never goes out in clear
+    try:  # a refused connection or a 429/5xx hiccup is tried again (Retry-After honoured, at most 4 s); never a timeout
+        response = http_retry.send(lambda: CLIENT.post(url, json=body, headers={"Authorization": f"Bearer {key}", **(headers or {})}))
+    except httpx.HTTPError:
+        raise RuntimeError("Model connection failed; no action executed.") from None
+    if response.is_error:  # keeps the response, so the plain line can read the provider's own reason and wait time
+        raise ModelHTTPError(f"Model provider returned HTTP {response.status_code}; no action executed.",
+                             request=response.request, response=response)
+    return response.json()
+
+
+class ModelHTTPError(httpx.HTTPStatusError, RuntimeError):
+    """The model service answered with an error status. A RuntimeError for old callers; carries the response."""
 
 
 def validate_choice(answer: Any, ids: Any) -> dict[str, Any]:
@@ -260,7 +257,7 @@ def text_candidates(goal: str) -> dict[str, str]:
     # Labelled values: "postal code M5V 3L9", "zip 94107", "email x@y.z", "username kev", "search term ..."
     for m in _LABELLED.finditer(goal):
         add(m.group("v"))
-    # Corrections and mail fields: "write it to Andrew", "schreib es an Anna", "make the subject Skydive", "Betreff Treffen".
+    # Corrections and mail fields: "send it to Mia", "schreib es an Anna", "make the subject Launch notes", "Betreff Treffen".
     for m in _RECIPIENT.finditer(goal):
         add(m.group("v"))
     for m in _SUBJECT.finditer(goal):
@@ -334,6 +331,9 @@ def date_values(goal: str, today: Any = None) -> list[str]:
             f"{day:%B} {day.day}, {day.year}"]
 
 
+CHOICES_MAX = 255
+
+
 def drag_space(state: dict[str, Any], elements: list[dict[str, Any]], targets: dict[str, dict[str, dict]],
                ops: tuple[str, ...] = (DRAG,)) -> dict[str, dict]:
     """Indices the pointer can act on by position: the observed controls (same index) plus labelled plain nodes
@@ -352,6 +352,8 @@ def drag_space(state: dict[str, Any], elements: list[dict[str, Any]], targets: d
             if op not in el["operations"]:
                 el["operations"].append(op)
     for a in state.get("drag_nodes") or []:
+        if len(out) >= CHOICES_MAX:
+            break  # the model service takes at most 255 choices per question (a big page answered HTTP 422: nothing ran)
         if a.get("node") in by_node or not a.get("rect"):
             continue
         index = str(len(elements) + 1)
@@ -361,6 +363,32 @@ def drag_space(state: dict[str, Any], elements: list[dict[str, Any]], targets: d
     return out
 
 
+def _is_element(action: dict[str, Any]) -> bool:
+    return action.get("kind") not in ("open_app", "key") and action.get("kind") in OPERATIONS
+
+
+def _rejected(action: dict[str, Any], rejected: set[str]) -> bool:
+    """An on-screen element the user turned down ("no, not that one"), by its element id, node or label."""
+    if not _is_element(action):
+        return False  # apps and keys are never excluded this way
+    names = {str(action.get(k)) for k in ("id", "node", "label") if action.get(k) not in (None, "")}
+    return bool(names & rejected)
+
+
+def which_one(rejected: set[str]) -> dict[str, Any]:
+    """No model call: every candidate on screen was turned down, so the step is to ask which one is meant."""
+    from spacedive import lang
+
+    shown = ", ".join(sorted(r for r in rejected if not r.isdigit())[:3])
+    return {"choice": "BLOCKED", "operation": "BLOCKED", "target": None, "confidence": 1.0,
+            "probabilities": {"BLOCKED": 1.0}, "operation_probabilities": {"BLOCKED": 1.0}, "target_probabilities": {},
+            "target_confidence": None, "selected_text": None, "batch": [], "drag": None, "pointer": None,
+            "click_kind": "single", "text_asked": False, "menu": None, "raw_answers": {}, "model": None, "usage": {},
+            "latency_ms": 0, "request": {},
+            "say": lang.t("Welches meinst du? Nicht {x}.", "Which one do you mean? Not {x}.", x=shown) if shown
+            else lang.t("Welches meinst du?", "Which one do you mean?")}
+
+
 def choose(state: dict[str, Any], goal: str, history: list[dict[str, Any]], *, text_model: bool | None = None,
            vision: bool | None = None, batch: bool | None = None, pointer: bool | None = None) -> dict[str, Any]:
     from spacedive.act import drag as _drag
@@ -368,6 +396,12 @@ def choose(state: dict[str, Any], goal: str, history: list[dict[str, Any]], *, t
 
     avoid = set(state.get("avoid") or ())  # actions that just did nothing: not offered again on this screen
     acts = [a for a in state["actions"] if f"{a['kind']}:{a.get('label')}" not in avoid] if avoid else state["actions"]
+    rejected = {str(r) for r in state.get("rejected") or () if r}  # "no, not that one": never picked again
+    if rejected:
+        kept = [a for a in acts if not _rejected(a, rejected)]
+        if any(_is_element(a) for a in acts) and not any(_is_element(a) for a in kept):
+            return which_one(rejected)  # every candidate was turned down: ask instead of guessing
+        acts = kept
     acts = page_first(acts, goal, state)
     elements, targets, controls = action_space(acts)
     operations = {key: LABELS[key] for key in targets}
@@ -392,8 +426,8 @@ def choose(state: dict[str, Any], goal: str, history: list[dict[str, Any]], *, t
     from spacedive.see import menus as _menus
 
     menu_items = {it["id"]: it for it in _menus.rank(goal, state.get("menu") or [])}
-    if menu_items:
-        operations[MENU] = MENU_LABEL
+    if menu_items:  # the best matches named here too, so the operation choice knows the menu has the command
+        operations[MENU] = MENU_LABEL + " Best matches here: " + "; ".join(_menus.label(it) for it in list(menu_items.values())[:4]) + "."
     operations.update(DONE="Every requirement is visibly satisfied.", BLOCKED="No supported operation can progress.")
     questions: dict[str, Any] = {
         "operation": {"type": "choice", "criteria": operations, "instructions": {"goal": goal, "rules": NEXT_ACTION}}
@@ -476,6 +510,7 @@ def choose(state: dict[str, Any], goal: str, history: list[dict[str, Any]], *, t
             "elements": elements,
             **({"seen_in_other_apps": state["memory"]} if state.get("memory") else {}),
             **({"did_nothing_last_time": sorted(avoid)} if avoid else {}),
+            **({"user_said_not_these": sorted(rejected)} if rejected else {}),
             **({"feedback": list(state["feedback"])[-6:]} if state.get("feedback") else {}),
             "recent_actions": [
                 {k: h.get(k) for k in ("action", "kind", "text", "screen_changed")} for h in history[-10:]

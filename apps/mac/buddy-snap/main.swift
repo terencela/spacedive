@@ -159,7 +159,7 @@ MainActor.assumeIsolated {
     expect(t.phase == .typing && t.status == "Clicking New note", "steps update the bar behind the field")
     t.done("")
     expect(t.phase == .typing, "the task ending never closes the field")
-    t.draft = "no, the other one"
+    t.draft = "no, the second one"
     t.cancelTyping()
     expect(t.phase == .hidden && t.draft.isEmpty && sent.count == 1, "Esc closes without sending (task ended: away)")
     t.working("Opening notes", task: true); t.beginTyping(); t.cancelTyping()
@@ -196,7 +196,7 @@ MainActor.assumeIsolated {
     for dark in [false, true] {
         let sfx = dark ? "-dark" : ""
         renderBubble("bubble-listening\(sfx).png", dark: dark) { s in
-            s.listenStart(); s.partial("Can you move the crit to tomorrow"); s.setLevel(0.62)
+            s.listenStart(); s.partial("Could you push the design review to Friday"); s.setLevel(0.62)
         }
         renderBubble("bubble-listening-quiet\(sfx).png", dark: dark) { s in s.listenStart() }
         renderBubble("bubble-listening-long\(sfx).png", dark: dark) { s in
@@ -213,12 +213,12 @@ MainActor.assumeIsolated {
         renderBubble("typing\(sfx).png", dark: dark) { s in s.beginTyping() }
         renderBubble("typing-text\(sfx).png", dark: dark) { s in s.beginTyping(); s.draft = "Draft a new email to Andrew" }
         renderBubble("typing-over-task\(sfx).png", dark: dark) { s in
-            s.working("Drafting a new email", task: true); s.beginTyping(); s.draft = "make the subject Skydive"
+            s.working("Drafting a new email", task: true); s.beginTyping(); s.draft = "make the subject Launch notes"
         }
         // A MacBook with a camera notch: the pill wraps it, content starts below it.
         let macbook = NotchMetrics(band: 32, notchWidth: 185)
         renderBubble("notch-listening\(sfx).png", dark: dark) { s in
-            s.notch = macbook; s.listenStart(); s.partial("Can you move the crit to tomorrow"); s.setLevel(0.62)
+            s.notch = macbook; s.listenStart(); s.partial("Could you push the design review to Friday"); s.setLevel(0.62)
         }
         renderBubble("notch-working\(sfx).png", dark: dark) { s in s.notch = macbook; s.working("Moving the crit to tomorrow", task: true) }
         renderBubble("notch-typing\(sfx).png", dark: dark) { s in s.notch = macbook; s.beginTyping() }
@@ -246,6 +246,11 @@ Task { @MainActor in
     for dark in [false, true] {
         let sfx = dark ? "-dark" : ""
         await renderSettings("settings-general\(sfx).png", dark: dark, pane: .general) { $0.needsRestart = true }
+        await renderSettings("settings-talk-clash\(sfx).png", dark: dark, pane: .general) { m in
+            m.talkKey = "key:49:524288"
+            m.talkNotes = ["talk_key": TalkNote(label: "⌥Space", line: "Grok also uses ⌥Space. Pick another key or change it in Grok.",
+                                                fixValue: "section", fixLabel: "§")]
+        }
         await renderSettings("settings-voice\(sfx).png", dark: dark, pane: .voice)
         await renderSettings("settings-keys\(sfx).png", dark: dark, pane: .keys) { m in
             m.keyChecks["openrouter"] = .ok
@@ -255,7 +260,7 @@ Task { @MainActor in
                 PermissionRow(id: "accessibility", label: "Accessibility (click and type for you)", status: "ok", detail: ""),
                 PermissionRow(id: "input_monitoring", label: "Input Monitoring (the talk key)", status: "ok", detail: ""),
                 PermissionRow(id: "microphone", label: "Microphone", status: "ok", detail: ""),
-                PermissionRow(id: "speech", label: "Speech Recognition", status: "later", detail: ""),
+                PermissionRow(id: "speech", label: "Speech Recognition", status: "optional", detail: "not asked"),
                 PermissionRow(id: "screen_recording", label: "Screen Recording (vision)", status: "missing", detail: ""),
             ]
         }

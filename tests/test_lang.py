@@ -124,7 +124,7 @@ def test_dialog_and_pill_in_the_current_language(monkeypatch):
     req = broker.Request("type", "Betreff", detail="Hallo")
     speak("en", monkeypatch)
     script = broker.dialog_script(req)
-    assert '{"Not now", "Always allow", "Allow once"}' in script and 'default button "Allow once"' in script
+    assert '{"Not now", "Always allow", "Allow once"}' in script and 'default button "Not now"' in script
     assert req.question() == 'Type: Betreff "Hallo"?' and 'Type: Betreff \\"Hallo\\"?' in script
     shown = []
     ap = broker.KeyApprover(shown.append, lambda: None, timeout_s=0.01)
@@ -157,7 +157,7 @@ def test_always_allow_is_the_same_in_both_languages(monkeypatch):
     speak("de", monkeypatch)
     assert shortcuts.handle("Tagesplan", names=["Tagesplan"], run=lambda n, t: ran.append(n) or "") == "Kurzbefehl «Tagesplan» ist gelaufen."
     assert ap.asked == 1 and ran == ["Tagesplan", "Tagesplan"]
-    assert broker.always_allowed() == {"shortcut|shortcut|kurzbefehl … ausführen"}
+    assert broker.always_allowed() == {"shortcuts|shortcut|kurzbefehl … ausführen"}  # remembered per app
 
 
 def test_apple_labels_and_key(monkeypatch):

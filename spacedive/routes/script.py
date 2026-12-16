@@ -37,9 +37,20 @@ FORBIDDEN = [
     (re.compile(r"\bdo\s+(javascript|JavaScript)\b"), "no JavaScript in pages"),
     # PowerPoint hangs on these until the timeout (real runs): pictures go in through the screen loop instead
     (re.compile(r"\bmake\s+new\s+picture\b|\buser\s+picture\b", re.I), "no `make new picture`"),
+    # Raw Apple event codes reach anything (`«event sysoexec»` is do shell script); `<<…>>` is the same in ASCII.
+    # Only «class isot» (a date-time text) is let through.
+    (re.compile(r"(?:«|<<)\s*(?:event|data|constant|property|script)\b|(?:«|<<)\s*class\s+(?!isot\s*(?:»|>>))", re.I),
+     "no raw Apple event codes"),
+    (re.compile(r"\busing\s+terms\s+from\b", re.I), "no `using terms from`"),
+    (re.compile(r"\buse\s+framework\b|\bcurrent\s+application\s*'s\b", re.I), "no AppleScriptObjC"),
 ]
+# The target app must be a plain "Name": not a variable (`set t to "Terminal"` … `tell application t`), not in
+# parentheses (`tell (application "Terminal")`), not built from text. Checked with quoted text blanked out, so a note
+# that says "my app rocks" is fine.
+APP_TARGET = re.compile(r"\btell\s*\(|\b(?:application|app)\s+(?!(?:id\s+)?\")"
+                        r"(?!(?:to|of|is|as|and|or|then|else|from|in|file|files|process|processes)\b)[\w(]", re.I)
 OFFICE_PREFIX = "Microsoft "
-TELL = re.compile(r'\btell\s+(?:application|app)\s+(?:id\s+)?"([^"]+)"', re.I)
+TELL = re.compile(r'\b(?:application|app)\s+(?:id\s+)?"([^"]+)"', re.I)  # every app the script names, told or not
 ALIASES = {"Music": ["Musik"], "Calendar": ["Kalender"], "Contacts": ["Kontakte"], "Photos": ["Fotos"],
            "Messages": ["Nachrichten"], "Reminders": ["Erinnerungen"], "Notes": ["Notizen"], "Preview": ["Vorschau"],
            "QuickTime Player": ["QuickTime"], "System Settings": ["Systemeinstellungen"], "Mail": ["Apple Mail"]}
@@ -232,6 +243,8 @@ def problems(script: str, app: str) -> str:
     for rx, why in FORBIDDEN:
         if rx.search(script):
             return why
+    if APP_TARGET.search(_STRING.sub('""', script)):
+        return "the app must be named in quotes"
     others = {t for t in TELL.findall(script) if t.lower() != app.lower()}
     if others:
         return f"talks to another app ({', '.join(sorted(others))})"
@@ -244,6 +257,8 @@ def writes(script: str, commands: list[str], properties: list[str] = ()) -> list
     code = _STRING.sub('""', script).lower()
     found = [c for c in list(commands) + list(ALWAYS_WRITE)
              if c.lower() not in READ_COMMANDS and re.search(rf"\b{re.escape(c.lower())}\b", code)]
+    if re.search(r"(?:«|<<)\s*event\b", code):  # a raw Apple event can do anything: never "read-only"
+        found.append("raw event")
     props = {p.lower() for p in properties}
     for m in _SET.finditer(code):
         t = m.group(1).strip()
@@ -315,14 +330,28 @@ def _names(app: App) -> list[str]:
     return out + ALIASES.get(app.name, [])
 
 
+# App names that are everyday words: "add up these numbers in Excel" is not the Numbers app, "write my meeting notes
+# in Word" not Notes. They count only capitalised ("Notes", "Musik lauter") or right after in/im/with/mit.
+COMMON_WORD_APPS = frozenset({"notes", "numbers", "music", "mail", "photos", "pages", "maps", "books", "news", "home",
+                              "clock", "notizen", "musik", "fotos"})
+_INTO = re.compile(r"(?:^|[\s,])(?:in|im|with|mit)\s+(?:the\s+|der\s+|dem\s+|die\s+)?$", re.I)
+
+
 def named_app(utterance: str, apps: list[App]) -> App | None:
-    """The app named in the command (longest name wins: "Microsoft Word" before "Word")."""
-    best: tuple[int, App] | None = None
+    """The app named in the command. A name after in/im/with/mit wins ("add up these numbers in Excel" → Excel), else
+    the last app named. A longer name holds the shorter ("Microsoft Word", not "Word")."""
+    hits: list[tuple[int, int, bool, App]] = []  # start, end, after in/with, app
     for a in apps:
         for n in _names(a):
-            if re.search(rf"(?<![\w-]){re.escape(n)}(?![\w])", utterance, re.I) and (best is None or len(n) > best[0]):
-                best = (len(n), a)
-    return best[1] if best else None
+            for m in re.finditer(rf"(?<![\w-]){re.escape(n)}(?![\w])", utterance, re.I):
+                into = bool(_INTO.search(utterance[:m.start()]))
+                if n.casefold() in COMMON_WORD_APPS and not (into or m.group(0)[:1].isupper()):
+                    continue
+                hits.append((m.start(), m.end(), into, a))
+    hits = [h for h in hits if not any(o[0] <= h[0] and h[1] <= o[1] and o[1] - o[0] > h[1] - h[0] for o in hits)]
+    if not hits:
+        return None
+    return max([h for h in hits if h[2]] or hits, key=lambda h: h[0])[3]
 
 
 def front_app_name(utterance: str = "") -> str:

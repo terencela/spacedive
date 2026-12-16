@@ -201,14 +201,16 @@ MainActor.assumeIsolated {
         ("onboarding-5c-talk-listening.png", onboarding(.talk) { $0.listening = true; $0.heard = "" }),
         ("onboarding-2-permissions.png", onboarding(.permissions, granted: [.accessibility, .microphone])),
         ("onboarding-3-model.png", onboarding(.model) { $0.brain = "openrouter" }),
-        ("onboarding-3b-model-chatgpt.png", onboarding(.model) { $0.brain = "chatgpt"; $0.chatgpt = (true, "") }),
+        ("onboarding-3b-model-chatgpt.png", onboarding(.model) {
+            $0.adoptAccounts(["routes": [["id": "chatgpt", "detail": "Signed in to ChatGPT, no key needed", "ready": true]], "pick": "chatgpt"])
+        }),
         ("onboarding-3c-model-existing-key.png", onboarding(.model) {
             $0.adopt(["keys": ["openrouter": "9f3a", "gemini": ""], "settings": ["provider": "auto"]])
         }),
-        ("onboarding-4-privacy.png", onboarding(.privacy)),
+        ("onboarding-4-privacy.png", onboarding(.privacy) { $0.speech.take(["state": "downloading", "done": 62_000_000, "total": 147_964_211]) }),
         ("onboarding-5-talk.png", onboarding(.talk) { $0.listening = true; $0.heard = "open no" }),
         ("onboarding-5b-talk-ok.png", onboarding(.talk) { $0.practiceOK = true; $0.heard = "open Notes" }),
-        ("onboarding-6-ready.png", onboarding(.done)),
+        ("onboarding-6-ready.png", onboarding(.done) { $0.speech.take(["state": "downloading", "done": 120_000_000, "total": 147_964_211]) }),
     ]
     for (name, m) in pages {
         snap(name, dark: false, size: size, OnboardingView(model: m, still: true))
@@ -306,6 +308,35 @@ MainActor.assumeIsolated {
     expect(!fresh.forward && fresh.step == .model, "back goes up")
     expect(OnboardingModel.Step.allCases.map(\.title) == ["Welcome", "Permissions", "Model", "Privacy", "Practice", "Ready"]
            && OnboardingModel.Step.welcome.altitude == "39,000 m" && OnboardingModel.Step.done.altitude == "Ground", "rail words")
+    // What already works on this Mac comes first and is preselected (spacedive/accounts.py), unless the person chose.
+    let am = onboarding(.model)
+    am.adoptAccounts(["routes": [["id": "chatgpt", "title": "ChatGPT via Codex", "detail": "Signed in to ChatGPT, no key needed", "ready": true],
+                                 ["id": "openrouter", "detail": "Any model, pay per use", "ready": false, "fix": "Paste a key"]],
+                      "pick": "chatgpt"])
+    expect(am.order == ["chatgpt", "openrouter", "local"] && am.brain == "chatgpt" && am.chatgpt?.ok == true && am.canContinueBrain,
+           "signed-in ChatGPT first and preselected")
+    let chosen = onboarding(.model)
+    chosen.choose("local")
+    chosen.adoptAccounts(["routes": [["id": "chatgpt", "ready": true, "detail": "Signed in to ChatGPT"]], "pick": "chatgpt"])
+    expect(chosen.brain == "local" && chosen.order.first == "chatgpt", "a choice already made is kept")
+    let out = onboarding(.model)
+    out.adoptAccounts(["routes": [["id": "chatgpt", "ready": false, "detail": "Codex isn't signed in", "fix": "Open Terminal and run: codex login"]],
+                       "pick": "openrouter"])
+    expect(out.chatgpt?.fix == "Codex isn't signed in. Open Terminal and run: codex login" && out.brain == "openrouter",
+           "ChatGPT row says what is true, then what to do")
+    expect(OnboardingModel.merged(["local", "demo", "x"]) == ["local", "openrouter", "chatgpt"], "merged order keeps every choice once")
+    expect(OnboardingModel.Step(key: "privacy") == .privacy && OnboardingModel.Step.talk.key == "talk"
+           && OnboardingModel.Step(key: "nope") == nil, "page keys")
+    let rp = onboarding(.welcome)
+    rp.open(page: "privacy")
+    expect(rp.step == .privacy, "resume opens on the saved page")
+    // The speech model fetch: lines of `python -m spacedive.speech_model install --lines` → what the line says.
+    expect(SpeechFetch.phase(for: ["state": "downloading", "done": 50, "total": 200]) == .fetching(0.25)
+           && SpeechFetch.phase(for: ["state": "ready"]) == .ready
+           && SpeechFetch.phase(for: ["state": "partial", "done": 100, "total": 200]) == .paused(0.5)
+           && SpeechFetch.phase(for: ["state": "unknown"]) == .off && SpeechFetch.phase(for: [:]) == nil, "speech fetch phases")
+    let splitter = LineSplitter()
+    expect(splitter.feed(Data("{\"a\":1}\n{\"b\"".utf8)).count == 1 && splitter.feed(Data(":2}\n".utf8)).count == 1, "lines split across chunks")
     print(failures.isEmpty ? "checks ok" : "CHECKS FAILED: " + failures.joined(separator: "; "))
     if !failures.isEmpty { exit(1) }
 }

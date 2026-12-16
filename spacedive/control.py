@@ -3,9 +3,9 @@
     autodo stop                 # stops every running Spacedive and its helpers (buddy, whisper-server, BimCraft server)
     python -m spacedive.control stop  # the same, without the launcher
 
-Used by the menu-bar item (Stop task / Quit), the global keys (Esc twice within SPACEDIVE_QUIT_WINDOW, default
-0.6 s = quit; Control-Option-Esc once = stop the task, twice quickly = quit) and the exit handlers
-that make helper processes die with the main process.
+Used by the menu-bar item (Stop task / Quit), the global keys (Esc stops what runs or speaks, Esc twice within
+SPACEDIVE_QUIT_WINDOW, default 0.6 s, stops everything and never quits; Control-Option-Esc once = stop the task,
+twice quickly = quit) and the exit handlers that make helper processes die with the main process.
 """
 from __future__ import annotations
 
@@ -35,12 +35,98 @@ _GEN = [0]
 _RUNNING: dict[int, int] = {}  # generation -> running tasks of it (exec_plan's begin/end)
 _LOCAL = threading.local()
 _GEN_LOCK = threading.Lock()
+# When Stop was pressed (time.monotonic), None when no stop is in force. A stop is meant for what runs at that
+# moment: once none of the commands that ran then is still running and STOP_GRACE_S have passed, it is over. Without
+# this a Stop pressed with nothing running (or in Live mode, where no command starts a new generation) stayed set, and
+# every later yes/no question answered no at once and every click or key was refused until the next spoken command.
+# _STOP_AT and CANCEL change together under _GEN_LOCK (a stop from the takeover tap and a talk-key press can come at
+# the same moment). CANCEL set without a stamp (set directly, as older code and tests do) counts until cleared.
+_STOP_AT: list[float | None] = [None]
+_STOP_GEN = [0]  # the newest generation that was running when Stop was pressed: newer commands do not keep it alive
+STOP_GRACE_S = float(os.environ.get("SPACEDIVE_STOP_GRACE", "4"))
+
+# Background work runs on threads with these name prefixes. A new spoken command and Stop are meant for the
+# foreground: they never stop background work (new_task and cancel_task skip its agents). stop_background ends one.
+BACKGROUND_PREFIXES = ("job-", "routines")
+_BG_STOPPED: dict[str, float] = {}  # background thread name -> when it was told to stop (time.monotonic)
+
+
+# Called by cancel_task after the task is told to stop (each exception swallowed): main registers what must go quiet
+# with a stop, such as the speaker (speaker.interrupt) and a sentence released but not yet transcribed.
+on_stop: list[Callable[[], Any]] = []
+
+
+def background_thread(name: str | None = None) -> str:
+    """The background thread's name ("job-1a2b3c", "routines") when called from one (or `name` is one), else ""."""
+    n = threading.current_thread().name if name is None else name
+    return n if n.startswith(BACKGROUND_PREFIXES) else ""
 
 
 def register(agent: Any) -> None:
-    """An agent with a `cancel` threading.Event; Stop task sets it."""
+    """An agent with a `cancel` threading.Event; Stop task sets it (a job's agent: only its own Stop)."""
     agent._task_gen = getattr(_LOCAL, "gen", _GEN[0])
+    agent._background = background_thread()
+    agent._registered = time.monotonic()
     _AGENTS.add(agent)
+
+
+def _cancel_agents(match: Callable[[Any], bool]) -> int:
+    n = 0
+    for agent in list(_AGENTS):
+        if not match(agent):
+            continue
+        ev = getattr(agent, "cancel", None)
+        if isinstance(ev, threading.Event):
+            ev.set()
+            n += 1
+    return n
+
+
+def stop_background(name: str) -> int:
+    """Stop one background job (its thread name, "job-<id>"): its agents stop at their next step and every check on
+    that thread says stopped. The foreground task and other jobs go on. Returns how many agents were told."""
+    with _GEN_LOCK:
+        _BG_STOPPED[name] = time.monotonic()
+    return _cancel_agents(lambda a: getattr(a, "_background", "") == name)
+
+
+def stop_all_background() -> int:
+    """Stop every background job and routine that has an agent now (Esc twice: stop everything)."""
+    names = {getattr(a, "_background", "") for a in list(_AGENTS)} - {""}
+    return sum(stop_background(n) for n in sorted(names))
+
+
+def _background_stopped(name: str) -> bool:
+    """The stop of background thread `name` holds while an agent it was meant for is alive (agents are held weakly:
+    they go when their run ends) and for STOP_GRACE_S after it; then the thread may run new work (the next
+    routine on the shared routines thread)."""
+    with _GEN_LOCK:
+        at = _BG_STOPPED.get(name)
+    if at is None:
+        return False
+    if time.monotonic() - at < STOP_GRACE_S:
+        return True
+    if any(getattr(a, "_background", "") == name and getattr(a, "_registered", 0.0) <= at for a in list(_AGENTS)):
+        return True
+    with _GEN_LOCK:
+        if _BG_STOPPED.get(name) == at:
+            _BG_STOPPED.pop(name, None)
+    return False
+
+
+def cancel_agent(agent: Any) -> bool:
+    """Stop just this one agent (its cancel event). True when it had one."""
+    ev = getattr(agent, "cancel", None)
+    if isinstance(ev, threading.Event):
+        ev.set()
+        return True
+    return False
+
+
+def background_over(name: str) -> None:
+    """The background thread `name` has ended: its stop is forgotten."""
+    with _GEN_LOCK:
+        _BG_STOPPED.pop(name, None)
 
 
 def generation() -> int:
@@ -49,16 +135,15 @@ def generation() -> int:
 
 def new_task() -> int:
     """A new command starts: older tasks are stopped (their generation is over), CANCEL is cleared for this one.
-    Returns the new generation; the thread that runs it calls begin_task(gen)."""
+    Background jobs and routines are not touched. Returns the new generation; the thread that runs it calls
+    begin_task(gen)."""
     with _GEN_LOCK:
         _GEN[0] += 1
         gen = _GEN[0]
-    for agent in list(_AGENTS):  # agent loops of older commands stop at their next step
-        if getattr(agent, "_task_gen", gen) < gen:
-            ev = getattr(agent, "cancel", None)
-            if isinstance(ev, threading.Event):
-                ev.set()
-    CANCEL.clear()
+        CANCEL.clear()
+        _STOP_AT[0] = None
+    # agent loops of older commands stop at their next step
+    _cancel_agents(lambda a: not getattr(a, "_background", "") and getattr(a, "_task_gen", gen) < gen)
     _LOCAL.gen = gen
     return gen
 
@@ -88,15 +173,34 @@ def task_active() -> bool:
 
 
 def cancelled() -> bool:
-    """Stop task was pressed, or this thread's task belongs to an older generation than the newest command."""
-    if CANCEL.is_set():
-        return True
+    """Stop task was pressed, or this thread's task belongs to an older generation than the newest command.
+
+    A stop from cancel_task counts while a command that ran at the stop still runs and for STOP_GRACE_S after it;
+    after that it is over (tasks that ran at the stop stay stopped: cancel_task ended their generation). On a
+    background thread only that thread's own stop (stop_background) counts."""
+    bg = background_thread()
+    if bg:  # background work: only its own stop counts, never the foreground's Stop or a new command
+        return _background_stopped(bg)
     gen = getattr(_LOCAL, "gen", None)
-    return gen is not None and gen < _GEN[0]
+    if gen is not None and gen < _GEN[0]:
+        return True
+    if not CANCEL.is_set():
+        return False
+    with _GEN_LOCK:
+        if not CANCEL.is_set():
+            return False
+        at = _STOP_AT[0]
+        if at is None:
+            return True
+        if any(g <= _STOP_GEN[0] for g in _RUNNING) or time.monotonic() - at < STOP_GRACE_S:
+            return True
+        CANCEL.clear()  # a leftover stop: nothing it was meant for is still running
+        _STOP_AT[0] = None
+        return False
 
 
 # The pill's text field has the keyboard (the buddy says {"event":"typing","on":…}): Esc there closes the field,
-# it must not stop the task or count towards Esc-twice-quits.
+# it must not stop the task or hush the voice.
 _TYPING = threading.Event()
 
 
@@ -108,10 +212,21 @@ def typing() -> bool:
     return _TYPING.is_set()
 
 
-def esc_stops(on_stop: Callable[[], Any], running: Callable[[], Any] | None = None) -> Callable[[], bool]:
-    """One plain Esc while a task runs stops it (SPACEDIVE_ESC_STOPS=0 turns that off). Returns the check the
-    Esc tap calls: True when it stopped a task (on_stop runs on its own thread; the tap must stay quick)."""
-    def check() -> bool:
+def esc_stops(on_stop: Callable[[], Any], running: Callable[[], Any] | None = None,
+              speaking: Callable[[], Any] | None = None, hush: Callable[[], Any] | None = None) -> Callable[..., bool]:
+    """One plain Esc while a task runs stops it (SPACEDIVE_ESC_STOPS=0 turns that off); while Spacedive only speaks,
+    it hushes the voice. Returns the check the Esc tap calls: True when the Esc was used (stopped a task or hushed the
+    voice). on_stop runs on its own thread; the tap must stay quick.
+
+    check(everything=True) is the second Esc in a row: it stops the task, the voice and background jobs and
+    routines together, whichever runs."""
+    def is_on(f: Callable[[], Any] | None) -> bool:
+        try:
+            return bool(f()) if f is not None else False
+        except Exception:  # noqa: BLE001  (never in the way of the Esc)
+            return False
+
+    def check(everything: bool = False) -> bool:
         if (os.environ.get("SPACEDIVE_ESC_STOPS") or "1").strip().lower() in ("0", "off", "false", "no"):
             return False
         if running is None:
@@ -119,10 +234,18 @@ def esc_stops(on_stop: Callable[[], Any], running: Callable[[], Any] | None = No
 
             busy = amend.running() is not None or task_active()
         else:
-            busy = bool(running())
-        if not busy:
-            return False
-        threading.Thread(target=on_stop, daemon=True, name="esc-stop").start()
+            busy = is_on(running)
+        talking = is_on(speaking)
+        behind = stop_all_background() if everything else 0  # Esc twice: background jobs and routines stop too
+        if not busy and not talking:
+            return behind > 0
+        if talking and hush is not None and (everything or not busy):
+            try:
+                hush()
+            except Exception:  # noqa: BLE001
+                pass
+        if busy or everything:
+            threading.Thread(target=on_stop, daemon=True, name="esc-stop").start()
         return True
 
     return check
@@ -197,8 +320,95 @@ def own_input_expected(now: float | None = None) -> bool:
     return (time.monotonic() if now is None else now) < _OWN_INPUT_UNTIL[0]
 
 
+_SE_BUNDLE = "com.apple.systemevents"
+_SE_PID = {"pid": 0, "checked": -1e9}
+_SE_RECHECK_S = 1.0  # while System Events is not running, look again at most this often
+
+
+def _find_system_events() -> int:
+    try:
+        from AppKit import NSRunningApplication  # type: ignore
+
+        apps = NSRunningApplication.runningApplicationsWithBundleIdentifier_(_SE_BUNDLE) or []
+        for a in apps:
+            pid = int(a.processIdentifier())
+            if pid > 0:
+                return pid
+    except Exception:  # noqa: BLE001
+        pass
+    return 0
+
+
+def system_events_pid(find: Callable[[], int] | None = None, alive: Callable[[int], bool] | None = None,
+                      now: float | None = None) -> int:
+    """The pid of System Events (it types for us), looked up once and again only when it has quit. 0 when unknown."""
+    now = time.monotonic() if now is None else now
+    pid = _SE_PID["pid"]
+    if pid and (alive or _alive)(pid):
+        return pid
+    if not pid and now - _SE_PID["checked"] < _SE_RECHECK_S:
+        return 0
+    _SE_PID["pid"], _SE_PID["checked"] = int((find or _find_system_events)() or 0), now
+    return _SE_PID["pid"]
+
+
+def own_event(kind: str, tagged: bool, sender: int, now: float | None = None,
+              se_pid: Callable[[], int] | None = None) -> bool:
+    """Whether an event the takeover tap saw is Spacedive's own: tagged by spacedive/act/synth.py, posted by this process,
+    or a key System Events sent while it types for us (expect_own_input). Only keys: System Events never clicks,
+    moves or scrolls for us, so the person's mouse still takes over during that window. A key from anyone else in
+    that window (sender 0, another app) is the person's. When System Events cannot be found, every key in the
+    window counts as ours (never a false takeover)."""
+    if tagged or sender == os.getpid():
+        return True
+    if kind != "key" or not own_input_expected(now):
+        return False
+    se = (se_pid or system_events_pid)()
+    return not se or sender == se
+
+
+# While Spacedive asks the person something (a yes/no card, the countdown pill), their click on the card, the talk
+# key that answers and the hand moving to and from the card are the answer, not a takeover. asking() marks that
+# time; ASK_TAIL_S more after it, for the hand moving back.
+ASK_TAIL_S = 1.5
+_ASKING = [0]
+_ASK_ENDED = [-1e9]
+_ASK_LOCK = threading.Lock()
+
+
+class asking:
+    """with control.asking(): … — the takeover watch stays quiet while a question waits (Esc and the stop keys
+    still work). Nests."""
+
+    def __enter__(self) -> "asking":
+        with _ASK_LOCK:
+            _ASKING[0] += 1
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        with _ASK_LOCK:
+            _ASKING[0] = max(0, _ASKING[0] - 1)
+            _ASK_ENDED[0] = time.monotonic()
+
+
+def quiet(now: float | None = None) -> bool:
+    """A question is waiting (or just was answered): the person's mouse and keys are not a takeover now."""
+    now = time.monotonic() if now is None else now
+    return _ASKING[0] > 0 or now - _ASK_ENDED[0] < ASK_TAIL_S
+
+
+def _finite(p: Any) -> bool:
+    """A pointer reading with two real numbers (not NaN, not infinite)."""
+    try:
+        return math.isfinite(float(p[0])) and math.isfinite(float(p[1]))
+    except (TypeError, ValueError, IndexError):
+        return False
+
+
 def moved_by_user(prev: tuple[float, float], cur: tuple[float, float], now: float, own: dict[str, float] | None = None,
                   threshold: float = TAKEOVER_PX) -> bool:
+    if not (_finite(prev) and _finite(cur)):  # a broken reading is never a takeover
+        return False
     own = own or _OWN_MOVE
     if abs(cur[0] - prev[0]) + abs(cur[1] - prev[1]) < threshold:
         return False
@@ -220,12 +430,17 @@ class Takeover:
     def feed(self, kind: str, ours: bool, t: float, at: tuple[float, float] | None = None) -> bool:
         if ours or self.preset == "never":
             return False
+        if quiet() or typing():  # answering a question, or typing in the pill's own field: that is not a takeover
+            self._trail, self._blind = [], []
+            return False
         if kind == "click":
             return True
         if kind in ("key", "scroll"):
             return self.preset == "quick"
         if kind != "move":
             return False
+        if at is not None and not _finite(at):  # a broken reading: count the move, never its position
+            at = None
         if at is None:
             self._blind = [b for b in self._blind if t - b <= GRAB_EVENTS_S] + [t]
             return self.preset == "quick" and len(self._blind) >= GRAB_EVENTS
@@ -237,7 +452,8 @@ class Takeover:
         self._trail = [p for p in self._trail if t - p[0] <= window] + [(t, float(at[0]), float(at[1]))]
         xs = [p[1] for p in self._trail]
         ys = [p[2] for p in self._trail]
-        return math.hypot(max(xs) - min(xs), max(ys) - min(ys))
+        d = math.hypot(max(xs) - min(xs), max(ys) - min(ys))
+        return d if math.isfinite(d) else 0.0
 
 
 # macOS switches an event tap off when its callback ran too long (timeout) or when secure input or a permission
@@ -299,7 +515,15 @@ class takeover_watch:
         except Exception:  # noqa: BLE001  (no display/permission: no watch)
             return
         while not self._stop.wait(self.every_s):
-            cur = self.read()
+            try:
+                cur = self.read()
+            except Exception:  # noqa: BLE001  (one failed reading: keep watching)
+                continue
+            if not _finite(cur):  # a broken reading: skip it, keep the last good one
+                continue
+            if not _finite(prev):
+                prev = cur
+                continue
             if moved_by_user(prev, cur, time.time()):
                 self.fire()
                 return
@@ -320,7 +544,6 @@ class takeover_watch:
         mask = 0
         for k in kinds:
             mask |= 1 << k
-        me = os.getpid()
         ready, ok, held = threading.Event(), [False], [None]
 
         def cb(proxy, etype, event, refcon):  # noqa: ANN001
@@ -331,7 +554,7 @@ class takeover_watch:
                 return event
             user = int(Quartz.CGEventGetIntegerValueField(event, Quartz.kCGEventSourceUserData))
             src = int(Quartz.CGEventGetIntegerValueField(event, Quartz.kCGEventSourceUnixProcessID))
-            ours = synth.is_ours(user) or src == me or own_input_expected()
+            ours = own_event(kind, synth.is_ours(user), src)
             p = Quartz.CGEventGetLocation(event)
             if kind == "move" and not ours:  # pointer moves Spacedive made without the tag (older helpers)
                 near = abs(p.x - _OWN_MOVE["x"]) + abs(p.y - _OWN_MOVE["y"]) < 6 and time.time() - _OWN_MOVE["t"] < 1.0
@@ -373,16 +596,28 @@ class takeover_watch:
         self._stop.set()
 
 
+def stop_for_takeover(name: str | None = None) -> int:
+    """The person took the screen back: stop what is acting. On a background job's thread (or `name` is one) only that
+    job stops and the foreground task goes on; else the foreground task stops (cancel_task)."""
+    bg = background_thread(name)
+    if bg:
+        print(f"  ⇠ you took over, {bg} stopped", flush=True)
+        return stop_background(bg)
+    return cancel_task()
+
+
 def cancel_task() -> int:
-    """Stop the running task. Returns how many agents were told to stop."""
-    CANCEL.set()
+    """Stop the running task. Returns how many agents were told to stop.
+
+    The running command's generation ends here too, so it stays stopped after the stop itself is over. Background
+    work (threads named job-… or routines) is not stopped by it: stop_background ends one of those."""
+    with _GEN_LOCK:
+        _STOP_GEN[0] = _GEN[0]  # what runs now has this generation or an older one
+        _GEN[0] += 1
+        _STOP_AT[0] = time.monotonic()
+        CANCEL.set()
     release_held()
-    n = 0
-    for agent in list(_AGENTS):
-        ev = getattr(agent, "cancel", None)
-        if isinstance(ev, threading.Event):
-            ev.set()
-            n += 1
+    n = _cancel_agents(lambda a: not getattr(a, "_background", ""))  # background work goes on (stop_background)
     try:
         from spacedive.see import inspector
 
@@ -399,6 +634,11 @@ def cancel_task() -> int:
             b.companion("idle")
     except Exception:  # noqa: BLE001
         pass
+    for hook in list(on_stop):  # the voice goes quiet, a sentence not yet heard is dropped (registered by main)
+        try:
+            hook()
+        except Exception:  # noqa: BLE001
+            pass
     print("  ■ stop task", flush=True)
     return n
 
@@ -526,14 +766,14 @@ def install_exit_handlers() -> None:
 # ------------------------------------------------------------------ Esc that Spacedive itself sends
 
 # The agent presses Escape through System Events (spacedive/act/actions.py), so the event's source pid is System
-# Events, not this process: the Esc-Esc quit must still not count it. Each own Esc is remembered for OWN_ESC_S.
+# Events, not this process: the Esc stop must still not count it. Each own Esc is remembered for OWN_ESC_S.
 OWN_ESC_S = 1.0
 _OWN_ESC: list[float] = []
 _OWN_ESC_LOCK = threading.Lock()
 
 
 def autodo_pressed_esc(times: int = 1) -> None:
-    """Spacedive is about to send `times` Esc presses itself: they must not count towards Esc-Esc = quit."""
+    """Spacedive is about to send `times` Esc presses itself: they must not count as the person's Esc."""
     now = time.monotonic()
     with _OWN_ESC_LOCK:
         _OWN_ESC[:] = [t for t in _OWN_ESC if now - t < OWN_ESC_S] + [now] * max(1, int(times))
@@ -553,7 +793,7 @@ def own_esc(now: float | None = None) -> bool:
 # ------------------------------------------------------------------ global stop key
 
 def quit_window() -> float:
-    """Seconds between two Esc presses that quit Spacedive. SPACEDIVE_QUIT_WINDOW (0.2-2.0), default 0.6."""
+    """Seconds between two Esc presses that count as Esc twice. SPACEDIVE_QUIT_WINDOW (0.2-2.0), default 0.6."""
     raw = os.environ.get("SPACEDIVE_QUIT_WINDOW") or os.environ.get("AUTODO_QUIT_WINDOW") or ""
     try:
         return min(2.0, max(0.2, float(raw)))
@@ -564,11 +804,13 @@ def quit_window() -> float:
 class StopKey:
     """Global keys, read by one event tap.
 
-    Esc twice within `quit_window_s` (default 0.6 s, SPACEDIVE_QUIT_WINDOW): quit. Esc is never
-    swallowed (the app in front still gets it), a held Esc (auto-repeat) does not count, and Esc that Spacedive
-    itself sends to an app (the agent pressing Escape) does not count either.
-    Control-Option-Esc anywhere: stop the running task; twice within `window_s`: quit. That combination is not
-    bound by macOS (Command-Option-Esc is Force Quit, which stays untouched) and is swallowed.
+    Esc while a task runs stops it; while Spacedive speaks, it hushes the voice (on_esc, control.esc_stops). Esc
+    twice within `quit_window_s` (default 0.6 s, SPACEDIVE_QUIT_WINDOW) stops everything that runs or speaks; with
+    nothing running it does nothing. Esc never quits: people press it twice in every app. Esc is never swallowed
+    (the app in front still gets it), a held Esc (auto-repeat) does not count, and Esc that Spacedive itself sends
+    to an app (the agent pressing Escape) does not count either.
+    Control-Option-Esc anywhere: stop the running task; twice within `window_s`: quit (and the menu's Quit). That
+    combination is not bound by macOS (Command-Option-Esc is Force Quit, which stays untouched) and is swallowed.
     The talk key (left of 1) and Fn stay with their owners.
     """
 
@@ -576,9 +818,9 @@ class StopKey:
 
     def __init__(self, on_stop: Callable[[], None], on_quit: Callable[[], None], window_s: float = 0.8,
                  clock: Callable[[], float] | None = None, quit_window_s: float | None = None,
-                 on_esc: Callable[[], bool] | None = None) -> None:
+                 on_esc: Callable[..., bool] | None = None) -> None:
         self.on_stop, self.on_quit = on_stop, on_quit
-        self.on_esc = on_esc  # one Esc while a task runs: stops it (control.esc_stops); True = it stopped one
+        self.on_esc = on_esc  # Esc: stops a running task or hushes the voice (control.esc_stops); True = it did
         self.window_s = window_s
         self.quit_window_s = quit_window() if quit_window_s is None else quit_window_s
         self.clock = clock or time.monotonic
@@ -594,20 +836,23 @@ class StopKey:
         return keycode == StopKey.KEYCODE_ESC and not flags & (ctrl | opt | cmd)
 
     def esc_pressed(self) -> bool:
-        """One plain Esc press. True (and quit) when it is the second within quit_window_s."""
+        """One plain Esc press. True when it stopped or hushed something. The second press within quit_window_s
+        stops everything that runs or speaks; it never quits Spacedive, and with nothing running it does nothing."""
         now = self.clock()
         twice = self._last_esc is not None and now - self._last_esc <= self.quit_window_s
-        if not twice and self.on_esc is not None and self.on_esc():
-            self._last_esc = None  # this Esc stopped the task: pressing it again right after must not quit too
-            return False
         self._last_esc = None if twice else now
-        if twice:
-            threading.Thread(target=self.on_quit, daemon=True, name="esc-quit").start()
-        return twice
+        if self.on_esc is None:
+            return False
+        if not twice:
+            return bool(self.on_esc())
+        try:
+            return bool(self.on_esc(everything=True))
+        except TypeError:  # an older check without the argument
+            return bool(self.on_esc())
 
     def plain_esc_event(self, sender: int, repeat: bool) -> bool:
         """A plain Esc seen by the tap. Held keys, Esc posted by this process and Esc the agent sent through
-        System Events (autodo_pressed_esc) never count. True when it quit."""
+        System Events (autodo_pressed_esc) never count. True when it stopped or hushed something."""
         if repeat or sender == os.getpid() or own_esc() or typing():
             return False
         return self.esc_pressed()
@@ -643,7 +888,7 @@ class StopKey:
             repeat = bool(Quartz.CGEventGetIntegerValueField(event, Quartz.kCGKeyboardEventAutorepeat))
             if self.plain_esc(code, flags):
                 sender = int(Quartz.CGEventGetIntegerValueField(event, Quartz.kCGEventSourceUnixProcessID))
-                self.plain_esc_event(sender, repeat)  # our own agent pressing Escape never quits us
+                self.plain_esc_event(sender, repeat)  # our own agent pressing Escape never counts
                 return event  # Esc always reaches the app in front
             if not self.matches(code, flags):
                 return event
@@ -720,12 +965,11 @@ def find_running() -> dict[str, list[int]]:
     """{"main": [...], "helpers": [...]} — running instances (pid files + process names) and their helpers."""
     me = {os.getpid(), os.getppid()}
     main: list[int] = []
+    from spacedive import single
+
     for f in pid_files():
-        try:
-            pid = int(f.read_text().strip())
-        except (OSError, ValueError):
-            continue
-        if pid not in me and _alive(pid):
+        pid = single.live_pid(f)  # a pid reused by another program after a crash is not ours (start time checked)
+        if pid is not None and pid not in me:
             main.append(pid)
     for pat in MAIN_PATTERNS:
         main += [p for p in _pgrep(pat) if p not in me]

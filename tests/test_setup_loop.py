@@ -46,7 +46,7 @@ class Launch:
                          dialog=lambda text, buttons, default: self.log.append(("dialog", text)) or default,
                          wait_dialog=wait_dialog, open_url=lambda u: self.log.append(("open", u)),
                          probe=lambda: dict(self.in_process), has=lambda p: setup.granted(self.in_process, p),  # stale: never flips
-                         request=lambda p: self.log.append(("request", p)), ask_mic_and_speech=lambda p: dict(p),
+                         request=lambda p: self.log.append(("request", p)), ask_mic=lambda p: dict(p),
                          relaunch=lambda: self.log.append(("relaunch",)) or True, fresh_probe=fresh,
                          buddy_ok=lambda: self.buddy, clock=tick, wall=lambda: self.t, data=self.data)
 

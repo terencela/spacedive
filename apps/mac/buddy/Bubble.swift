@@ -147,7 +147,7 @@ final class BubbleStore: ObservableObject {
         cancelLater()
         message = text.isEmpty ? errorWord : text
         set(.error)
-        after(2.8) { [weak self] in self?.dismiss() }
+        after(readingSeconds(message)) { [weak self] in self?.dismiss() }
     }
 
     func dismiss() {
@@ -614,6 +614,29 @@ final class BubbleWindow {
         store.onPhase = { [weak self] p in self?.phaseChanged(p) }
         store.onStop = { emit(["event": "stop"]) }
         store.onTyped = { emit(["event": "typed", "text": $0]) }
+        // A display plugged in or out while the bar shows: move it to the screen it belongs on now.
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil,
+                                               queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.screensDidChange() }
+        }
+    }
+
+    /// Our own click is about to go out: the bar lets clicks through right now, so it reaches the app below.
+    func syntheticInput(_ on: Bool) {
+        if on { panel?.ignoresMouseEvents = true }
+    }
+
+    private func screensDidChange() {
+        guard let panel, panel.isVisible else { return }
+        guard let s = activeScreen() else { panel.orderOut(nil); return }
+        store.notch = NotchGeometry.metrics(for: s)
+        panel.setFrameOrigin(Self.origin(on: s))
+    }
+
+    /// Top-centre of a screen, on whole pixels.
+    private static func origin(on s: NSScreen) -> NSPoint {
+        let o = NotchGeometry.origin(for: size, frame: s.frame, visible: s.visibleFrame)
+        return pixelAligned(CGRect(origin: o, size: size), scale: s.backingScaleFactor).origin
     }
 
     /// Shortcut / menu bar: open the field (also when nothing is showing).
@@ -636,7 +659,7 @@ final class BubbleWindow {
         NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: p, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.store.cancelTyping() }
         }
-        let host = NSHostingView(rootView: BubbleRoot(store: store) { [weak self] r in self?.pillFrame = r })
+        let host = PanelHosting.make(BubbleRoot(store: store) { [weak self] r in self?.pillFrame = r })
         host.frame = NSRect(origin: .zero, size: Self.size)
         p.contentView = host
         return p
@@ -664,7 +687,7 @@ final class BubbleWindow {
         guard let panel else { return }
         if !panel.isVisible, let s = activeScreen() {
             store.notch = NotchGeometry.metrics(for: s)  // read once per appearance: displays come and go
-            panel.setFrameOrigin(NotchGeometry.origin(for: Self.size, frame: s.frame, visible: s.visibleFrame))
+            panel.setFrameOrigin(Self.origin(on: s))
         }
         panel.orderFrontRegardless()
         if p == .typing {
@@ -717,7 +740,7 @@ final class BubbleWindow {
         let f = panel.frame
         // SwiftUI frame is top-left in the window; convert to screen (bottom-left).
         let pill = NSRect(x: f.minX + pillFrame.minX, y: f.maxY - pillFrame.maxY, width: pillFrame.width, height: pillFrame.height)
-        panel.ignoresMouseEvents = !pill.insetBy(dx: -4, dy: -4).contains(m)
+        panel.ignoresMouseEvents = SyntheticInput.active || !pill.insetBy(dx: -4, dy: -4).contains(m)
     }
 }
 

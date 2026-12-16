@@ -26,6 +26,7 @@ from __future__ import annotations
 
 from spacedive.brain import untrusted
 import base64
+import contextvars
 import grp
 import json
 import os
@@ -51,6 +52,25 @@ STATUS_TTL_S = 600.0
 
 class ProviderError(RuntimeError):
     """A zero-key provider cannot answer. Nothing was executed."""
+
+
+# The caller's deadline (time.monotonic()) for the request being answered through the hook, so a Codex run never
+# outlives the HTTP timeout of the code that asked (policy 25 s, llm 60 s): no answer after the caller gave up.
+_deadline: contextvars.ContextVar[float | None] = contextvars.ContextVar("spacedive_provider_deadline", default=None)
+# Status of a hook answer when the provider cannot answer: not 5xx/429, so no caller retries a sign-in problem.
+FAILED_STATUS = 424
+
+
+def _left(cap: float) -> float:
+    """Seconds this provider call may take: `cap`, or less when the caller's deadline is closer.
+    Raises ProviderError when the deadline has already passed."""
+    end = _deadline.get()
+    if end is None:
+        return cap
+    left = end - time.monotonic()
+    if left <= 0.5:
+        raise ProviderError("The model had no time left to answer; nothing was executed.")
+    return min(cap, left)
 
 
 def _env(name: str, default: str = "") -> str:
@@ -172,13 +192,108 @@ def child_env(codex: str, env: Mapping[str, str] | None = None) -> dict[str, str
 Runner = Callable[..., Any]
 
 
-def _run(argv: list[str], *, timeout: float = 15, input: str | None = None, cwd: str | None = None) -> subprocess.CompletedProcess | None:
+# Codex runs that are going right now: Stop (control.cancel_task -> on_stop) ends the foreground ones at once,
+# so a stopped task never keeps a Codex run (and the plan's quota) going for up to two minutes.
+_LIVE: dict[subprocess.Popen, bool] = {}  # process -> started by background work (jobs, routines)
+_LIVE_LOCK = threading.Lock()
+_ENDED: set[subprocess.Popen] = set()  # ended by Stop: their run reports None
+
+
+def _end(proc: subprocess.Popen) -> None:
     try:
-        return subprocess.run(argv, capture_output=True, text=True, timeout=timeout, input=input,
-                              stdin=None if input is not None else subprocess.DEVNULL,
-                              env=child_env(argv[0]), cwd=cwd or str(Path.home()))
+        proc.terminate()
+        try:
+            proc.wait(1.0)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(1.0)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def stop_live() -> int:
+    """End every foreground Codex run (registered on control.on_stop). Background work keeps its own."""
+    with _LIVE_LOCK:
+        procs = [p for p, background in _LIVE.items() if not background]
+        _ENDED.update(procs)
+    for p in procs:
+        _end(p)
+    return len(procs)
+
+
+def _cancelled() -> bool:
+    try:
+        from spacedive import control
+
+        return control.cancelled()
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _run(argv: list[str], *, timeout: float = 15, input: str | None = None, cwd: str | None = None) -> subprocess.CompletedProcess | None:
+    """Run a helper; None when it fails to start, times out or the task was stopped (the process is ended then)."""
+    try:
+        proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL,
+                                env=child_env(argv[0]), cwd=cwd or str(Path.home()))
     except (OSError, subprocess.SubprocessError):
         return None
+    try:
+        from spacedive import control
+
+        background = bool(control.background_thread())
+    except Exception:  # noqa: BLE001
+        background = False
+    with _LIVE_LOCK:
+        _LIVE[proc] = background
+    box: dict[str, Any] = {}
+
+    def talk() -> None:
+        try:
+            box["out"] = proc.communicate(input)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            box["out"] = ("", "")
+
+    reader = threading.Thread(target=talk, daemon=True, name="codex-io")
+    reader.start()
+    end = time.monotonic() + timeout
+    try:
+        while reader.is_alive():
+            reader.join(0.1)
+            if not reader.is_alive():
+                break
+            if _cancelled() or time.monotonic() > end:
+                _end(proc)
+                reader.join(1.0)
+                return None
+        if proc.returncode is None:
+            proc.wait(1.0)
+        with _LIVE_LOCK:
+            stopped = proc in _ENDED
+        if stopped or proc.returncode is None:
+            return None  # ended by Stop (stop_live from another thread)
+        out, err = box.get("out") or ("", "")
+        return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+    except (OSError, subprocess.SubprocessError):
+        _end(proc)
+        return None
+    finally:
+        with _LIVE_LOCK:
+            _LIVE.pop(proc, None)
+            _ENDED.discard(proc)
+
+
+def _hook_stop() -> None:
+    try:
+        from spacedive import control
+
+        if stop_live not in control.on_stop:
+            control.on_stop.append(stop_live)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+_hook_stop()
 
 
 # How Codex is signed in, and what Settings and onboarding say about it: (state, what to do).
@@ -284,16 +399,29 @@ def codex_status(run: Runner | None = None, *, fresh: bool = False) -> dict[str,
 
 
 def codex_chat(system: str, user: str, *, image_b64: str | None = None, schema: dict[str, Any] | None = None,
-               run: Runner | None = None, status: dict[str, Any] | None = None, timeout: float = CODEX_TIMEOUT_S) -> tuple[str, dict[str, Any]]:
-    """One locked-down `codex exec` turn. Returns (final message text, usage). Raises ProviderError."""
+               run: Runner | None = None, status: dict[str, Any] | None = None, timeout: float | None = None) -> tuple[str, dict[str, Any]]:
+    """One locked-down `codex exec` turn. Returns (final message text, usage). Raises ProviderError.
+    Takes at most `timeout` (default CODEX_TIMEOUT_S), and never longer than the caller's deadline (_deadline)."""
     run = run or _run
+    cap = CODEX_TIMEOUT_S if timeout is None else timeout
+    end = time.monotonic() + _left(cap)
     st = status or codex_status(run)
     if not st.get("ok"):
         raise ProviderError(f"ChatGPT plan: {st.get('why') or sign_in_line('unclear')}")
+
+    def budget(most: float) -> float:
+        left = end - time.monotonic()
+        if left <= 0.5:
+            raise ProviderError("ChatGPT plan: the Codex CLI did not answer in time.")
+        return min(most, left)
+
+    def timed(argv: list[str], **kw: Any) -> Any:
+        return run(argv, timeout=budget(kw.pop("timeout", 15)), **kw)
+
     codex = st["path"]
-    flags = _exec_flags(codex, run)
+    flags = _exec_flags(codex, timed)
     disable = [x for f in st.get("features") or MUST_DISABLE for x in ("--disable", f)]
-    disable += _tool_servers_off(codex, run, disable)
+    disable += _tool_servers_off(codex, timed, disable)
     with tempfile.TemporaryDirectory(prefix="spacedive-codex-") as work:
         out_file = os.path.join(work, "answer.txt")
         argv = [codex, *disable, "-c", 'web_search="disabled"', "exec", "--sandbox", "read-only", "--skip-git-repo-check"]
@@ -315,8 +443,10 @@ def codex_chat(system: str, user: str, *, image_b64: str | None = None, schema: 
         argv += ["--output-last-message", out_file, "-"]
         prompt = (system + "\n\nAnswer with the final JSON only. Do not run commands or use tools.\n\n" + user).strip()
         started = time.perf_counter()
-        r = run(argv, timeout=timeout, input=prompt, cwd=work)
+        r = run(argv, timeout=budget(cap), input=prompt, cwd=work)
         if r is None:
+            if _cancelled():
+                raise ProviderError("Stopped.")
             raise ProviderError("ChatGPT plan: the Codex CLI did not answer in time.")
         if r.returncode != 0:
             raise ProviderError(f"ChatGPT plan: the Codex CLI stopped (exit {r.returncode}).")
@@ -351,7 +481,7 @@ def gemini_chat(system: str, user: str, *, image_b64: str | None = None, schema:
     started = time.perf_counter()
     try:
         if client is None:
-            with httpx.Client(timeout=timeout) as c:
+            with httpx.Client(timeout=_left(timeout)) as c:
                 r = c.post(url, json=body, headers={"x-goog-api-key": key})
         else:
             r = client.post(url, json=body, headers={"x-goog-api-key": key})
@@ -363,9 +493,13 @@ def gemini_chat(system: str, user: str, *, image_b64: str | None = None, schema:
         raise ProviderError(f"Gemini returned HTTP {r.status_code}; nothing was executed.")
     data = r.json()
     try:
-        text = "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"])
+        cand = data["candidates"][0]
+        # Thought parts are the model thinking aloud, not the answer; a cut-off or blocked answer is never acted on.
+        text = "".join(p.get("text", "") for p in cand["content"]["parts"] if not p.get("thought"))
     except (KeyError, IndexError, TypeError):
         raise ProviderError("Gemini returned no answer.") from None
+    if cand.get("finishReason") not in (None, "STOP"):
+        raise ProviderError(f"Gemini's answer was cut off ({cand.get('finishReason')}); nothing was executed.")
     meta = data.get("usageMetadata") or {}
     return text, {"prompt_tokens": meta.get("promptTokenCount", 0), "completion_tokens": meta.get("candidatesTokenCount", 0),
                   "latency_ms": round((time.perf_counter() - started) * 1000)}
@@ -600,9 +734,21 @@ def chat_completions(body: dict[str, Any], *, provider: str | None = None) -> di
             "usage": {k: v for k, v in usage.items() if k != "latency_ms"}}
 
 
+def _caller_timeout(request: Any) -> float | None:
+    """The read timeout the caller's httpx client set for this request (None: no limit)."""
+    t = (getattr(request, "extensions", None) or {}).get("timeout") or {}
+    try:
+        got = [float(v) for v in (t.values() if isinstance(t, dict) else ()) if v is not None]
+    except (TypeError, ValueError):
+        return None
+    return max(got) if got else None
+
+
 def _response(request: Any) -> Any:
     import httpx
 
+    wait = _caller_timeout(request)
+    token = _deadline.set(time.monotonic() + wait if wait else None)
     try:
         body = json.loads(request.content or b"{}")
         if request.url.path.endswith("/systemone") or request.url.path.endswith("/decisions"):
@@ -615,7 +761,10 @@ def _response(request: Any) -> Any:
                 return httpx.Response(200, content=sse.encode(), headers={"content-type": "text/event-stream"}, request=request)
             return httpx.Response(200, json=out, request=request)
     except ProviderError as e:
-        return httpx.Response(503, json={"error": {"message": str(e)}}, request=request)
+        # Not a 5xx: callers retry those, and a missing sign-in or a slow Codex would then run three times.
+        return httpx.Response(FAILED_STATUS, json={"error": {"message": str(e), "type": "provider"}}, request=request)
+    finally:
+        _deadline.reset(token)
     return httpx.Response(404, json={"error": {"message": "unknown zero-key endpoint"}}, request=request)
 
 

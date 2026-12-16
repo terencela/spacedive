@@ -84,8 +84,28 @@ def _norm(s: str) -> str:
     return " ".join(re.sub(r"[^\w]+", " ", (s or "").lower()).split())
 
 
-def vision_actions(frame: Any, ax_actions: list[dict[str, Any]], goal: str = "") -> list[dict[str, Any]]:
-    """On-device elements as clickable actions (screen points), minus what the AX tree already offers."""
+CALL_APPS = {"zoom.us", "zoom", "microsoft teams", "teams", "webex", "cisco webex meetings", "facetime"}
+SHARE_TITLE = re.compile(r"share|sharing|bildschirm|freigabe", re.I)
+MEDIA_NOTE = "Inside a video or screen share: look only. Buttons seen there are pictures, not controls."
+
+
+def _in_region(x: float, y: float, regions: list[dict[str, float]]) -> bool:
+    return any(r["x"] <= x <= r["x"] + r["w"] and r["y"] <= y <= r["y"] + r["h"] for r in regions)
+
+
+def media_blocked(screen: dict[str, Any]) -> tuple[list[dict[str, float]], bool]:
+    """(regions where words on screen are only pictures, the whole window is a shared screen). A video call app
+    whose window title says it is sharing shows someone else's screen: nothing read there is a real control."""
+    regions = list(screen.get("media_regions") or [])
+    app = str(screen.get("app") or "").casefold()
+    whole = app in CALL_APPS and bool(SHARE_TITLE.search(str(screen.get("title") or "")))
+    return regions, whole
+
+
+def vision_actions(frame: Any, ax_actions: list[dict[str, Any]], goal: str = "",
+                   media: list[dict[str, float]] | None = None) -> list[dict[str, Any]]:
+    """On-device elements as clickable actions (screen points), minus what the AX tree already offers and minus
+    anything inside a video or a shared screen (`media` regions, screen points)."""
     from spacedive.see import ondevice
     from spacedive.see import screen as scr
 
@@ -100,6 +120,8 @@ def vision_actions(frame: Any, ax_actions: list[dict[str, Any]], goal: str = "")
     for e in els:
         box = e["box"]
         x, y = frame.to_screen(*ondevice.centre(box))
+        if media and _in_region(x, y, media):
+            continue                             # a picture of a button in a video or a screen share
         if e["kind"] == "text":
             if _norm(e["label"]) in ax_labels:
                 continue                         # AX has it: exact click wins
@@ -146,7 +168,8 @@ def enrich(screen: dict[str, Any], goal: str = "", *, cache: Any = None, frame: 
             return screen                         # no capture (Screen Recording off?): the AX tree decides alone
         r0 = time.perf_counter()
         reading = read(frame)
-        extra = vision_actions(frame, screen.get("actions") or [], goal)
+        regions, whole = media_blocked(screen)
+        extra = [] if whole else vision_actions(frame, screen.get("actions") or [], goal, media=regions)
         have = {a.get("id") for a in screen.get("actions") or []}
         keys = [{"id": f"key:{k}", "kind": "key", "label": v, "key": k} for k, v in EXTRA_KEYS.items() if f"key:{k}" not in have] \
             if any(a.get("id") == "key:arrow_up" for a in screen.get("actions") or []) else []
@@ -160,6 +183,8 @@ def enrich(screen: dict[str, Any], goal: str = "", *, cache: Any = None, frame: 
         if extra:
             words = " · ".join(e["label"] for e in extra if e["role"] != "grid cell (seen on screen)")[:1500]
             out["text"] = (str(screen.get("text") or "") + "\n[seen on screen] " + words)[:7000]
+        if (regions or whole) and MEDIA_NOTE not in str(out.get("text") or ""):
+            out["text"] = (str(out.get("text") or "") + "\n" + MEDIA_NOTE)[:7200]
         out["fingerprint"] = fingerprint({k: out[k] for k in ("app", "title", "text", "actions")})
         return out
     except Exception as e:  # noqa: BLE001

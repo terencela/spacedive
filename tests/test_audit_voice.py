@@ -1,5 +1,5 @@
 """Voice audit fixes: sentence-streamed speech, text cleaned for the ear, 4 s cloud timeout with a session-wide
-fallback, one app log + `spacedive log`, doctor voice advice, Whisper `-l auto` + ghost words, Esc twice to quit.
+fallback, one app log + `spacedive log`, doctor voice advice, Whisper `-l auto` + ghost words, Esc twice never quits.
 
 No sound is played, no microphone is opened, no permission is asked: afplay / say / whisper-server are fakes.
 """
@@ -241,8 +241,9 @@ def slow_client(delay: float, calls: list):
     return httpx.Client(transport=httpx.MockTransport(handler))
 
 
-def test_cloud_timeout_falls_back_and_stays_off(kokoro, monkeypatch):
+def test_cloud_timeout_falls_back_for_that_sentence_then_rests(kokoro, monkeypatch):
     monkeypatch.setattr(tts, "CLOUD_TIMEOUT", 0.2)
+    monkeypatch.setattr(tts, "CLOUD_STRIKES", 2)
     monkeypatch.setattr(tts, "ELEVEN_KEY", "xi-secret-key-123456")
     sp = tts.Speaker(enabled=False)
     assert sp.engines[:2] == ["elevenlabs", "kokoro"]
@@ -252,12 +253,46 @@ def test_cloud_timeout_falls_back_and_stays_off(kokoro, monkeypatch):
     engine, path = sp.render("Hello there.", "en")
     assert time.perf_counter() - t0 < 1.0  # never hangs: 0.2 s + grace
     assert engine == "kokoro" and path is not None
-    assert "elevenlabs" in sp.failed
+    assert not sp.resting("elevenlabs")  # one slow sentence does not turn the voice off
     sp.render("Something else.", "en")
-    assert len(calls) == 1  # marked failed: not tried again this session
+    assert len(calls) == 2  # tried again on the next sentence
+    assert sp.resting("elevenlabs") and "elevenlabs" not in sp.failed  # two in a row: it rests, not off for good
+    sp.render("And a third.", "en")
+    assert len(calls) == 2
     log = applog.log_path().read_text()
-    assert re.search(r"ERROR tts: elevenlabs timed out after 0.2 s; using kokoro for this session", log)
+    assert re.search(r"ERROR tts: elevenlabs timed out after 0.2 s; kokoro speaks this sentence", log)
+    assert re.search(r"ERROR tts: elevenlabs timed out after 0.2 s 2 times in a row; using kokoro for 60 s", log)
     assert "xi-secret-key-123456" not in log
+
+
+def test_cloud_voice_comes_back_after_its_rest(kokoro, monkeypatch):
+    monkeypatch.setattr(tts, "ELEVEN_KEY", "xi-key")
+    monkeypatch.setattr(tts, "CLOUD_STRIKES", 1)
+    monkeypatch.setattr(tts, "CLOUD_REST_S", 0.05)
+    sp = tts.Speaker(enabled=False)
+    state = {"ok": False}
+    sp.http = httpx.Client(transport=httpx.MockTransport(
+        lambda r: httpx.Response(200, content=b"ID3") if state["ok"] else httpx.Response(503, content=b"busy")))
+    assert sp.render("One.", "en")[0] == "kokoro"
+    assert sp.resting("elevenlabs")
+    time.sleep(0.08)
+    state["ok"] = True
+    assert sp.render("Two.", "en")[0] == "elevenlabs"
+
+
+def test_refused_key_turns_the_cloud_voice_off_for_the_session(kokoro, monkeypatch):
+    monkeypatch.setattr(tts, "ELEVEN_KEY", "xi-key")
+    sp = tts.Speaker(enabled=False)
+    calls = []
+
+    def handler(r):
+        calls.append(1)
+        return httpx.Response(401, content=b"bad key")
+
+    sp.http = httpx.Client(transport=httpx.MockTransport(handler))
+    assert sp.render("One.", "en")[0] == "kokoro"
+    assert sp.render("Two.", "en")[0] == "kokoro"
+    assert len(calls) == 1 and sp.failed == {"elevenlabs"}
 
 
 def test_cloud_error_falls_back(kokoro, monkeypatch, capsys):
@@ -266,7 +301,7 @@ def test_cloud_error_falls_back(kokoro, monkeypatch, capsys):
     sp.engines = ["openrouter", "kokoro", "say"]
     sp.http = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(500, content=b"boom")))
     assert sp.render("Hallo", "en")[0] == "kokoro"
-    assert sp.failed == {"openrouter"}
+    assert sp.failed == set() and not sp.resting("openrouter")  # a server error: the next sentence tries it again
     out = capsys.readouterr().out
     assert "sk-or-v1-abcdefghijklmnop" not in out and "sk-or-v1-abcdefghijklmnop" not in applog.log_path().read_text()
 
@@ -354,6 +389,7 @@ def test_log_rotates(monkeypatch, tmp_path):
     monkeypatch.setenv("SPACEDIVE_LOG_DIR", str(tmp_path))
     monkeypatch.setattr(applog, "MAX_BYTES", 400)
     monkeypatch.setattr(applog, "_logger", None)
+    monkeypatch.setattr(applog, "_rotates", True)  # the app process rotates (others never do)
     for i in range(40):
         applog.info("test", f"line {i} " + "x" * 40)
     assert (tmp_path / "spacedive.log.1").exists() and not (tmp_path / "spacedive.log.4").exists()
@@ -504,16 +540,17 @@ def test_whisper_server_starts_with_l_auto_and_filters_ghosts(monkeypatch, tmp_p
     assert [ws.transcribe(pcm) for _ in range(3)] == ["", "", "Open Safari."]
 
 
-# ------------------------------------------------------------------ 7. Esc twice quits
+# ------------------------------------------------------------------ 7. Esc twice never quits
 
 
-def test_esc_twice_within_window_quits():
+def test_esc_twice_within_window_never_quits():
+    """People press Esc twice in every app: Spacedive must not vanish. Quit is the menu or Control-Option-Esc twice."""
     t, quit_, stop = [0.0], threading.Event(), []
     key = control.StopKey(on_stop=lambda: stop.append(1), on_quit=quit_.set, clock=lambda: t[0], quit_window_s=0.6)
     assert key.esc_pressed() is False
     t[0] = 0.5
-    assert key.esc_pressed() is True
-    assert quit_.wait(1) and stop == []
+    assert key.esc_pressed() is False
+    assert not quit_.wait(0.05) and stop == []
 
 
 def test_esc_slow_or_single_does_not_quit():
@@ -530,7 +567,7 @@ def test_esc_slow_or_single_does_not_quit():
 
 
 def test_old_double_tap_window_is_not_enough_any_more():
-    """The talk key no longer quits; Esc needs two presses, and the window is a setting."""
+    """The talk key no longer quits (a double tap did); the Esc-twice window is a setting."""
     import inspect
 
     from spacedive import main
@@ -556,3 +593,22 @@ def test_plain_esc_only():
     assert not control.StopKey.plain_esc(53, ctrl | opt)  # that is the stop-task combination
     assert not control.StopKey.plain_esc(53, cmd | opt)  # Force Quit stays macOS's
     assert not control.StopKey.plain_esc(12, 0)
+
+
+def test_a_remark_answered_out_loud_is_spoken_not_only_shown(monkeypatch):
+    """Holding the talk key and saying a tongue twister (no question word): the answer is an answer, so the
+    default mode speaks it."""
+    from spacedive.brain import providers
+    from spacedive.modes import answer
+    from spacedive.voice import talk
+
+    monkeypatch.delenv("SPACEDIVE_TALK", raising=False)
+    monkeypatch.delenv("AUTODO_TALK", raising=False)
+    monkeypatch.delenv("SPACEDIVE_TALK", raising=False)
+    monkeypatch.setattr(providers, "chat", lambda *a, **k: ("Bless your tongue, that was quick.", {}, "m"))
+    said = "Peter Piper picked a peck of pickled peppers"
+    talk.last_route = "ignore"
+    reply = answer.handle(said)
+    assert reply == "Bless your tongue, that was quick."
+    kind = talk.kind_for(said, reply)
+    assert kind == "answer" and talk.allowed(kind)

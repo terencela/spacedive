@@ -303,7 +303,7 @@ Report security issues privately: see [SECURITY.md](SECURITY.md).
 
 **Is it Skydive?** No. Spacedive is its own open-source project and is not affiliated with OpenAI.
 
-**Something's off.** `spacedive doctor --fix` tells you what's missing and takes you straight to the setting that fixes it.
+**Something's off.** `spacedive doctor --fix` tells you what's missing and takes you straight to the setting that fixes it. Still stuck? Right-click the menu-bar arrow › Report a Problem… (or `spacedive report`): it saves the last 100 steps and the version as a zip in Downloads, keys and personal numbers hidden. Nothing is sent; attach it to an issue if you like.
 
 ## Roadmap
 

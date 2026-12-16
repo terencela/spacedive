@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from spacedive import broker, lang
-from spacedive.act import reach
+from spacedive.act import once, reach
 from spacedive.brain.costs import run_costs, usd
 from spacedive.brain.policy import DRAG, LOOK, MENU, action_space, can_write, choose, field_context, field_text, whole_command
 from spacedive.modes.questions import MAX_STEPS
@@ -34,6 +34,39 @@ BLOCKED_GRACE = 2
 VISION_MAX = 6  # screenshot lookups per run (AUTODO_VISION); each costs one Spacedive 1.14 image request
 FEEDBACK_KEEP = 6  # last lines of feedback the decision sees (failed steps, unexpected changes, the done check)
 REPLAN = "Something on the screen moved without us. Look at the new picture and plan from there."
+CHOICE_RETRIES = 2  # an answer the model gave that could not be read is asked again this often (nothing ran yet)
+CHOICE_RETRY_WAIT_S = (0.5, 1.0)
+CHOICE_RETRY_NOTE = "Your last answer could not be read. Answer only in the form asked for, with one of the listed ids."
+UNREADABLE_REASON = "Stopped: the model's reply could not be read, three times. Try again or pick another model."
+SEESAW_REASON = "Stopped: going back and forth between two steps."
+# Errors that mean the model's reply could not be read (not a refusal, not a network or key problem).
+_UNREADABLE = re.compile(r"Invalid TypeSafe|no valid choice|JSONDecodeError|invalid json|XML syntax error|"
+                         r"tool call parsing failed|could not be parsed", re.I)
+
+
+class TaskStopped(ValueError):
+    """The task stopped for a reason the person should hear (the message is one plain sentence)."""
+
+
+def unreadable_reply(e: BaseException) -> bool:
+    """True when `e` says the model's answer could not be read, so asking once more may help."""
+    import json
+
+    from spacedive import local
+
+    if isinstance(e, local.LocalDecisionError) and "no valid choice" not in str(e):
+        return False  # "local mode cannot answer this" stays a stop
+    return isinstance(e, json.JSONDecodeError) or (isinstance(e, (ValueError, RuntimeError))
+                                                    and bool(_UNREADABLE.search(str(e))))
+
+
+def seesaw(history: list[dict[str, Any]]) -> bool:
+    """The last four steps went A, B, A, B (two different steps taking turns) and none of them changed the screen."""
+    last = history[-4:]
+    if len(last) < 4 or any(h.get("kind") in ("wait", "verify") or h.get("screen_changed") is True for h in last):
+        return False
+    k = [(h.get("action"), h.get("kind"), h.get("text"), h.get("operation")) for h in last]
+    return k[0] == k[2] and k[1] == k[3] and k[0] != k[1]
 
 def _second_look_ok() -> bool:
     """A second, image-chat look when Spacedive's box finds nothing: an OpenRouter key, a Gemini key or the ChatGPT plan
@@ -71,6 +104,26 @@ def _bulk_detail(label: str, screen: dict[str, Any], history: list[dict[str, Any
 EARLY_KINDS = ("click", "fill", "key", "menu", "drag", "double_click", "right_click", "open_app")  # steps that change things
 EDIT_SKIP_ROLES = {"button", "link", "checkbox", "radiobutton", "switch", "toggle", "menuitem", "menubaritem", "menubutton",
                    "tab", "popupbutton", "disclosuretriangle", "combobox"}
+
+
+def _fly_ahead(b: Any, action: dict[str, Any], verb: str) -> None:
+    """Start the pointer's flight to the step's target before the safety check answers (feedback only: nothing is
+    pressed until the step is allowed). Buddies without it (older builds, test doubles) simply fly later."""
+    fly = getattr(type(b), "fly_ahead", None)
+    if fly is not None:
+        try:
+            fly(b, action, verb)
+        except Exception:  # noqa: BLE001  (the pointer is feedback; it never stops a step)
+            pass
+
+
+def _call_off(b: Any) -> None:
+    off = getattr(type(b), "call_off", None)
+    if off is not None:
+        try:
+            off(b)
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def _with_named_keys(screen: Any, goal: str) -> Any:
@@ -114,6 +167,55 @@ def _value_landed(screen: dict[str, Any], action: dict[str, Any], text: str | No
     return bool(want) and (value == want or want in value)
 
 
+
+SLOW_AFTER_S = 4.0  # a decision taking longer than this tells the person why nothing moves
+
+
+class slow_notice:
+    """While the model takes long, a quiet caption says so once ("Still thinking, the connection is slow"); it goes
+    when the answer comes. Never raises."""
+
+    def __init__(self, after: float | None = None, show: Callable[[str], Any] | None = None) -> None:
+        self.after = SLOW_AFTER_S if after is None else after
+        self.show = show or _caption_slow
+        self.timer: threading.Timer | None = None
+        self.shown = False
+
+    def _fire(self) -> None:
+        self.shown = True
+        try:
+            from spacedive import lang
+
+            self.show(lang.t("Ich denke noch nach, die Verbindung ist langsam …", "Still thinking, the connection is slow …"))
+        except Exception:  # noqa: BLE001
+            pass
+
+    def __enter__(self) -> "slow_notice":
+        self.timer = threading.Timer(self.after, self._fire)
+        self.timer.daemon = True
+        self.timer.start()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        if self.timer is not None:
+            self.timer.cancel()
+        if self.shown:
+            try:
+                self.show("")
+            except Exception:  # noqa: BLE001
+                pass
+
+
+def _caption_slow(text: str) -> None:
+    try:
+        from spacedive.pointer import buddy
+
+        b = buddy.get()
+        if b.available:
+            b.caption(text)
+    except Exception:  # noqa: BLE001
+        pass
+
 class Agent:
     def __init__(
         self,
@@ -151,6 +253,7 @@ class Agent:
         self.stale_streak = 0
         self.blocked_grace = 0
         self.last_decision: dict[str, Any] | None = None   # reused, free of charge, while the screen is unchanged
+        self.ran = once.Ledger()  # decision ids that already acted: a retry never acts twice
         self.failures: tuple[str, int] = ("", 0)            # (fingerprint+choice, consecutive stale rejections)
         self.goal_text = task
         screen = self._observe()
@@ -181,6 +284,12 @@ class Agent:
             (self.record_dir / "000000.jpg").write_bytes(base64.b64decode(screen.get("screenshot", "")))
 
     # -------------------------------------------------------------- state
+
+    def _ran(self) -> once.Ledger:
+        """Decision ids that already acted (made on first use, also for agents built without __init__)."""
+        if getattr(self, "ran", None) is None:
+            self.ran = once.Ledger()
+        return self.ran
 
     def snapshot(self) -> dict[str, Any]:
         return {**self.state, "elements": action_space(self.state["screen"]["actions"])[0]}
@@ -252,8 +361,7 @@ class Agent:
             looked = state["screen"]["fingerprint"] in getattr(self, "vision_seen", set())
             extra = {"vision": False} if looked else {}  # this screen was already looked at: no second LOOK
             early = self._early_start(state["screen"])
-            state["decision"] = choose(self._decision_view(state["screen"]), state["goal"], state["history"],
-                                       text_model=self.text_model, **extra)
+            state["decision"] = self._choose(state["screen"], extra)
             for _ in range(WATCH_REDECIDE):
                 # Watched while deciding: a dialog, a new window, another app, a menu or a finished page load came
                 # after the screen was read. That decision is for a screen that is gone: read again, decide again now.
@@ -264,8 +372,7 @@ class Agent:
                 self.feedback = [*getattr(self, "feedback", []), f"While deciding, {news.describe()}."][-FEEDBACK_KEEP:]
                 state["screen"] = self._observe()
                 self.watch_redecides = getattr(self, "watch_redecides", 0) + 1
-                state["decision"] = choose(self._decision_view(state["screen"]), state["goal"], state["history"],
-                                           text_model=self.text_model, **extra)
+                state["decision"] = self._choose(state["screen"], extra)
             done_p = self._early_done(early)
             if done_p is not None:  # the screen already shows the whole task done: this decision never runs
                 state["decision"] = {**state["decision"], "choice": "DONE", "operation": "DONE", "target": None,
@@ -298,6 +405,15 @@ class Agent:
                 raise ValueError("Observe and choose before acting")
             # Consume once, before any mutation or model call. A retry cannot double-click.
             state["decision"] = None
+            # Each decision runs once (spacedive/act/once.py): the same decision object reused after a failed read or a
+            # retried act is a repeat and sends nothing. The loop decides again on the screen as it is now.
+            aid = decision.setdefault("aid", once.new_id("d"))
+            self.acting_aid = aid
+            if decision.get("choice") not in ("DONE", "BLOCKED") and not self._ran().take(aid):
+                print(f"  · step {aid} already ran once: not repeated, deciding again", flush=True)
+                self.last_decision = None
+                state["status"] = "ready"
+                return self.snapshot()
             selected = decision["choice"]
             if selected == "BLOCKED" and decision["confidence"] < BLOCKED_MIN_CONFIDENCE and self.blocked_grace < BLOCKED_GRACE:
                 wait = next((a for a in screen["actions"] if a["id"] == "wait"), None)
@@ -311,6 +427,15 @@ class Agent:
             if selected == "DONE":
                 if amend.waiting(self):  # the user just changed the request: not done yet
                     state["status"] = "ready"
+                    return self.snapshot()
+                n = len(state["history"])
+                if n and getattr(self, "unmoved_step", -1) == n and getattr(self, "doubted_step", -1) != n:
+                    # The last click or Return changed nothing on the screen: its DONE is not taken at once. The
+                    # next decision reads why (the note in feedback) and looks again; a second DONE goes to the check.
+                    self.doubted_step = n
+                    self.last_decision = None
+                    state["status"] = "ready"
+                    print("  · done right after a step that changed nothing: looking again", flush=True)
                     return self.snapshot()
             if selected in {"DONE", "BLOCKED"}:
                 if self.stale_streak < STALE_STREAK_LIMIT and not self.desktop.fresh(screen):
@@ -405,12 +530,18 @@ class Agent:
             # Desktop.act checks freshness immediately before input, including after text generation.
             # A screen that never settles (live badges, tickers) may still be scrolled or waited on.
             force = action["kind"] in ("scroll", "wait") and self.stale_streak >= STALE_STREAK_LIMIT
-            if not self._approved(action, selected, screen, text):
-                return self.snapshot()
-            if action["kind"] in ("click", "fill", "double_click", "right_click"):
+            pointed = action["kind"] in ("click", "fill", "double_click", "right_click")
+            verb = lang.t("Tippen", "Type") if action["kind"] == "fill" else lang.t("Klick", "Click")
+            if pointed:
                 from spacedive.pointer import buddy
 
-                buddy.get().fly_before_act(action, lang.t("Tippen", "Type") if action["kind"] == "fill" else lang.t("Klick", "Click"))
+                _fly_ahead(buddy.get(), action, verb)  # the pointer flies there while the safety check decides
+            if not self._approved(action, selected, screen, text):
+                if pointed:
+                    _call_off(buddy.get())
+                return self.snapshot()
+            if pointed:
+                buddy.get().fly_before_act(action, verb)  # waits only for what is left of the flight
             if action["kind"] == "fill":
                 try:
                     self.desktop.goal_hint = state["goal"]  # typing decides insert vs. replace from the goal
@@ -437,8 +568,17 @@ class Agent:
         state = self.state
         label = str(action.get("label") or selected)
         bulk = _bulk_detail(label, screen, state.get("history") or [])
+        keys = (action.get("key") or "", action.get("combo")) if action.get("kind") == "key" else None
+        rows = screen.get("actions") or []
+        row = next((r for r in rows if r.get("id") == action.get("id")), action)
+        focus = next((r for r in rows if r.get("focused")), None) if action.get("kind") == "key" else None
+        names = tuple(n for n in (row.get("names") or ()) if n)  # the control's other names (description, id)
+        # Found only by pixels (no Accessibility node): a risky task asks before the click.
+        blind = action.get("source") == "vision" or (action.get("kind") in ("click", "double_click", "right_click", "drag")
+                                                     and "node" in action and action.get("node") is None)
         if broker.get().check(action["kind"], label, app=str(screen.get("app") or ""), detail=" ".join(x for x in (text, bulk) if x),
-                              always_ask=bool(bulk)):
+                              always_ask=bool(bulk), keys=keys, focus=focus, names=names,
+                              dialog=str(screen.get("dialog") or ""), goal=str(state.get("goal") or ""), blind=blind):
             return True
         state["status"] = "blocked"
         state["last_error"] = f"Not approved: {action.get('label') or selected}"
@@ -480,14 +620,27 @@ class Agent:
             }
         )
         self._notify(action, operation, text)
+        from spacedive.act import moved
         from spacedive.see import screen as scr
 
+        prior = moved.held()  # the picture the decision looked at, if one was taken (never captured here)
         scr.CACHE.invalidate()  # the next look re-captures only the window
         self.before_action, self.last_action = screen, action  # what a click opens is read against this screen
         state["screen"] = self._observe()
         state["elapsed_ms"] = self._elapsed()
         changed = state["screen"]["fingerprint"] != screen["fingerprint"]
+        if not changed and action["kind"] in ("click", "key", "right_click", "double_click", "drag", "scroll"):
+            # Canvas apps, maps and games change the picture while the Accessibility tree stays the same.
+            changed = moved.after(prior)
         state["history"][-1].update(screen_changed=changed, app=state["screen"]["app"], elapsed_ms=state["elapsed_ms"])
+        from spacedive.act import effect
+
+        if not changed and effect.judged(action["kind"], str(action.get("key") or "")):
+            # A click or a Return that changed nothing: the next decision is told, and a DONE right after it is not
+            # taken on its word (spacedive/act/effect.py).
+            self.feedback = [*getattr(self, "feedback", []),
+                             effect.note(action["kind"], str(action.get("label") or ""), str(action.get("key") or ""))][-FEEDBACK_KEEP:]
+            self.unmoved_step = len(state["history"])
         # Recovery: an action that changed nothing is not offered again until something changes.
         if changed:
             self.no_effect = set()
@@ -497,6 +650,49 @@ class Agent:
             (self.record_dir / f"{state['elapsed_ms']:06d}.jpg").write_bytes(  # type: ignore[operator]
                 base64.b64decode(state["screen"].get("screenshot", ""))
             )
+
+    def _choose(self, screen: dict[str, Any], extra: dict[str, Any]) -> dict[str, Any]:
+        """The model's choice for this screen. Called before anything runs on it, so an answer that could not be read
+        is asked again (at most CHOICE_RETRIES times, with a note), then the task stops with a plain reason."""
+        from spacedive import local
+
+        for attempt in range(CHOICE_RETRIES + 1):
+            try:
+                with slow_notice():
+                    out = choose(self._decision_view(screen), self.state["goal"], self.state["history"],
+                                 text_model=self.text_model, **extra)
+            except (ValueError, RuntimeError) as e:
+                if not unreadable_reply(e) or self._stopped():
+                    raise
+                if attempt == CHOICE_RETRIES:
+                    if isinstance(e, local.LocalDecisionError):
+                        raise
+                    raise TaskStopped(UNREADABLE_REASON) from e
+                print(f"  ↻ the model's answer could not be read ({str(e)[:80]}): asking again", flush=True)
+                if CHOICE_RETRY_NOTE not in getattr(self, "feedback", []):
+                    self.feedback = [*getattr(self, "feedback", []), CHOICE_RETRY_NOTE][-FEEDBACK_KEEP:]
+                if self.cancel.wait(CHOICE_RETRY_WAIT_S[min(attempt, len(CHOICE_RETRY_WAIT_S) - 1)]) or self._stopped():
+                    raise
+                continue
+            self.feedback = [n for n in getattr(self, "feedback", []) if n != CHOICE_RETRY_NOTE]
+            return out
+        raise TaskStopped(UNREADABLE_REASON)  # not reached
+
+    def _hold_pictures(self) -> None:
+        """Before a picture of the screen is taken for the model: while a password field cannot be hidden, wait (at
+        most mask.HOLD_MAX_S, stop-aware), then stop with a plain reason (spacedive/see/mask.py)."""
+        from spacedive.see import mask
+
+        rects_of = getattr(self, "mask_rects", None)
+        real = isinstance(self.desktop, Desktop) or isinstance(getattr(self.desktop, "_desktop", None), Desktop)
+        if rects_of is None and not real:
+            return  # a test or replay screen: there is no real password field to hide
+        if mask.wait_unheld(self._stopped, rects_of=rects_of):
+            return
+        if self._stopped():
+            raise TaskStopped("Cancelled")
+        self.state["status"] = "blocked"
+        raise TaskStopped(mask.HELD_REASON)
 
     def _decision_view(self, screen: dict[str, Any]) -> dict[str, Any]:
         """The screen as the decision sees it: minus actions that just did nothing, plus what other apps showed."""
@@ -516,10 +712,11 @@ class Agent:
         avoid |= reach.backward(hist, fp)  # it led back to a screen already seen (closed the menu it had opened)
         seen = self._seen_elsewhere(screen)
         notes = list(getattr(self, "feedback", []) or [])
-        if not avoid and not seen and not notes:
+        rejected = sorted({str(r) for r in self.state.get("rejected") or () if r})  # "no, not that one"
+        if not avoid and not seen and not notes and not rejected:
             return screen
         return {**screen, **({"avoid": sorted(avoid)} if avoid else {}), **({"memory": seen} if seen else {}),
-                **({"feedback": notes} if notes else {})}
+                **({"feedback": notes} if notes else {}), **({"rejected": rejected} if rejected else {})}
 
     def _seen_elsewhere(self, screen: dict[str, Any]) -> dict[str, str]:
         seen = getattr(self, "seen", {}) or {}
@@ -551,6 +748,8 @@ class Agent:
         """AX snapshot plus, when useful, on-device vision elements (spacedive/brain/multimodal.py)."""
         from spacedive.brain import multimodal
 
+        if self.screenshots:
+            self._hold_pictures()
         screen = self.desktop.observe(screenshot=self.screenshots)
         goal = getattr(self, "goal_text", None) or getattr(self, "state", {}).get("goal", "")
         if isinstance(screen, dict) and "actions" in screen:
@@ -565,6 +764,10 @@ class Agent:
             screen = reach.extend(screen, getattr(self, "before_action", None), goal or "", getattr(self, "reach_carry", set()))
             self.reach_carry = {a["label"] for a in screen["actions"] if a.get("appeared") and a.get("role") == "option"}
         screen = _with_named_keys(screen, goal)
+        if isinstance(screen, dict) and screen.get("not_responding"):
+            note = "The app is not responding (its screen could not be read in time); wait or press Escape before acting."
+            if note not in getattr(self, "feedback", []):
+                self.feedback = [*getattr(self, "feedback", []), note][-FEEDBACK_KEEP:]
         self._remember(screen)
         return screen
 
@@ -624,6 +827,12 @@ class Agent:
         same = (len(repeated) == 3 and repeated[0]["kind"] in ("click", "fill", "open_app", "hover")
                 and len({(h["action"], h["kind"], h.get("text"), h.get("operation")) for h in repeated}) == 1)
         stuck = len(repeated) == 3 and all(h["screen_changed"] is False and h["kind"] not in ("wait", "verify") for h in repeated)
+        if not same and seesaw(state["history"]):
+            # Two steps taking turns (open/close, here/there) and nothing changes: stop instead of looping.
+            self.feedback = [*getattr(self, "feedback", []), "Alternating between two steps changed nothing."][-FEEDBACK_KEEP:]
+            state["last_error"] = SEESAW_REASON
+            state["status"] = "blocked"
+            return
         if stuck and not same and self._vision_fallback_ok(state["screen"]):
             self.force_look = True  # before giving up: one look at the screen (the target may be missing from the AX tree)
             stuck = False
@@ -817,11 +1026,14 @@ class Agent:
         action = {"id": "menu", "kind": "menu", "menu_id": item.get("id"), "label": menus.label(item) if item else "menu",
                   "shortcut": item.get("shortcut") or "", "title": item.get("title") or ""}  # keyboard fallbacks
         risky = menus.risky_shortcut(str(item.get("shortcut") or ""), str(item.get("path") or ""))
+        from spacedive.pointer import buddy
+
+        if item.get("rect"):
+            _fly_ahead(buddy.get(), {**action, "rect": item["rect"]}, lang.t("Menü", "Menu"))  # while the check decides
         if not self._approved({**action, "label": action["label"] + risky}, "menu", screen, None):
+            _call_off(buddy.get())
             return self.snapshot()
         if item.get("rect"):
-            from spacedive.pointer import buddy
-
             buddy.get().fly_before_act({**action, "rect": item["rect"]}, lang.t("Menü", "Menu"))
         self.desktop.act(action, screen)
         self._executed(action, "menu", decision, screen, None, None, operation=MENU)
@@ -1005,6 +1217,7 @@ class Agent:
             shot, view = window
         else:
             view = screen.get("view") or self.desktop.view()
+            self._hold_pictures()
             shot = self.desktop.screenshot(view, max_side=vision.MAX_SIDE)
         label = day.strftime("%A %d %B %Y")
         found = locate(f"The header or column of the day {label} in the calendar grid (where an event moved to that day goes)",
@@ -1162,6 +1375,7 @@ class Agent:
             shot, view = window
         else:
             view = screen.get("view") or self.desktop.view()
+            self._hold_pictures()
             shot = self.desktop.screenshot(view, max_side=vision.MAX_SIDE)
         if multimodal.fallback_mode() == "chat":
             locate = multimodal.chat_locate
@@ -1241,6 +1455,7 @@ class Agent:
     def stale(self, error: StaleScreen) -> None:
         """A decision was rejected before input. Re-observe; give up on a choice that keeps failing."""
         state = self.state
+        self._ran().release(getattr(self, "acting_aid", ""))  # refused before input: nothing went out, it may run again
         self._drop_plan("the screen changed before a planned step")
         self.stale_streak += 1
         key = f"{state['screen']['fingerprint']}:{(self.last_decision or {}).get('decision', {}).get('choice')}"
@@ -1353,6 +1568,16 @@ _BROWSER_WORDS = re.compile(
     r"seitenleiste|fenster|website|web ?site|go to|open .*\.\w{2,}|search the web|google)\b", re.I)
 
 
+_TAB_WORDS = re.compile(r"\b(?:tabs?|reiter|onglets?|schede|pestañas?)\b", re.I)
+_TITLE_SITE = re.compile(r"\s(?:\||-|–|—|·|/)\s([^|·–—/-]{1,40})$")
+
+
+def site_of(title: str) -> str:
+    """The site a page title ends with: "(3) Feed | LinkedIn" → "linkedin", "lofi - YouTube" → "youtube"."""
+    m = _TITLE_SITE.search((title or "").strip())
+    return m.group(1).strip().casefold() if m else ""
+
+
 def shape_actions(screen: dict[str, Any], goal: str) -> dict[str, Any]:
     """Per goal: key chords the goal names become PRESS_KEY targets; switching to another app is offered only for
     apps the goal names (real-screen run: "turn on email notifications" on a web page opened Mail three times,
@@ -1371,6 +1596,12 @@ def shape_actions(screen: dict[str, Any], goal: str) -> dict[str, Any]:
             screen["drag_nodes"] = [a for a in screen["drag_nodes"] if a.get("web")]
         if screen.get("menu"):
             screen["menu"] = []  # the browser's menu bar too (real run: "the File menu on the page" → Safari File › Export as PDF › Save)
+    if page_shown and not _TAB_WORDS.search(goal or ""):
+        # Other tabs of the site in front add nothing for a request about this page. Real run: "go to my connections"
+        # on LinkedIn picked a tab titled "… | LinkedIn" instead of the page's own My Network link.
+        here = site_of(str(screen.get("title") or ""))
+        acts = [a for a in acts if not (a.get("subrole") == "TabButton" and (a.get("selected") or
+                                                                           (here and site_of(str(a.get("label") or "")) == here)))]
     if not _WINDOW_WORDS.search(goal or ""):
         # The window's own close/minimize/zoom buttons only when the request is about the window (real run: a page task
         # with its target out of reach clicked Safari's close button and a window was gone).

@@ -50,21 +50,27 @@ def open_google() -> str:
     time.sleep(0.12)
     actions.type_text("https://www.google.com")
     actions.press("enter")
-    return f"Opened Google in {app}."
+    from spacedive.lang import t
+
+    return t("Google in {app} geöffnet.", "Opened Google in {app}.", app=app)
 
 
 def google_query(query: str) -> str:
     """Fill the search query in the already-open browser and submit. No second activate."""
     q = clean_query(query)
     if not q:
-        return "Empty query."
+        from spacedive.lang import t
+
+        return t("Die Suche ist leer.", "Empty query.")
     time.sleep(0.35)
     # Omnibox / search box on google.com — do not focus_app again (one activate rule).
     actions.press("address_bar")
     time.sleep(0.12)
     actions.type_text(q)
     actions.press("enter")
-    return f"Searching Google for {q}."
+    from spacedive.lang import t
+
+    return t("Ich suche bei Google nach {q}.", "Searching Google for {q}.", q=q)
 
 
 def google_search(query: str) -> str:

@@ -1,0 +1,440 @@
+{
+ "app": "Notes",
+ "title": "Meeting notes",
+ "text": "Notes Today Groceries Einkaufsliste Äpfel, Käse Meeting notes Ideas Agenda: budget, hiring",
+ "actions": [
+  {
+   "node": 101,
+   "role": "button",
+   "label": "Show folders",
+   "rect": {
+    "x": 300,
+    "y": 62,
+    "w": 120,
+    "h": 20
+   },
+   "kind": "click",
+   "id": "e1"
+  },
+  {
+   "node": 102,
+   "role": "button",
+   "label": "New Note",
+   "rect": {
+    "x": 300,
+    "y": 84,
+    "w": 120,
+    "h": 20
+   },
+   "kind": "click",
+   "id": "e2"
+  },
+  {
+   "node": 103,
+   "role": "button",
+   "label": "Delete",
+   "rect": {
+    "x": 300,
+    "y": 106,
+    "w": 120,
+    "h": 20
+   },
+   "kind": "click",
+   "id": "e3"
+  },
+  {
+   "node": 104,
+   "role": "button",
+   "label": "Format",
+   "rect": {
+    "x": 300,
+    "y": 128,
+    "w": 120,
+    "h": 20
+   },
+   "kind": "click",
+   "id": "e4"
+  },
+  {
+   "node": 105,
+   "role": "button",
+   "label": "Share",
+   "rect": {
+    "x": 300,
+    "y": 150,
+    "w": 120,
+    "h": 20
+   },
+   "kind": "click",
+   "id": "e5"
+  },
+  {
+   "node": 106,
+   "role": "textfield",
+   "label": "Search",
+   "rect": {
+    "x": 300,
+    "y": 172,
+    "w": 120,
+    "h": 20
+   },
+   "kind": "fill",
+   "id": "e6"
+  },
+  {
+   "node": 106,
+   "role": "textfield",
+   "label": "Focus Search",
+   "rect": {
+    "x": 300,
+    "y": 172,
+    "w": 120,
+    "h": 20
+   },
+   "kind": "click",
+   "id": "e7"
+  },
+  {
+   "node": 107,
+   "role": "row",
+   "label": "Groceries",
+   "rect": {
+    "x": 300,
+    "y": 194,
+    "w": 120,
+    "h": 20
+   },
+   "kind": "click",
+   "id": "e8"
+  },
+  {
+   "node": 108,
+   "role": "row",
+   "label": "Einkaufsliste",
+   "rect": {
+    "x": 300,
+    "y": 216,
+    "w": 120,
+    "h": 20
+   },
+   "kind": "click",
+   "id": "e9"
+  },
+  {
+   "node": 109,
+   "role": "row",
+   "label": "Meeting notes",
+   "rect": {
+    "x": 300,
+    "y": 238,
+    "w": 120,
+    "h": 20
+   },
+   "kind": "click",
+   "id": "e10",
+   "selected": true
+  },
+  {
+   "node": 110,
+   "role": "row",
+   "label": "Ideas",
+   "rect": {
+    "x": 300,
+    "y": 260,
+    "w": 120,
+    "h": 20
+   },
+   "kind": "click",
+   "id": "e11"
+  },
+  {
+   "node": 111,
+   "role": "textarea",
+   "label": "Note body",
+   "rect": {
+    "x": 300,
+    "y": 282,
+    "w": 120,
+    "h": 20
+   },
+   "value": "Agenda: budget, hiring",
+   "kind": "fill",
+   "id": "e12"
+  },
+  {
+   "node": 111,
+   "role": "textarea",
+   "label": "Focus Note body",
+   "rect": {
+    "x": 300,
+    "y": 282,
+    "w": 120,
+    "h": 20
+   },
+   "value": "Milk, eggs, bread",
+   "kind": "click",
+   "id": "e13"
+  },
+  {
+   "id": "scroll_down",
+   "kind": "scroll",
+   "label": "Scroll down",
+   "delta": 560,
+   "at": {
+    "x": 700,
+    "y": 500
+   }
+  },
+  {
+   "id": "wait",
+   "kind": "wait",
+   "label": "Wait for the screen to update"
+  },
+  {
+   "id": "key:enter",
+   "kind": "key",
+   "label": "press enter / return: submit the focused field, confirm the default button, open the selected item",
+   "key": "enter"
+  },
+  {
+   "id": "key:escape",
+   "kind": "key",
+   "label": "press escape: dismiss a menu, popup, dialog, or autocomplete list",
+   "key": "escape"
+  },
+  {
+   "id": "key:tab",
+   "kind": "key",
+   "label": "press tab: move keyboard focus to the next control",
+   "key": "tab"
+  },
+  {
+   "id": "key:arrow_down",
+   "kind": "key",
+   "label": "press the down arrow: move to the next suggestion, row, or menu item",
+   "key": "arrow_down"
+  },
+  {
+   "id": "key:arrow_up",
+   "kind": "key",
+   "label": "press the up arrow: move to the previous suggestion, row, or menu item",
+   "key": "arrow_up"
+  },
+  {
+   "id": "key:backspace",
+   "kind": "key",
+   "label": "press backspace: delete the character before the caret",
+   "key": "backspace"
+  },
+  {
+   "id": "key:send_message",
+   "kind": "key",
+   "label": "press command-enter: send the message or submit the form in chat and mail apps",
+   "key": "send_message"
+  },
+  {
+   "id": "key:arrow_left",
+   "kind": "key",
+   "label": "press the left arrow: move left (text caret, games, sliders, timelines)",
+   "key": "arrow_left"
+  },
+  {
+   "id": "key:arrow_right",
+   "kind": "key",
+   "label": "press the right arrow: move right (text caret, games, sliders, timelines)",
+   "key": "arrow_right"
+  },
+  {
+   "id": "key:space",
+   "kind": "key",
+   "label": "press space: play/pause media, toggle the focused checkbox, jump in games, Quick Look in Finder",
+   "key": "space"
+  },
+  {
+   "id": "key:copy",
+   "kind": "key",
+   "label": "press command-C: copy the selected text or item to the clipboard",
+   "key": "copy"
+  },
+  {
+   "id": "key:paste",
+   "kind": "key",
+   "label": "press command-V: paste the clipboard at the caret or into the selected place",
+   "key": "paste"
+  },
+  {
+   "id": "key:cut",
+   "kind": "key",
+   "label": "press command-X: cut the selected text or item",
+   "key": "cut"
+  },
+  {
+   "id": "key:undo",
+   "kind": "key",
+   "label": "press command-Z: undo the last change (recover from a wrong step)",
+   "key": "undo"
+  },
+  {
+   "id": "key:select_all",
+   "kind": "key",
+   "label": "press command-A: select all text in the focused field, or all items",
+   "key": "select_all"
+  },
+  {
+   "id": "key:save",
+   "kind": "key",
+   "label": "press command-S: save the document",
+   "key": "save"
+  },
+  {
+   "id": "key:find",
+   "kind": "key",
+   "label": "press command-F: find or search in this window",
+   "key": "find"
+  },
+  {
+   "id": "key:new",
+   "kind": "key",
+   "label": "press command-N: new document, note, message or window",
+   "key": "new"
+  },
+  {
+   "id": "key:close_tab_or_window",
+   "kind": "key",
+   "label": "press command-W: close the tab or window",
+   "key": "close_tab_or_window"
+  },
+  {
+   "id": "key:help_search",
+   "kind": "key",
+   "label": "press shift-command-/: open the Help menu search to find any menu command by name",
+   "key": "help_search"
+  },
+  {
+   "id": "key:open_file",
+   "kind": "key",
+   "label": "press command-O: open a file or document in this app",
+   "key": "open_file"
+  },
+  {
+   "id": "key:settings",
+   "kind": "key",
+   "label": "press command-comma: open this app's settings / preferences",
+   "key": "settings"
+  },
+  {
+   "id": "app:Safari",
+   "kind": "open_app",
+   "label": "Safari",
+   "app": "Safari"
+  },
+  {
+   "id": "app:Finder",
+   "kind": "open_app",
+   "label": "Finder",
+   "app": "Finder"
+  },
+  {
+   "id": "app:Notes",
+   "kind": "open_app",
+   "label": "Notes",
+   "app": "Notes"
+  },
+  {
+   "id": "app:Mail",
+   "kind": "open_app",
+   "label": "Mail",
+   "app": "Mail"
+  },
+  {
+   "id": "app:System Settings",
+   "kind": "open_app",
+   "label": "System Settings",
+   "app": "System Settings"
+  },
+  {
+   "id": "app:Contacts",
+   "kind": "open_app",
+   "label": "Contacts",
+   "app": "Contacts"
+  },
+  {
+   "id": "app:Messages",
+   "kind": "open_app",
+   "label": "Messages",
+   "app": "Messages"
+  },
+  {
+   "id": "app:Music",
+   "kind": "open_app",
+   "label": "Music",
+   "app": "Music"
+  },
+  {
+   "id": "app:Calendar",
+   "kind": "open_app",
+   "label": "Calendar",
+   "app": "Calendar"
+  },
+  {
+   "id": "app:Google Chrome",
+   "kind": "open_app",
+   "label": "Google Chrome",
+   "app": "Google Chrome"
+  }
+ ],
+ "menu": [
+  {
+   "id": "m0",
+   "title": "New Note",
+   "path": "File > New Note",
+   "enabled": true,
+   "shortcut": "⌘N"
+  },
+  {
+   "id": "m1",
+   "title": "Pin Note",
+   "path": "File > Pin Note",
+   "enabled": true
+  },
+  {
+   "id": "m2",
+   "title": "Lock Note",
+   "path": "File > Lock Note",
+   "enabled": true
+  },
+  {
+   "id": "m3",
+   "title": "Share",
+   "path": "File > Share",
+   "enabled": true
+  },
+  {
+   "id": "m4",
+   "title": "Delete",
+   "path": "Edit > Delete",
+   "enabled": true
+  },
+  {
+   "id": "m5",
+   "title": "Find",
+   "path": "Edit > Find > Find…",
+   "enabled": true,
+   "shortcut": "⌘F"
+  },
+  {
+   "id": "m6",
+   "title": "Show Folders",
+   "path": "View > Show Folders",
+   "enabled": true
+  },
+  {
+   "id": "m7",
+   "title": "Checklist",
+   "path": "Format > Checklist",
+   "enabled": true,
+   "shortcut": "⇧⌘L"
+  }
+ ],
+ "fingerprint": "fixture:Notes:Notes"
+}

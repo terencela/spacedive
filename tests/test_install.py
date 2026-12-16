@@ -146,13 +146,13 @@ def test_doctor_tells_exactly_what_to_click():
     assert "Click +, choose /Applications/Spacedive.app" in by["accessibility"].fix
     assert "Input Monitoring" in by["input_monitoring"].fix and "start it again" in by["input_monitoring"].fix
     assert by["microphone"].status == "missing" and "> Microphone: turn on Spacedive." in by["microphone"].fix
-    assert by["speech"].status == "later" and "Allow" in by["speech"].fix       # macOS asks on first use: not a failure
-    assert by["screen_recording"].status == "missing" and "Screen & System Audio Recording" in by["screen_recording"].fix  # vision on
+    assert by["speech"].status == "optional" and not by["speech"].required   # optional live text: never asked, never a failure
+    assert by["screen_recording"].status == "optional" and "Screen & System Audio Recording" in by["screen_recording"].fix  # optional, also with vision
     assert by["automation_notes"].fix.endswith("> Automation > Spacedive: turn on Notes.")
     assert by["automation_reminders"].status == "later" and by["automation_calendar"].status == "unknown"
     checks = list(by.values())
     assert not doctor.ready(checks)
-    assert sorted(c.id for c in checks if c.required and c.status == "missing") == ["accessibility", "input_monitoring", "microphone", "screen_recording"]
+    assert sorted(c.id for c in checks if c.required and c.status == "missing") == ["accessibility", "input_monitoring", "microphone"]
 
 
 def test_doctor_old_macos_says_screen_recording():

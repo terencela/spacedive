@@ -246,10 +246,11 @@ def key_ending(name: str) -> str:
 
 
 def store_key(name: str, key: str) -> str:
-    """Keychain first; the 0600 .env only when the Keychain is off. Returns where it went."""
-    from spacedive import keychain
+    """Keychain first; the 0600 .env only when the Keychain is off. Returns where it went.
+    What people paste is cleaned first (spacedive/apikey.py clean): spaces, quotes, `Bearer `, `NAME_API_KEY=`, a comment."""
+    from spacedive import apikey, keychain
 
-    key = key.strip()
+    key = apikey.clean(key)
     if name not in KEYS:
         raise ValueError(f"unknown key {name!r}")
     if not keychain.KEY_RE.match(key):
@@ -261,15 +262,21 @@ def store_key(name: str, key: str) -> str:
     return "file"
 
 
-def remove_key(name: str) -> None:
+def remove_key(name: str) -> dict:
+    """Takes the key out of the Keychain and the .env. `restart`: the running app still holds the old key until it
+    starts again (the same flag setting a key returns)."""
     from spacedive import keychain
 
+    if name not in KEYS:
+        raise ValueError(f"unknown key {name!r}")
     keychain.delete(account=name)
     write_env({KEYS[name]: None})
+    return {"ok": True, "name": name, "restart": bool(running())}
 
 
 def validate(name: str, key: str | None = None, client=None) -> str:
-    """ok | invalid | unreachable | missing. One free request; local mode never sends it."""
+    """ok | invalid | unreachable | missing, and for OpenRouter also no_credits | key_limit (the key is right but
+    every command would fail with HTTP 402). One free request; local mode never sends it."""
     key = key if key is not None else key_value(name)
     if not key:
         return "missing"
@@ -424,6 +431,7 @@ def snapshot() -> dict:
 
     return {"settings": now, "keys": {n: key_ending(n) for n in KEYS}, "running": bool(running()),
             "path": str(env_path()), "notes": {"talk_combo": _combo_note(now.get("talk_combo", "auto"))},
+            "talk": _talk_notes(now),
             "read_only_apps": safety.read_only_apps()}
 
 
@@ -481,6 +489,17 @@ def _read_only_cli(rest: list[str]) -> int:
     return 0
 
 
+def _talk_notes(now: dict[str, str]) -> dict:
+    """Per talk key: its label, one line when macOS or another app also uses it, and a one-click free key
+    (spacedive/voice/clashes.py; read only). {} when it can't be checked."""
+    try:
+        from spacedive.voice import hotkey
+
+        return hotkey.talk_notes(now)
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 def _combo_note(value: str) -> str:
     """Settings › General shows this under the chord when macOS also uses it on this Mac ("" otherwise)."""
     try:
@@ -515,8 +534,7 @@ def main(argv: list[str]) -> int:
                               "restart": bool(running())}))
             return 0
         if cmd == "key-rm" and len(rest) == 1:
-            remove_key(rest[0])
-            print(json.dumps({"ok": True, "name": rest[0]}))
+            print(json.dumps(remove_key(rest[0])))
             return 0
         if cmd == "validate" and len(rest) == 1:
             print(json.dumps({"name": rest[0], "status": validate(rest[0])}))

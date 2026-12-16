@@ -222,6 +222,10 @@ def _app_name(name: str, apps: Callable[[], list[str]]) -> str | None:
     for a in apps():
         if a.lower() == low:
             return a
+    if apps is _installed_apps:  # the real Mac: also the names apps carry in other languages ("Rechner")
+        from spacedive.act import app_names
+
+        return app_names.resolve(name)
     return None
 
 

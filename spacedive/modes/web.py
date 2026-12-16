@@ -36,7 +36,8 @@ from spacedive.modes.questions import TEXT_SELECT
 
 DEFAULT_URL = os.environ.get("TASK_START_URL", "https://www.google.com")
 CHROME_UI_HEIGHT = 120  # tab strip + toolbar, roughly
-RULES_FILE = Path(os.environ.get("SPACEDIVE_RULES_FILE", "runs/rules.json"))
+# Learned site rules live in the data folder, wherever Spacedive was started from (not in the current folder)
+RULES_FILE = Path(os.environ.get("SPACEDIVE_RULES_FILE") or config.DATA / "runs" / "rules.json")
 
 
 def _site(url: str) -> str:
@@ -430,6 +431,10 @@ class WebAgent(uf_agent.Agent):
             raise ValueError("Supply a task")
         self.on_step = on_step
         self.pending_text = None
+        # Per run: the class-level defaults are shared between agents, so one run's dead nodes, pending rules and
+        # unblocked pages leaked into the next.
+        self._dead_nodes, self._pending_rules, self._unblocked = set(), [], set()
+        self._recent_nodes, self._last_cycle = [], []
         self.record_dir = Path(record_dir) if record_dir else None
         self.screenshots = screenshots or bool(record_dir)
         self.site_rules = load_rules(url or DEFAULT_URL)

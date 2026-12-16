@@ -159,19 +159,29 @@ def heard(text: str) -> str:
     with _lock:
         _last["signal"] = bool(code)
         _last["words"] = len(_WORD.findall(_URL.sub(" ", text or "")))
+        _last["text"] = _key(text)
     if code and code not in ("de", "en"):
         prefetch(code)
     return current()
 
 
-def hint(code: str | None) -> str:
+def _key(text: str | None) -> str:
+    return " ".join(_WORD.findall((text or "").lower()))
+
+
+def hint(code: str | None, text: str | None = None) -> str:
     """A model's guess of the last utterance's language (the router answers "lang" with the route). Used only when
     the words themselves gave no signal, so it never overrides a clear local detection. It never switches to German
     or English (their word lists are complete enough; models call a bare "Spotify" or "Pause" English) and needs two
-    words or more: one word or a name ("Netflix", "Despacito") keeps the language in use."""
+    words or more: one word or a name ("Netflix", "Despacito") keeps the language in use.
+
+    `text`: the words the model judged. A guess about other words (a half sentence routed while the person was still
+    speaking, an earlier command) never changes the language of what was just said."""
     code = norm(code)
     with _lock:
         if not code or code in ("de", "en") or code not in NAMES or _last["signal"] or int(_last.get("words") or 0) < 2:
+            return current()
+        if text is not None and _key(text) != _last.get("text"):
             return current()
         _last["signal"] = True
     if getattr(_local, "code", None):
@@ -424,16 +434,33 @@ def say_in(code: str | None = None) -> str:
     return name(code)
 
 
+def reply_lang(text: str) -> str:
+    """The language a reply is spoken in: its own when the text clearly shows it (its script, or 2+ points and a lead
+    of 2 over the next language), else the session language. An English page title in a German session gets the
+    English voice; "Der Button heisst Submit." stays German."""
+    code = _script_lang(text or "")
+    if code:
+        return code
+    s = scores(text or "")
+    if s:
+        ranked = sorted(s.items(), key=lambda kv: kv[1], reverse=True)
+        best, n = ranked[0]
+        second = ranked[1][1] if len(ranked) > 1 else 0
+        if n >= 2 and n - second >= 2:
+            return best
+    return current()
+
+
 def speak(speaker, text: str, **kw):  # noqa: ANN001
-    """speaker.say(text) in the reply language. Passes lang= when the speaker takes it (tts.Speaker.say(text, lang=)),
-    else calls it the old way."""
+    """speaker.say(text) in the reply's language (reply_lang). Passes lang= when the speaker takes it
+    (tts.Speaker.say(text, lang=)), else calls it the old way."""
     try:
         params = inspect.signature(speaker.say).parameters
         takes = "lang" in params or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
     except (TypeError, ValueError):
         takes = False
     if takes and "lang" not in kw:
-        kw["lang"] = current()
+        kw["lang"] = reply_lang(text)
     return speaker.say(text, **kw)
 
 
@@ -444,6 +471,8 @@ def listen_tag() -> str | None:
     SPACEDIVE_LISTEN_LOCALE, else SPACEDIVE_LANG (a bare code gets the Mac's region: "fr" on a Swiss Mac → fr-CH),
     else the first macOS preferred language ("de-CH"). None: the recognizer's own default."""
     raw = (os.environ.get("SPACEDIVE_LISTEN_LOCALE") or "").strip() or _configured_raw()
+    if (raw or "").lower() in ("auto", "detect", "system", "default"):  # "hear which language it is": no fixed locale
+        return None
     if raw:
         raw = raw.replace("_", "-")
         code = norm(raw)
@@ -501,4 +530,5 @@ def reset() -> None:
         _last["code"] = None
         _last["signal"] = False
         _last["words"] = 0
+        _last["text"] = ""
     _local.code = None

@@ -54,7 +54,11 @@ class Browser:
             head += ["--profile", profile]
         if self.cdp:
             head = ["--cdp", str(self.cdp)]
-        r = subprocess.run([self.exe, "--session", self.session, *head, *args], capture_output=True, text=True, timeout=timeout)
+        try:
+            r = subprocess.run([self.exe, "--session", self.session, *head, *args], capture_output=True, text=True,
+                               timeout=timeout)
+        except subprocess.TimeoutExpired as e:  # its text is the whole command line: callers get a plain reason
+            raise BrowserError("timed out") from e
         if r.returncode != 0:
             raise BrowserError((r.stderr or r.stdout).strip()[:400])
         return r.stdout

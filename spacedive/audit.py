@@ -76,7 +76,10 @@ def append(path: Path, entry: dict[str, Any]) -> dict[str, Any]:
         row = {k: v for k, v in entry.items() if k not in ("prev", "hash")}
         row["prev"] = prev
         row["hash"] = digest(prev, row)
-        with path.open("a", encoding="utf-8") as f:
+        # Only this user can read the log: it names apps, labels and what was typed (secrets already hidden).
+        fd = os.open(str(path), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        os.fchmod(fd, 0o600)  # a file made before this rule is tightened too
+        with os.fdopen(fd, "a", encoding="utf-8") as f:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
         head = head_path(path)
         try:
@@ -84,7 +87,9 @@ def append(path: Path, entry: dict[str, Any]) -> dict[str, Any]:
         except (OSError, ValueError):
             count = _count_chained(path)
         tmp = head.with_name(head.name + ".tmp")
-        tmp.write_text(json.dumps({"hash": row["hash"], "count": count}))
+        tfd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(tfd, "w") as f:
+            f.write(json.dumps({"hash": row["hash"], "count": count}))
         os.replace(tmp, head)
         return row
     finally:

@@ -14,7 +14,7 @@ struct PermissionRow: Identifiable, Equatable {
     let detail: String
 }
 
-enum KeyCheck: Equatable { case idle, checking, ok, invalid, unreachable, missing, saved, failed(String) }
+enum KeyCheck: Equatable { case idle, checking, ok, invalid, unreachable, missing, noCredits, keyLimit, saved, failed(String) }
 
 protocol SettingsBackend: AnyObject {
     func load() async -> [String: Any]
@@ -37,6 +37,8 @@ final class SettingsModel: ObservableObject {
     @Published var talkKey = "section"
     @Published var talkCombo = "auto"
     @Published var talkComboNote = ""
+    /// Per talk key ("talk_key", "talk_combo"): who else uses it and the one-click free key (spacedive/voice/clashes.py).
+    @Published var talkNotes: [String: TalkNote] = [:]
     @Published var vision = "auto"
     @Published var guide = "ask"
     @Published var takeover = "quick"
@@ -73,6 +75,7 @@ final class SettingsModel: ObservableObject {
         talkKey = s["talk_key"] ?? talkKey
         talkCombo = s["talk_combo"] ?? talkCombo
         talkComboNote = (snap["notes"] as? [String: String])?["talk_combo"] ?? ""
+        talkNotes = TalkNote.all(snap["talk"])
         vision = s["vision"] ?? vision
         guide = s["guide"] ?? guide
         local = s["local"] == "on"
@@ -88,8 +91,17 @@ final class SettingsModel: ObservableObject {
             let r = await backend.set(name, value)
             if let err = r["error"] as? String { lastError = err; return }
             lastError = nil
-            if (r["restart"] as? Bool) == true { needsRestart = true }
+            // The running engine picks up a new talk key by itself (spacedive/voice/hotkey.py reload_if_changed).
+            if (r["restart"] as? Bool) == true && !TalkNote.settings.contains(name) { needsRestart = true }
+            if TalkNote.settings.contains(name) { await load() }  // who else uses the new key
         }
+    }
+
+    /// The one-click switch offered under a clashing talk key.
+    func useFix(_ setting: String) {
+        guard let v = talkNotes[setting]?.fixValue else { return }
+        if setting == "talk_key" { talkKey = v } else { talkCombo = v }
+        change(setting, v)
     }
 
     func saveKey(_ name: String) {
@@ -113,6 +125,8 @@ final class SettingsModel: ObservableObject {
             case "ok": keyChecks[name] = .ok
             case "invalid": keyChecks[name] = .invalid
             case "missing": keyChecks[name] = .missing
+            case "no_credits": keyChecks[name] = .noCredits
+            case "key_limit": keyChecks[name] = .keyLimit
             default: keyChecks[name] = .unreachable
             }
         }
@@ -261,8 +275,12 @@ func shortcutLabel(_ value: String) -> String {
     if flags & 0x100000 != 0 { s += "⌘" }
     let names: [Int: String] = [49: "Space", 36: "Return", 48: "Tab", 53: "Esc", 10: "§", 50: "`", 96: "F5", 97: "F6",
                                 98: "F7", 100: "F8", 101: "F9", 109: "F10", 103: "F11", 111: "F12", 105: "F13",
-                                107: "F14", 113: "F15", 106: "F16", 64: "F17", 79: "F18", 80: "F19", 61: "Right Option",
-                                54: "Right Command", 62: "Right Control", 63: "Fn"]
+                                107: "F14", 113: "F15", 106: "F16", 64: "F17", 79: "F18", 80: "F19", 61: "Right ⌥",
+                                54: "Right ⌘", 62: "Right ⌃", 63: "fn", 122: "F1", 120: "F2", 99: "F3", 118: "F4",
+                                90: "F20", 0: "A", 11: "B", 8: "C", 2: "D", 14: "E", 3: "F", 5: "G", 4: "H", 34: "I",
+                                38: "J", 40: "K", 37: "L", 46: "M", 45: "N", 31: "O", 35: "P", 12: "Q", 15: "R",
+                                1: "S", 17: "T", 32: "U", 9: "V", 13: "W", 7: "X", 16: "Y", 6: "Z", 18: "1", 19: "2",
+                                20: "3", 21: "4", 23: "5", 22: "6", 26: "7", 28: "8", 25: "9", 29: "0"]
     return s + (names[code] ?? "Key \(code)")
 }
 
@@ -506,7 +524,7 @@ struct GeneralPane: View {
     @State private var refused = ""
 
     var body: some View {
-        SettingsGroup(footer: "Hold it and speak. Let go, and Spacedive acts. Automatic is ⌃Space, or ⌃⇧Space where ⌃Space switches your keyboard layout.") {
+        SettingsGroup(footer: "Hold it and speak. Let go, and Spacedive acts. Automatic is ⌃Space, or ⌃⇧Space where macOS or another app already uses ⌃Space.") {
             SettingsRow(title: "Talk key") {
                 HStack(spacing: 8) {
                     Picker("", selection: model.binding(\.talkKey, "talk_key")) {
@@ -517,17 +535,22 @@ struct GeneralPane: View {
                     }
                     .labelsHidden()
                     .fixedSize()
-                    Button(model.recording ? "Press a key…" : "Record…") { toggleRecording() }.buttonStyle(SDSecondaryButton())
+                    Button(model.recording ? "Press a key…" : "Change") { toggleRecording() }.buttonStyle(SDSecondaryButton())
                 }
             }
             if !refused.isEmpty {
                 Text(refused).font(SD.Font.caption).foregroundStyle(SD.red).frame(maxWidth: .infinity, alignment: .trailing)
                     .padding(.horizontal, 14).padding(.bottom, 6)
+            } else if let note = model.talkNotes["talk_key"], !note.line.isEmpty {
+                TalkClashLine(note: note) { model.useFix("talk_key") }
+                    .padding(.horizontal, 14).padding(.bottom, 6)
             }
             SettingsRow(title: "Also hold", divider: true) {
                 VStack(alignment: .trailing, spacing: 4) {
                     menu(Choices.talkCombo, model.binding(\.talkCombo, "talk_combo"))
-                    if !model.talkComboNote.isEmpty {
+                    if let note = model.talkNotes["talk_combo"], !note.line.isEmpty {
+                        TalkClashLine(note: note) { model.useFix("talk_combo") }
+                    } else if !model.talkComboNote.isEmpty {
                         Text(model.talkComboNote).font(SD.Font.caption).foregroundStyle(SD.ink2)
                             .multilineTextAlignment(.trailing).frame(maxWidth: 280, alignment: .trailing)
                     }
@@ -562,27 +585,19 @@ struct GeneralPane: View {
         model.recording = true
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { e in
             MainActor.assumeIsolated {
-                if e.type == .keyDown && e.keyCode == 53 { stopRecording(); return }  // Esc cancels
-                var value: String?
-                if e.type == .flagsChanged {
-                    if [61, 63].contains(Int(e.keyCode)) { value = e.keyCode == 61 ? "right_option" : "fn" }
-                } else {
-                    let flags = e.modifierFlags.intersection([.shift, .control, .option, .command])
-                    if let why = TalkKeyRule.refusal(keyCode: Int(e.keyCode), flags: flags, typed: e.charactersIgnoringModifiers ?? "") {
-                        refused = why
-                        stopRecording()
-                        return
-                    }
-                    let mods = flags.rawValue
-                    value = Int(e.keyCode) == 96 && mods == 0 ? "f5" : "key:\(e.keyCode)" + (mods != 0 ? ":\(mods)" : "")
-                }
-                if let value {
+                switch TalkKeyRecording.result(e) {
+                case .wait: return
+                case .cancel: stopRecording()
+                case .refused(let why):
+                    refused = why
+                    stopRecording()
+                case .value(let value):
                     model.talkKey = value
                     model.change("talk_key", value)
                     stopRecording()
                 }
             }
-            return nil
+            return nil  // swallowed: recording a key must not type it into the window
         }
     }
 
@@ -593,24 +608,125 @@ struct GeneralPane: View {
     }
 }
 
+/// Who else answers to one talk key, from `spacedive.settings get --json` › "talk" (spacedive/voice/hotkey.py talk_notes).
+struct TalkNote: Equatable {
+    var label: String
+    var line: String
+    var fixValue: String?
+    var fixLabel: String?
+
+    static let settings: Set<String> = ["talk_key", "talk_combo"]
+
+    static func all(_ any: Any?) -> [String: TalkNote] {
+        var out: [String: TalkNote] = [:]
+        for (name, raw) in any as? [String: Any] ?? [:] {
+            guard let d = raw as? [String: Any] else { continue }
+            let fix = d["fix"] as? [String: Any]
+            out[name] = TalkNote(label: d["label"] as? String ?? "", line: d["line"] as? String ?? "",
+                                 fixValue: fix?["value"] as? String, fixLabel: fix?["label"] as? String)
+        }
+        return out
+    }
+}
+
+/// One plain line under a clashing talk key, and the one-click switch to a free key.
+struct TalkClashLine: View {
+    let note: TalkNote
+    var light = true
+    let fix: () -> Void
+
+    var body: some View {
+        VStack(alignment: light ? .trailing : .leading, spacing: 4) {
+            Text(note.line).font(SD.Font.caption).foregroundStyle(light ? SD.ink2 : Color.white.opacity(0.62))
+                .multilineTextAlignment(light ? .trailing : .leading).fixedSize(horizontal: false, vertical: true)
+            if let label = note.fixLabel {
+                Button(note.fixValue == "off" ? "Turn it off" : "Use \(label)", action: fix)
+                    .buttonStyle(.link).font(SD.Font.caption)
+            }
+        }
+        .frame(maxWidth: light ? .infinity : nil, alignment: light ? .trailing : .leading)
+    }
+}
+
+/// Recording a talk key: any key with ⌃, ⌥ or ⌘, an F key, the key left of 1, or a modifier held on its own
+/// (right ⌥, right ⌘, right ⌃, fn). Esc cancels. Shared by Settings and onboarding.
+enum TalkKeyRecording {
+    enum Result: Equatable { case wait, cancel, refused(String), value(String) }
+    /// Modifier keys that can be held on their own, and the setting each saves.
+    static let heldKeys: [Int: String] = [61: "right_option", 63: "fn", 54: "key:54", 62: "key:62"]
+
+    static func result(_ e: NSEvent) -> Result {
+        if e.type == .flagsChanged {
+            let code = Int(e.keyCode)
+            // Only the key going down counts (its flag is set); left ⌘/⌃/⌥/⇧ wait for the rest of the chord.
+            guard let value = heldKeys[code], isDown(code, e.modifierFlags) else { return .wait }
+            return .value(value)
+        }
+        guard e.type == .keyDown else { return .wait }
+        if e.keyCode == 53 && e.modifierFlags.intersection([.shift, .control, .option, .command]).isEmpty { return .cancel }
+        return result(keyCode: Int(e.keyCode), flags: e.modifierFlags.intersection([.shift, .control, .option, .command]),
+                      typed: e.charactersIgnoringModifiers ?? "")
+    }
+
+    static func result(keyCode: Int, flags: NSEvent.ModifierFlags, typed: String) -> Result {
+        if let why = TalkKeyRule.refusal(keyCode: keyCode, flags: flags, typed: typed) { return .refused(why) }
+        let mods = flags.rawValue
+        return .value(keyCode == 96 && mods == 0 ? "f5" : "key:\(keyCode)" + (mods != 0 ? ":\(mods)" : ""))
+    }
+
+    static func isDown(_ code: Int, _ flags: NSEvent.ModifierFlags) -> Bool {
+        switch code {
+        case 61: return flags.contains(.option)
+        case 54: return flags.contains(.command)
+        case 62: return flags.contains(.control)
+        case 63: return flags.contains(.function)
+        default: return false
+        }
+    }
+}
+
 /// Keys that make a poor talk key: holding them would type, or they belong to macOS and every app.
 enum TalkKeyRule {
-    /// ⌘ shortcuts every Mac app answers to (quit, close, hide, minimise, switch apps, Spotlight, undo, copy…).
-    static let systemCommandKeys: Set<Int> = [12, 13, 4, 46, 48, 49, 6, 8, 9, 7, 0, 1, 35, 3, 45, 31, 17]
+    /// F1–F20 (key codes on Apple keyboards): fine on their own.
+    static let functionKeys: Set<Int> = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106,
+                                         64, 79, 80, 90]
+    /// The key left of 1 (§ on ISO, ` on ANSI; ISO boards also send 50): our own talk key, fine on its own.
+    static let sectionKeys: Set<Int> = [10, 50]
+    static let escape = 53
+
+    /// Shortcuts macOS (or every app) already answers to, US key codes: holding one would also do this.
+    static let taken: [(key: Int, mods: NSEvent.ModifierFlags, what: String)] = [
+        (49, [.command], "opens Spotlight"), (49, [.option, .command], "searches in Finder"),
+        (49, [.control, .command], "opens Emoji & Symbols"), (49, [.shift, .command], "opens the text field"),
+        (48, [.command], "switches apps"), (48, [.shift, .command], "switches apps"), (50, [.command], "switches windows"),
+        (12, [.command], "quits the app"), (12, [.shift, .command], "logs out"), (12, [.control, .command], "locks the screen"),
+        (53, [.option, .command], "opens Force Quit"), (13, [.command], "closes the window"), (4, [.command], "hides the app"),
+        (4, [.option, .command], "hides the other apps"), (46, [.command], "minimises the window"),
+        (43, [.command], "opens the app's settings"), (3, [.control, .command], "turns on full screen"),
+        (8, [.command], "copies"), (9, [.command], "pastes"), (7, [.command], "cuts"), (6, [.command], "undoes"),
+        (6, [.shift, .command], "redoes"), (0, [.command], "selects all"), (1, [.command], "saves"), (35, [.command], "prints"),
+        (45, [.command], "makes a new window"), (31, [.command], "opens a file"), (3, [.command], "finds"),
+        (17, [.command], "opens a new tab"), (20, [.shift, .command], "takes a screenshot"),
+        (21, [.shift, .command], "takes a screenshot"), (23, [.shift, .command], "opens the screenshot tools"),
+        (20, [.control, .shift, .command], "copies a screenshot"), (21, [.control, .shift, .command], "copies a screenshot"),
+        (44, [.shift, .command], "opens Help"), (126, [.control], "opens Mission Control"),
+        (125, [.control], "shows the app's windows"), (123, [.control], "switches Spaces"), (124, [.control], "switches Spaces"),
+    ]
 
     static func refusal(keyCode: Int, flags: NSEvent.ModifierFlags, typed: String) -> String? {
+        if keyCode == escape { return "Esc stays the stop key. Pick another." }
         let plain = flags.subtracting(.shift).isEmpty
-        if plain, let c = typed.unicodeScalars.first, CharacterSet.alphanumerics.union(.punctuationCharacters).contains(c),
-           keyCode != 10 {  // § (key 10) is a fine talk key on its own
-            return "\(typed.uppercased()) types a character. Pick a key with ⌃, ⌥ or ⌘, or an F key."
+        if plain && !sectionKeys.contains(keyCode) && !functionKeys.contains(keyCode) {
+            if [36, 48, 49, 51, 76, 117].contains(keyCode) {
+                return "Return, Tab, Space and Delete are needed for typing. Add ⌃ or ⌥."
+            }
+            let name = typed.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            return (name.isEmpty || name.unicodeScalars.contains { $0.value >= 0xF700 } ? "That key" : name)
+                + " is needed on its own. Pick a key with ⌃, ⌥ or ⌘, or an F key."
         }
-        if plain && [36, 48, 49, 51, 76, 117].contains(keyCode) {
-            return "Return, Tab, Space and Delete are needed for typing. Add ⌃ or ⌥."
+        if let hit = taken.first(where: { $0.key == keyCode && $0.mods == flags }) {
+            return "That shortcut \(hit.what) on every Mac. Pick another."
         }
-        if flags == .command && systemCommandKeys.contains(keyCode) {
-            return "⌘\(typed.uppercased()) belongs to macOS and every app. Pick another."
-        }
-        if flags == [.command, .shift] && keyCode == 49 { return "⇧⌘Space already opens the text field." }
         return nil
     }
 }
@@ -715,6 +831,12 @@ struct KeyRow: View {
             case .invalid:
                 Image(systemName: "xmark.circle.fill").foregroundStyle(SD.red)
                 Text("\(name) refused it")
+            case .noCredits:
+                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(SD.red)
+                Text("No credits left. Add some on openrouter.ai")
+            case .keyLimit:
+                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(SD.red)
+                Text("This key reached its spending limit")
             case .unreachable:
                 Text("Could not check it now")
             case .failed(let msg):
@@ -731,11 +853,11 @@ struct KeyRow: View {
 struct PermissionsPane: View {
     @ObservedObject var model: SettingsModel
     private let why: [String: String] = ["accessibility": "Click and type for you", "input_monitoring": "Hear the talk key",
-                                         "microphone": "Hear you", "speech": "Turn speech into text",
+                                         "microphone": "Hear you", "speech": "Your words live while you hold the key",
                                          "screen_recording": "See canvases, games, timelines and grids"]
 
     var body: some View {
-        SettingsGroup(footer: "macOS gives these to Spacedive.app. Microphone and Speech are asked the first time you talk.") {
+        SettingsGroup(footer: "macOS gives these to Spacedive.app. Microphone is asked the first time you talk.") {
             if model.permissions.isEmpty {
                 SettingsRow(title: model.checkingPermissions ? "Asking Spacedive…" : "Not checked yet") {
                     if model.checkingPermissions { ProgressView().controlSize(.small) }
@@ -749,6 +871,8 @@ struct PermissionsPane: View {
                             Text("On").font(SD.Font.callout).foregroundStyle(SD.ink2)
                         } else if p.status == "later" {
                             Text("Asked on first use").font(SD.Font.callout).foregroundStyle(SD.ink2)
+                        } else if p.id == "speech" && !p.detail.hasPrefix("denied") {
+                            Text("Optional").font(SD.Font.callout).foregroundStyle(SD.ink2)
                         } else if let url = Choices.panes[p.id].flatMap(URL.init(string:)) {
                             Button("Open settings") { NSWorkspace.shared.open(url) }.buttonStyle(SDSmallButton())
                         }

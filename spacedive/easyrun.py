@@ -13,7 +13,7 @@ import tomllib
 from pathlib import Path
 from typing import Callable
 
-NEEDED = ("accessibility", "input_monitoring", "microphone", "speech")
+NEEDED = ("accessibility", "input_monitoring", "microphone")  # Speech Recognition is optional live text: never "needed"
 
 
 def version(code: Path | None = None) -> str:

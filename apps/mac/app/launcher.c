@@ -108,8 +108,7 @@ int main(int argc, char **argv) {
     args[n++] = argv[0];
     args[n++] = entry;
     if (argc <= 1 || (argc > 1 && strncmp(argv[1], "-psn", 4) == 0)) {
-        args[n++] = "--shortcut";
-        args[n++] = "--quiet";
+        args[n++] = "--shortcut";  /* replies are spoken or not by the Voice setting, never forced quiet here */
     } else {
         for (int i = 1; i < argc && n < 62; i++) args[n++] = argv[i];
     }

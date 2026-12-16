@@ -168,6 +168,9 @@ def test_a_missing_element_drops_the_plan(agent, monkeypatch):
                                                          "probabilities": {"DONE": 0.9}, "latency_ms": 5, "usage": {},
                                                          "selected_text": None, "batch": []})
     tick(agent)
+    # The planned press changed nothing on this fake screen, so the first DONE looks again (spacedive/act/effect.py).
+    assert agent.state["status"] == "ready"
+    tick(agent)
     assert agent.state["plan_stops"] == ["element gone"] and agent.state["status"] == "done"
 
 

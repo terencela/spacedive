@@ -55,6 +55,33 @@ def stale_sources(exe: Path, src: Path) -> list[str]:
         return []
 
 
+_MD_LINK = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
+_MD_MARKS = re.compile(r"(\*\*|__|\*|`+|~~)")
+_MD_LINE = re.compile(r"^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+(?=\S))", re.M)
+
+
+def plain(text: str) -> str:
+    """Markdown read aloud as plain words: **bold**, `code`, # headings, > quotes, list marks and [links](url) lose
+    their marks (the link keeps its words). Lines join with spaces."""
+    t = (text or "").replace("```", " ")
+    t = _MD_LINK.sub(r"\1", t)
+    t = _MD_LINE.sub("", t)
+    t = re.sub(r"(?<!\w)_(\S[^_]*?\S|\S)_(?!\w)", r"\1", t)  # _italic_, never snake_case
+    t = _MD_MARKS.sub("", t)
+    return " ".join(t.split())
+
+
+def clip_words(text: str, limit: int) -> str:
+    """At most `limit` characters, cut after a whole word with "…" when it is longer."""
+    if len(text) <= limit:
+        return text
+    cut = text[: limit - 1]
+    space = cut.rfind(" ")
+    if space >= limit // 2:
+        cut = cut[:space]
+    return cut.rstrip(" ,;:.-–—") + "…"
+
+
 def caption_secs(text: str) -> float:
     """About 2.6 words a second (speaking pace), at least 2.5 s, at most 15 s."""
     return max(2.5, min(15.0, 1.0 + len(text.split()) / 2.6))
@@ -158,28 +185,38 @@ class Buddy:
         Returns {"id", "status", "seconds"}; status is landed, skipped (buddy busy with its welcome, did not fly),
         timeout (no ack in time), legacy (old buddy without acks: fixed AUTODO_ACT_FLY_S wait) or off (not shown).
         """
-        if timeout is None:
-            timeout = float(os.environ.get("AUTODO_LAND_TIMEOUT_S", LAND_TIMEOUT_S))
+        return self.land(self.take_off(x, y, label, rect=rect), timeout)
+
+    def take_off(self, x: float, y: float, label: str = "", rect: dict | None = None) -> dict:
+        """Start a flight and return at once: the handle for `land`. Nothing is clicked by flying."""
         self._seq += 1
         pid = f"f{os.getpid()}-{self._seq}"
         done = threading.Event()
         self._landed[pid] = done
-        t0 = time.monotonic()
+        sent = self.point(x, y, label, pid=pid, rect=rect)
+        return {"id": pid, "done": done, "sent": sent, "t0": time.monotonic(), "at": (round(x), round(y))}
+
+    def land(self, flight: dict, timeout: float | None = None) -> dict:
+        """Wait until the flight `take_off` started has landed (or `timeout`); `last_flight` says how it ended."""
+        if timeout is None:
+            timeout = float(os.environ.get("AUTODO_LAND_TIMEOUT_S", LAND_TIMEOUT_S))
+        pid, done = flight["id"], flight["done"]
         try:
-            if not self.point(x, y, label, pid=pid, rect=rect):
+            if not flight["sent"]:
                 status = "off"
             elif not (self._hello.wait(HELLO_WAIT_S) and "landed" in self.caps):
                 self._warn_old()
-                time.sleep(float(os.environ.get("AUTODO_ACT_FLY_S", "0.45")))
+                left = float(os.environ.get("AUTODO_ACT_FLY_S", "0.45")) - (time.monotonic() - flight["t0"])
+                time.sleep(max(0.0, left))
                 status = "legacy"
-            elif done.wait(timeout):
+            elif done.is_set() or done.wait(max(0.0, timeout - (time.monotonic() - flight["t0"]))):
                 status = "skipped" if pid in self._skipped else "landed"
             else:
                 status = "timeout"
         finally:
             self._landed.pop(pid, None)
             self._skipped.discard(pid)
-        self.last_flight = {"id": pid, "status": status, "seconds": round(time.monotonic() - t0, 3)}
+        self.last_flight = {"id": pid, "status": status, "seconds": round(time.monotonic() - flight["t0"], 3)}
         return self.last_flight
 
     _warned_old = False
@@ -208,7 +245,10 @@ class Buddy:
         """Caption above the Dock; stays about as long as it takes to read (or say) it."""
         if os.environ.get("AUTODO_CAPTIONS", "1") == "0":
             return False
-        return self.send(cmd="caption", text=text[:240], secs=secs if secs is not None else caption_secs(text))
+        shown = clip_words(plain(text), 240)  # never cut mid-word, never raw ** or # on screen
+        if not shown:
+            return False
+        return self.send(cmd="caption", text=shown, secs=secs if secs is not None else caption_secs(shown))
 
     def clear_marks(self) -> bool:
         return self.send(cmd="marks_clear")
@@ -320,9 +360,18 @@ class Buddy:
 
     def finish(self, reply: str, failed: bool = False) -> bool:
         """End of a command: a check mark (the answer itself shows as the caption), a short error, or just away.
-        Right after you took over, the companion stays paused (amber) instead of claiming done."""
-        self.feed.task_end("stopped" if self.recently_paused() else status_for(reply, failed), reply)
-        if not reply or reply == "__stop__" or reply.startswith(("ignored:", "[dry]")) or self.recently_paused():
+        Right after you took over, the companion stays paused (amber) instead of claiming done. A stopped command
+        shows the same quiet pause with "Stopped" in the user's language, never the done burst."""
+        took_over = self.recently_paused()
+        status = "stopped" if took_over else status_for(reply, failed)
+        self.feed.task_end(status, reply)
+        if status == "stopped" and not took_over:
+            from spacedive.lang import t
+
+            gone = self.dismiss()  # the bar goes; the paused look lingers on its own and then rests
+            self.companion("paused", t("Gestoppt", "Stopped"))
+            return gone
+        if not reply or reply == "__stop__" or reply.startswith(("ignored:", "[dry]")) or took_over:
             return self.dismiss()
         return self.error(reply) if failed else self.done()
 
@@ -401,10 +450,16 @@ class Buddy:
             return
         self.last_circle.update(points=int(ev.get("points") or 0), length=int(ev.get("length") or 0), at=time.monotonic())
 
+    def task_running(self) -> bool:
+        """A command's working bar is up (begin … finish): only its finish takes it down."""
+        return self.phase == "working" and self.feed.id is not None
+
     def state(self, pill_state: str, text: str = "") -> bool:
         """The pill's state (voice/overlay.py) drives the buddy cursor and the bubble."""
-        self._bubble(pill_state, text)
         s = STATE.get(pill_state, "idle")
+        if pill_state == "idle" and self.task_running():
+            return False  # an unrelated hide (a question answered, a pill timing out) mid-task: the bar stays
+        self._bubble(pill_state, text)
         if s == "idle":  # the buddy leaves; its "hide" also takes rings and arrows along (main.swift)
             return self.send(cmd="state", state=s) and self.send(cmd="hide")
         return self.send(cmd="show") and self.send(cmd="state", state=s)
@@ -419,7 +474,10 @@ class Buddy:
                 self.partial(text)
             elif self.phase in ("pending", "hidden"):  # the final transcript, or a question to approve
                 self._heard = text or self._heard
-                self.working(doing(self._heard) if self.phase == "pending" else text, task=self.phase != "pending")
+                # Only a running command holds the bar until its finish; a question outside one (a routine, a
+                # helper) shows like a released sentence and leaves with the next idle.
+                self.working(doing(self._heard) if self.phase == "pending" else text,
+                             task=self.phase != "pending" and self.feed.id is not None)
         elif pill_state == "thinking":
             if self.phase == "listening":
                 self.listen_end()
@@ -437,8 +495,28 @@ class Buddy:
         elif pill_state == "idle":
             if self.phase == "listening":
                 self.listen_end()
-            elif self.phase == "pending":
-                self.dismiss()
+            elif self.phase == "pending" or (self.phase == "working" and self.feed.id is None):
+                self.dismiss()  # nothing runs: the bar never stays up on its own
+
+    def fly_ahead(self, action: dict, verb: str = "") -> None:
+        """Start flying to the control the next step will use while the safety check decides on it: feedback only.
+        Nothing is pressed by flying; the step still waits for its yes. `fly_before_act` for the same control then
+        waits only for what is left of this flight, so a step that is asked about shows where it would act, and one
+        that is allowed at once lands no later than before."""
+        r = action.get("rect")
+        if not r or not self.available:
+            return
+        from spacedive.lang import t
+
+        x, y = r["x"] + r["w"] / 2, r["y"] + r["h"] / 2
+        flight = self.take_off(x, y, f"{verb or t('Klick', 'Click')}: {str(action.get('label') or '')[:40]}", rect=r)
+        self._ahead = flight
+
+    def call_off(self) -> None:
+        """The step was not allowed: forget the flight started ahead (the pointer stays where it landed)."""
+        flight, self._ahead = getattr(self, "_ahead", None), None
+        if flight is not None:
+            self._landed.pop(flight["id"], None)
 
     def fly_before_act(self, action: dict, verb: str = "") -> None:
         """Fly to the control Spacedive is about to use, so you see what it does; the click follows on arrival."""
@@ -449,8 +527,22 @@ class Buddy:
 
         verb = verb or t("Klick", "Click")
         x, y = r["x"] + r["w"] / 2, r["y"] + r["h"] / 2
+        ahead, self._ahead = getattr(self, "_ahead", None), None
+        if ahead is not None and ahead["at"] == (round(x), round(y)):
+            self.land(ahead)  # already on its way since the safety check started: wait only for the rest
+            return
         # The flight takes 0.6–1.4 s; the click waits for the buddy's "landed" (timeout AUTODO_LAND_TIMEOUT_S).
         self.fly_and_wait(x, y, f"{verb}: {str(action.get('label') or '')[:40]}", rect=r)
+
+    def input(self, on: bool) -> bool:
+        """Our own click is going out ({"cmd":"input","on":…}): the buddy's pill and notch bar let clicks through, so a
+        click under them reaches the app. Only to a buddy that already runs (never starts one); never raises."""
+        try:
+            if self.proc is None or self.proc.poll() is not None:
+                return False
+            return self.send(cmd="input", on=bool(on))
+        except Exception:  # noqa: BLE001  (input must go out even when the buddy is gone)
+            return False
 
     def close(self) -> None:
         with self._lock:
@@ -492,8 +584,8 @@ def _ing(verb: str) -> str:
 
 
 def doing(utterance: str) -> str:
-    """The working bar's line: "open gmail" → "Opening gmail", "can you move the crit to tomorrow?" →
-    "Moving the crit to tomorrow". Other languages and non-verbs stay as said (first letter upper)."""
+    """The working bar's line: "open gmail" → "Opening gmail", "could you push the review to friday?" →
+    "Pushing the review to friday". Other languages and non-verbs stay as said (first letter upper)."""
     t = _FILLER.sub("", (utterance or "").strip()).strip().rstrip("?.!").strip()
     if not t:
         return ""
@@ -521,6 +613,12 @@ def get() -> Buddy:
         _BUDDY.handlers.append(_on_event)
         atexit.register(_BUDDY.close)
     return _BUDDY
+
+
+def synthetic_input(on: bool) -> bool:
+    """spacedive/act/synth.py calls this around each of our own clicks. No buddy yet: nothing to do (none is started)."""
+    b = _BUDDY
+    return b.input(on) if b is not None else False
 
 
 def _buddy_env() -> dict[str, str]:
@@ -572,6 +670,10 @@ def _on_event(ev: dict) -> None:
         m = set_mode(str(ev.get("mode") or ""))
         if m:
             print(f"  · mode: {m}", flush=True)
+    elif kind == "report":  # the menu's Report a Problem: a zip in ~/Downloads, shown in Finder, never uploaded
+        from spacedive import trail
+
+        notice(trail.report_and_show())
     elif kind == "quit":
         from spacedive import control
 
@@ -586,3 +688,24 @@ def _on_event(ev: dict) -> None:
 
             print("  · Input Monitoring is on: restarting once", flush=True)
             threading.Thread(target=control.quit_now, daemon=True, name="permission-restart").start()
+    elif kind == "model_changed":
+        # Onboarding saved a key or chose a model: the engine read its model at start, so it restarts once to use it.
+        from spacedive import setup
+
+        if setup.on_model_changed() == "relaunch":
+            from spacedive import control
+
+            print("  · new model chosen: restarting once", flush=True)
+            threading.Thread(target=control.quit_now, daemon=True, name="model-restart").start()
+
+
+def notice(text: str) -> bool:
+    """A short confirmation ("Saved Spacedive-log-2026-12-15.csv in Downloads"). A buddy without the notice toast
+    shows it as a caption."""
+    b = get()
+    sent = b.send(cmd="notice", text=text[:200])
+    if "notice" not in b.caps:
+        return b.caption(text)
+    return sent
+
+

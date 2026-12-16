@@ -16,6 +16,7 @@ decision stays as small as before.
 """
 from __future__ import annotations
 from spacedive.act.synth import post as synth_post  # tagged, held keys/buttons tracked (spacedive/act/synth.py)
+from spacedive.act.synth import mouse_event  # explicit modifier flags, one shared source
 
 import re
 import time
@@ -192,11 +193,10 @@ class QuartzSink:
                  "down": Quartz.kCGEventRightMouseDown if right else Quartz.kCGEventLeftMouseDown,
                  "up": Quartz.kCGEventRightMouseUp if right else Quartz.kCGEventLeftMouseUp}
         btn = Quartz.kCGMouseButtonRight if right else Quartz.kCGMouseButtonLeft
-        ev = Quartz.CGEventCreateMouseEvent(None, types[kind], (x, y), btn)
+        # Flags always explicit: Command only for a ⌘-click, else none (a held Control would make it a right-click).
+        ev = mouse_event(types[kind], (x, y), btn, Quartz.kCGEventFlagMaskCommand if cmd else 0, Q=Quartz)
         if kind != "move":
             Quartz.CGEventSetIntegerValueField(ev, Quartz.kCGMouseEventClickState, count)
-        if cmd:
-            Quartz.CGEventSetFlags(ev, Quartz.kCGEventFlagMaskCommand)
         synth_post(ev, Q=Quartz)
 
 
@@ -220,6 +220,9 @@ def _mark(x: float, y: float) -> None:
 def gesture(op: str, x: float, y: float, *, sink: Any = None, sleep: Callable[[float], None] = time.sleep,
             hover_s: float = 0.45) -> None:
     """Do `op` (CLICK_AT, DOUBLE_CLICK, RIGHT_CLICK, HOVER) at (x, y) with real events."""
+    from spacedive.act import mouse as _mouse
+
+    _mouse.check_point(x, y)  # NaN / infinity never reach an event
     if sink is None:
         from spacedive.act import mouse
 

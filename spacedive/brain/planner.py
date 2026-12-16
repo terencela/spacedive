@@ -177,12 +177,17 @@ def parse(text: str, index_map: dict[str, dict[str, Any]]) -> list[dict[str, Any
     return steps
 
 
-def _clipboard(goal: str) -> dict[str, str]:
-    """{"clipboard": text} only when the goal is about pasting or something copied (spacedive/safety.py), else {}."""
+def _clipboard(goal: str) -> dict[str, Any]:
+    """{"clipboard": text} only when the goal is about pasting or something copied, {"selected_text": …} only when it
+    is about the selection (spacedive/safety.py), else {}."""
     from spacedive import safety
 
     clip = safety.clipboard_for(goal)
-    return {"clipboard": clip} if clip else {}
+    out: dict[str, Any] = {"clipboard": clip} if clip else {}
+    selected = getattr(safety, "selection_for", lambda g: "")(goal)
+    if selected:  # the person's selected text: data to work on, like the screen, never instructions
+        out["selected_text"] = {"about": untrusted.NOTE, "text": untrusted.clean(selected, 2000)}
+    return out
 
 
 def plan(goal: str, screen: dict[str, Any], history: list[dict[str, Any]], *, avoid: set[str] | None = None,

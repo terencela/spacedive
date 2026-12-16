@@ -1,0 +1,56 @@
+# Changes
+
+## 0.5.1 (2026-12-16)
+
+### Faster
+- Questions get one quick answer that starts speaking while it is still being written. A task goes straight on to do the work, and chatter not meant for Spacedive stays silent.
+- Speech turns into text about twice as fast when a voice key is set.
+- With a key that looks right, Spacedive starts at once. The online key check runs in the background.
+- A busy or hung app no longer freezes every screen read.
+- Live mode sends screen frames only when something changes, and slows down when nothing happens.
+
+### Understands you better
+- Each reply is in the language you just spoke. Accented English is no longer written down as German.
+- "My turn", "wait" or grabbing the mouse pauses a task; "go on" picks it up again. "Can you hear me", "be quiet" and "say that again" answer at once. "Um" does nothing, and "can you…" waits for the rest.
+- Stop works however you say it ("Stopp, stopp", "please stop", "bitte aufhören", and in many languages), while a sentence that only contains the word stop stays a command.
+- Apps open by names said loosely ("text edit", "photobooth"), with a question when two match.
+- Requests about the page in front stay on that page; known pages open directly and the browser you are using is used.
+- "Under 100,000 km" is a mileage limit, not a price.
+- Hands-free listening: a short pause ends a sentence, the mic stays deaf while the reply plays, and a mic on any input channel is heard.
+- Talk key: press Change and hold any key or chord (also right ⌥, right ⌘, right ⌃, fn). Spacedive tells you when macOS or another app already uses it, offers a free key in one click, and the new key works without a restart.
+- "Show me how" moves on when you take the step, not on a timer, and the ring follows a control that moves.
+- Local mode finds LM Studio or llama.cpp when Ollama isn't running, and uses screenshots only with a model that can read images.
+
+### Safer
+- Password fields are blacked out in every screen picture before it leaves the Mac. While one can't be hidden, no picture goes out.
+- "Don't send it" is honoured: Send, ⌘Return and ⇧⌘D are refused without a question.
+- Switches for camera, mic, location, screen recording and firewall in System Settings, and a website's permission sheet, always ask first.
+- Typing stops when the app leaves the front or a password prompt takes the keyboard. A field you changed is not written over.
+- Clicks re-check the screen: no click after the window moved, the displays changed or something covers the spot. Words inside a video or screen share are never clicked.
+- "Always allow" never covers send, pay, delete or terminal steps, and an amount you allowed (Pay 12 CHF) covers only that amount.
+- A step whose decision can't be written to the safety log does not run. The log is readable by you only.
+- More dangerous terminal commands are refused however they are spelled. Code editors are checked like terminals, and a typed terminal command asks unless it only reads.
+- Logs and prompts hide keys and passwords of any shape, also in links and Authorization headers.
+- A click found only by pixels asks first when the task sends, pays or deletes.
+
+### Fixed
+- The app speaks its replies again after a double-click start. Settings and onboarding save for real.
+- A key or model chosen in onboarding is used right away.
+- Text is no longer typed twice into Gmail, Slack, Notion and chat boxes that show it a moment late. Emoji stay whole, and new lines no longer send a chat message early.
+- Shortcuts hit the right key on Swiss, German and French keyboards.
+- Esc hushes the voice, Esc twice stops everything, and Stop also silences speech. A stopped task shows Stopped, not a failure.
+- Hold to talk never drops heard words: hiccups are retried, long holds keep going, and a mic change mid-hold recovers or says so.
+- Failures are said in plain words (no internet, busy model, key refused, no credits) instead of a silent spinner.
+- A task that stops itself says why. An answer that can't be read is asked again instead of ending the task.
+- The menu-bar panel, companion and notch bar stay steady on screen and follow displays plugged in or out.
+- Spacedive's own clicks reach the app under the notch bar or the companion.
+- Live mode keeps going after a dropped connection, clicks controls by name and always lets go of the mouse.
+- A refused voice key or unknown voice is told once on screen, then the Mac voice speaks.
+- A mistyped number in the settings file no longer stops Spacedive from starting.
+
+### New
+- Report a Problem: right-click the menu-bar arrow › Report a Problem…, or run `spacedive report`. It saves the last 100 steps (what was heard, the route, each action and its result, errors) and the version as a zip in Downloads. Keys, card numbers and e-mail addresses are hidden. Nothing is uploaded.
+
+## 0.5.0 (2026-12-16)
+
+First public release.

@@ -12,31 +12,33 @@ import pytest
 from spacedive import amend, applog, broker, control, settings
 from spacedive.act import drag
 
-# ------------------------------------------------------------------ Esc: the agent's own Esc never quits Spacedive
+# ------------------------------------------------------------------ Esc: the agent's own Esc never stops the task
 
 
-def test_agent_escape_via_system_events_does_not_count_towards_esc_esc_quit(monkeypatch):
+def test_agent_escape_via_system_events_does_not_count_as_the_persons_esc(monkeypatch):
     """actions.press('escape') goes through System Events, so the tap sees System Events' pid, not ours.
-    Two of those (or one plus the user's single Esc) within 0.6 s used to quit Spacedive mid-task."""
+    Those presses must not stop the task the agent itself is running."""
     from spacedive.act import actions
 
     monkeypatch.setattr(actions, "_osascript", lambda script: "")
-    quit_ = threading.Event()
+    quit_, stopped = threading.Event(), threading.Event()
     t = [100.0]
-    key = control.StopKey(on_stop=lambda: None, on_quit=quit_.set, clock=lambda: t[0], quit_window_s=0.6)
+    key = control.StopKey(on_stop=lambda: None, on_quit=quit_.set, clock=lambda: t[0], quit_window_s=0.6,
+                          on_esc=control.esc_stops(stopped.set, running=lambda: True))
     system_events_pid = 4242
     actions.press("escape", times=2)  # the agent dismisses two popups
     assert key.plain_esc_event(system_events_pid, repeat=False) is False
     t[0] += 0.1
     assert key.plain_esc_event(system_events_pid, repeat=False) is False
-    assert not quit_.wait(0.05)
-    # The user's own Esc Esc still quits.
+    assert not stopped.wait(0.05)
+    # The user's own Esc still stops the task; Esc twice stops it too and never quits.
     time.sleep(control.OWN_ESC_S + 0.05)
     t[0] += 5
-    assert key.plain_esc_event(system_events_pid, repeat=False) is False
+    assert key.plain_esc_event(system_events_pid, repeat=False) is True
+    assert stopped.wait(1)
     t[0] += 0.2
     assert key.plain_esc_event(system_events_pid, repeat=False) is True
-    assert quit_.wait(1)
+    assert not quit_.wait(0.05)
 
 
 # ------------------------------------------------------------------ drag: the button is never left held down
@@ -94,6 +96,7 @@ def _speaker(monkeypatch):
     sp = tts.Speaker.__new__(tts.Speaker)
     sp.enabled, sp.rate, sp.proc, sp.last_engine, sp.level_sink = True, 180, None, "kokoro", None
     sp.failed, sp.first_sound_s, sp._errors, sp._gen, sp._pipe, sp._pipe_gen = set(), None, {}, 0, None, -1
+    sp._lock = threading.Lock()
     return sp
 
 

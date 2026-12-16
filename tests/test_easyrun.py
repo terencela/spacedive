@@ -474,13 +474,13 @@ class FakeMac:
 
         def ask_mic(p):
             self.log.append(("ask_mic",))
-            self.perms.update(microphone="granted", speech="granted")
+            self.perms.update(microphone="granted")  # only the microphone: Speech is never asked
             return dict(self.perms)
 
         return setup.Mac(ask_key=ask_key, notify=lambda m: self.log.append(("notify", m)), speak=lambda m, kind="fail": self.log.append(("speak", m)),
                          dialog=dialog, wait_dialog=wait_dialog, open_url=lambda u: self.log.append(("open", u)),
                          probe=lambda: dict(self.perms), has=lambda p: setup.granted(self.perms, p),
-                         request=lambda p: self.log.append(("request", p)), ask_mic_and_speech=ask_mic,
+                         request=lambda p: self.log.append(("request", p)), ask_mic=ask_mic,
                          relaunch=lambda: self.log.append(("relaunch",)) or self.can_relaunch, client=http,
                          keychain_write=lambda k: self.log.append(("keychain", k)) or True)
 
@@ -578,7 +578,7 @@ def test_missing_switches_get_a_button_for_the_exact_settings_page(app_home, mon
     fm = FakeMac(perms={"accessibility": False, "input_monitoring": False, "microphone": "not_asked", "speech": "not_asked"})
     assert setup.run(fm.mac(_or())) is False                 # restarts itself: a fresh process gets the talk key
     k = fm.kinds()
-    assert k.index("ask_mic") < k.index("dialog")            # macOS asks for microphone and speech first
+    assert k.index("ask_mic") < k.index("dialog")            # macOS asks for the microphone first (never Speech)
     dialogs = [e for e in fm.log if e[0] == "dialog"]
     assert dialogs[0][2] == ("Later", "Open Accessibility") and "Step 1 of 2" in dialogs[0][1] and "Then: Input Monitoring" in dialogs[0][1]
     assert dialogs[1][2] == ("Later", "Open Input Monitoring") and "talk key" in dialogs[1][1]
@@ -791,13 +791,14 @@ def test_try_runs_every_step_and_hung_steps_time_out(monkeypatch):
     rs = selftest.run(out=lines.append, steps={
         "key": lambda: R("key", "pass", 120, "sk-or-v1-…3c4d: ok"),
         "router": lambda: [R("router", "pass", 500, "a -> desktop")] * 3,
+        "command": lambda: R("command", "pass", 400, "open_app Safari"),
         "decision": lambda: R("click decision", "pass", 200, "TYPE_TEXT To:"),
         "voice": lambda: R("voice", "pass", 300, "rendered"),
         "elevenlabs": lambda: None,
         "mic": lambda: R("microphone", "later", 0, "not asked"),
     })
-    assert len(rs) == 7 and lines[0].startswith("Spacedive self test")
-    assert selftest.summary(rs, 2.0).strip() == "6 of 7 passed in 2.0 s. Start it: spacedive"
+    assert len(rs) == 8 and lines[0].startswith("Spacedive self test")
+    assert selftest.summary(rs, 2.0).strip() == "7 of 8 passed in 2.0 s. Start it: spacedive"
     rs[2] = R("router", "slow", 1200, "slow", "try again")
     assert "(1 slow: run it again)" in selftest.summary(rs, 2.0)
     rs[1] = R("router", "fail", 1500, "wrong", "try again")

@@ -282,14 +282,14 @@ def test_frame_cache_prime_get_invalidate_clear(monkeypatch):
     assert cache._frame is None
 
 
-def test_doctor_screen_recording_required_only_with_vision():
+def test_doctor_screen_recording_is_optional_with_a_note_about_vision():
     from spacedive import doctor
 
     perms = {"accessibility": True, "input_monitoring": True, "screen_recording": False, "microphone": "granted", "speech": "granted"}
     on = {c.id: c for c in doctor.evaluate(perms, "Spacedive", 26, vision=True)}["screen_recording"]
     off = {c.id: c for c in doctor.evaluate(perms, "Spacedive", 26, vision=False)}["screen_recording"]
-    assert on.required and on.status == "missing" and "Screen & System Audio Recording: turn on Spacedive" in on.fix
-    assert "SPACEDIVE_VISION=off" in on.fix
+    assert not on.required and on.status == "optional" and "Screen & System Audio Recording: turn on Spacedive" in on.fix
+    assert "blind to canvases" in on.detail
     assert not off.required and off.status == "optional"
 
 

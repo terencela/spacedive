@@ -2,8 +2,12 @@
 // the left (Welcome 39,000 m → Ready on the ground) with one blue→violet marker that springs down a stop per page;
 // the page itself sits on a navy→ink night sky, and only the last page shows the curve of the earth.
 // Pages: welcome, the permissions (live; Screen Recording optional; moves on by itself), the model (a key already in
-// the Keychain or a configured provider is used as is, with a Change link), what stays and what goes out, a talk-key
-// practice run that opens the Notes app (checked live from the transcript), ready → onboarded.
+// the Keychain or a configured provider is used as is, with a Change link; otherwise what already works on this Mac
+// comes first and is preselected: a ChatGPT plan Codex is signed in to, a saved key, a local model on disk, from
+// spacedive/accounts.py), what stays and what goes out, a talk-key practice run that opens the Notes app (checked live from
+// the transcript), ready → onboarded.
+// Every page change is saved (spacedive/setup.py save_progress), so a window closed half way opens again where it was.
+// The on-device speech model comes in while the window is open (SpeechFetch.swift), without holding any page.
 //
 // Permissions are read in this process (the buddy runs inside Spacedive.app's process tree, so macOS answers for
 // the app): AXIsProcessTrusted, CGPreflightListenEventAccess, CGPreflightScreenCaptureAccess and
@@ -83,6 +87,22 @@ protocol OnboardingBackend: AnyObject {
     /// `spacedive.settings get --json`: {"settings": {"provider": …}, "keys": {"openrouter": "9f3a", "gemini": "", …}}
     func snapshot() async -> [String: Any]
     func markOnboarded() async
+    /// `spacedive.accounts --json`: {"routes": [{"id","title","detail","ready","fix"}, …], "pick": "chatgpt"}
+    func accounts() async -> [String: Any]
+    /// The furthest page reached (`spacedive.setup progress PAGE`).
+    func saveProgress(_ page: String) async
+    /// Where Python runs, for the speech model fetch (nil: no fetch).
+    var pythonRoot: (python: String, root: String)? { get }
+    /// macOS's own request for one switch, made by the app's Python (`spacedive.setup request ID`), so Spacedive is listed.
+    func requestPermission(_ id: String) async
+}
+
+/// Backends that only stand in (snapshots, checks) find nothing, save nothing and fetch nothing.
+extension OnboardingBackend {
+    func accounts() async -> [String: Any] { [:] }
+    func saveProgress(_ page: String) async {}
+    var pythonRoot: (python: String, root: String)? { nil }
+    func requestPermission(_ id: String) async {}
 }
 
 extension PythonSettingsBackend: OnboardingBackend {
@@ -91,6 +111,10 @@ extension PythonSettingsBackend: OnboardingBackend {
     }
     func snapshot() async -> [String: Any] { await load() }
     func markOnboarded() async { _ = await command(["-m", "spacedive.settings", "onboarded"]) }
+    func accounts() async -> [String: Any] { await command(["-m", "spacedive.accounts", "--json"], timeout: 20) }
+    func saveProgress(_ page: String) async { _ = await command(["-m", "spacedive.setup", "progress", page], timeout: 10) }
+    var pythonRoot: (python: String, root: String)? { (python, root) }
+    func requestPermission(_ id: String) async { _ = await command(["-m", "spacedive.setup", "request", id], timeout: 70) }
 }
 
 // MARK: - Model
@@ -102,6 +126,12 @@ final class OnboardingModel: ObservableObject {
     enum Step: Int, CaseIterable, Identifiable {
         case welcome, permissions, model, privacy, talk, done
         var id: Int { rawValue }
+        /// The name saved as progress and sent as `page` (spacedive/setup.py PAGES).
+        var key: String { String(describing: self) }
+        init?(key: String) {
+            guard let s = Self.allCases.first(where: { $0.key == key }) else { return nil }
+            self = s
+        }
         /// The word on the rail.
         var title: String {
             switch self {
@@ -142,7 +172,19 @@ final class OnboardingModel: ObservableObject {
     @Published var keyEnding = ""
     @Published var keyNote: String?
     @Published var savingKey = false
+    /// A key was saved or a model chosen here: the running engine restarts once at the end to use it.
+    private var modelChanged = false
+    /// The model choice could not be written (the helper gave no "ok"): said under Continue, the page stays.
+    @Published var saveNote: String?
+    nonisolated static let saveFailed = "Could not save. See spacedive log"
     @Published var chatgpt: (ok: Bool, fix: String)?
+    /// The model choices in the order spacedive/accounts.py found them: what already works on this Mac first.
+    @Published var order: [String] = OnboardingModel.defaultOrder
+    /// Per choice: what spacedive/accounts.py found (the row's detail; ready = works now, nothing to set up).
+    @Published var found: [String: (detail: String, ready: Bool)] = [:]
+    /// The person picked a choice themselves: what is found later never moves the selection.
+    private var picked = false
+    let speech = SpeechFetch()
     @Published var existing: Existing?
     /// "Change" pressed on the existing model: the choice list is back.
     @Published var changingModel = false
@@ -153,6 +195,12 @@ final class OnboardingModel: ObservableObject {
     @Published var listening = false
     @Published var heard = ""
     @Published var practiceOK = false
+    /// Who else uses the talk keys, and the free key one click away (spacedive/voice/clashes.py via `spacedive.settings get`).
+    @Published var talkNotes: [String: TalkNote] = [:]
+    /// "Change" pressed: the next key or held modifier becomes the talk key.
+    @Published var recordingKey = false
+    @Published var keyRefused = ""
+    private var keyMonitor: Any?
 
     var backend: OnboardingBackend?
     var onFinish: () -> Void = {}
@@ -166,6 +214,8 @@ final class OnboardingModel: ObservableObject {
     var onGranted: (PermissionKind) -> Void = { k in emit(["event": "permission", "id": k.rawValue, "on": true]) }
     private var polled = false
 
+    nonisolated static let defaultOrder = ["openrouter", "chatgpt", "local"]
+
     func start() {
         poll()
         timer?.invalidate()
@@ -176,13 +226,121 @@ final class OnboardingModel: ObservableObject {
             guard let self, let b = self.backend else { return }
             self.adopt(await b.snapshot())
         }
+        Task { [weak self] in
+            guard let self, let b = self.backend else { return }
+            self.adoptAccounts(await b.accounts())
+        }
+        if let pr = backend?.pythonRoot { speech.start(python: pr.python, root: pr.root) }
+    }
+
+    /// What spacedive/accounts.py found: the choices in its order (Demo stays last on the page), the ChatGPT row's state
+    /// from the same check (no second probe), and its pick preselected unless the person already chose.
+    func adoptAccounts(_ json: [String: Any]) {
+        let routes = json["routes"] as? [[String: Any]] ?? []
+        guard !routes.isEmpty else { return }
+        var seen: [String] = [], facts: [String: (detail: String, ready: Bool)] = [:]
+        for r in routes {
+            guard let id = r["id"] as? String, Self.defaultOrder.contains(id) else { continue }
+            seen.append(id)
+            facts[id] = (r["detail"] as? String ?? "", r["ready"] as? Bool ?? false)
+            if id == "chatgpt" {
+                let ok = r["ready"] as? Bool ?? false
+                chatgpt = (ok, ok ? "" : Self.sentence(r["detail"] as? String, r["fix"] as? String))
+            }
+        }
+        order = Self.merged(seen)
+        found = facts
+        if !picked && !keepsExisting, let p = json["pick"] as? String, order.contains(p) { brain = p }
+    }
+
+    /// The found order, then any choice it left out in the page's own order.
+    nonisolated static func merged(_ seen: [String]) -> [String] {
+        var out: [String] = []
+        for id in seen + defaultOrder where !out.contains(id) && defaultOrder.contains(id) { out.append(id) }
+        return out
+    }
+
+    /// "What is true. What to do." from a row's detail and fix (spacedive/brain/providers.SIGN_IN_WORDS).
+    nonisolated static func sentence(_ detail: String?, _ fix: String?) -> String {
+        let parts = [detail, fix].compactMap { $0?.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        return parts.isEmpty ? "Spacedive couldn't check Codex just now. Settings › Model checks it again." : parts.joined(separator: ". ")
     }
 
     /// Reads what is already set up (keys by their last four, the provider setting) into the model page.
     func adopt(_ snap: [String: Any]) {
+        takeTalk(snap["talk"])
         keyEnding = (snap["keys"] as? [String: String])?["openrouter"] ?? ""
         existing = Self.existingModel(snap)
         if let e = existing, ["openrouter", "chatgpt"].contains(e.id) { brain = e.id }
+    }
+
+    /// The talk keys as the snapshot names them: the labels in the headings follow a key changed here.
+    func takeTalk(_ any: Any?) {
+        let notes = TalkNote.all(any)
+        guard !notes.isEmpty else { return }
+        talkNotes = notes
+        if let k = notes["talk_key"]?.label, !k.isEmpty { talkKey = k }
+        talkCombo = notes["talk_combo"]?.label ?? ""
+    }
+
+    /// Save a talk key setting; the running engine listens on it within a second (no restart).
+    func setTalk(_ name: String, _ value: String) {
+        guard let backend else { return }
+        Task {
+            _ = await backend.set(name, value)
+            takeTalk(await backend.snapshot()["talk"])
+        }
+    }
+
+    func setTalkKey(_ value: String, chordOff: Bool) {
+        guard let backend else { return }
+        Task {
+            _ = await backend.set("talk_key", value)
+            if chordOff { _ = await backend.set("talk_combo", "off") }
+            takeTalk(await backend.snapshot()["talk"])
+        }
+    }
+
+    func startRecordingKey() {
+        if recordingKey { stopRecordingKey(); return }
+        keyRefused = ""
+        recordingKey = true
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] e in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                switch TalkKeyRecording.result(e) {
+                case .wait: return
+                case .cancel: self.stopRecordingKey()
+                case .refused(let why):
+                    self.keyRefused = why
+                    self.stopRecordingKey()
+                case .value(let v):
+                    self.stopRecordingKey()
+                    // The page shows one key: the recorded one replaces it, so the chord (⌃Space) steps aside.
+                    self.setTalkKey(v, chordOff: !self.talkCombo.isEmpty)
+                }
+            }
+            return nil
+        }
+    }
+
+    func stopRecordingKey() {
+        if let m = keyMonitor { NSEvent.removeMonitor(m) }
+        keyMonitor = nil
+        recordingKey = false
+    }
+
+    /// The talk key the practice shows: the clash line of the key in the heading.
+    var shownNote: (setting: String, note: TalkNote)? {
+        for name in talkCombo.isEmpty ? ["talk_key"] : ["talk_combo", "talk_key"] {
+            if let n = talkNotes[name], !n.line.isEmpty { return (name, n) }
+        }
+        return nil
+    }
+
+    func useFix(_ setting: String) {
+        guard let v = talkNotes[setting]?.fixValue else { return }
+        setTalk(setting, v)
     }
 
     /// The model Spacedive would use right now without asking, or nil when it still needs one.
@@ -203,20 +361,27 @@ final class OnboardingModel: ObservableObject {
         return nil
     }
 
+    /// "Turn on": macOS is asked first (through the app's Python, so Spacedive appears in the Privacy list), then the
+    /// pane opens. Without a backend: the pane only.
+    func turnOn(_ k: PermissionKind) {
+        guard let backend else { PermissionProbe.openPane(k); return }
+        Task {
+            await backend.requestPermission(k.rawValue)
+            PermissionProbe.openPane(k)
+        }
+    }
+
     func stop() {
         timer?.invalidate()
         timer = nil
         polled = false
+        speech.stop()
     }
 
-    /// Opens on a named page ("permissions" after setup found a switch off, or after its own restart).
+    /// Opens on a named page: "permissions" after setup found a switch off or after its own restart, or the first
+    /// page not finished yet (spacedive/setup.py resume_page). No page: where the window already is.
     func open(page: String?) {
-        switch page {
-        case "permissions": go(.permissions)
-        case "model": go(.model)
-        case "talk": go(.talk)
-        default: break
-        }
+        if let page, let s = Step(key: page) { go(s) }
     }
 
     func poll() {
@@ -245,6 +410,10 @@ final class OnboardingModel: ObservableObject {
         guard s != step else { return }
         forward = s.rawValue > step.rawValue
         step = s
+        if let b = backend {
+            let key = s.key
+            Task { await b.saveProgress(key) }  // the furthest page reached; Python keeps the furthest
+        }
     }
 
     func next() {
@@ -256,14 +425,17 @@ final class OnboardingModel: ObservableObject {
     }
 
     func choose(_ b: String) {
+        picked = true
         brain = b
         keyNote = nil
+        saveNote = nil
         if b == "chatgpt" && chatgpt == nil {
             Task { [weak self] in
                 guard let self, let backend = self.backend else { return }
                 let rows = await backend.zeroKey()
                 let row = rows.first { $0["id"] as? String == "chatgpt" }
-                self.chatgpt = (row?["status"] as? String == "ok", row?["fix"] as? String ?? "Codex isn't installed. Install it from developers.openai.com/codex, then open Terminal and run: codex login")
+                let ok = row?["status"] as? String == "ok"
+                self.chatgpt = (ok, ok ? "" : Self.sentence(row?["detail"] as? String, row?["fix"] as? String))
             }
         }
     }
@@ -286,9 +458,11 @@ final class OnboardingModel: ObservableObject {
             guard let self else { return }
             self.savingKey = false
             if let err = r["error"] as? String { self.keyNote = err; return }
+            guard (r["ok"] as? Bool) == true else { self.keyNote = Self.saveFailed; return }
             self.keyEnding = r["ending"] as? String ?? String(key.suffix(4))
             self.keyDraft = ""
             self.keyNote = nil
+            self.modelChanged = true
         }
     }
 
@@ -296,18 +470,22 @@ final class OnboardingModel: ObservableObject {
     func confirmBrain() {
         if keepsExisting { next(); return }
         let b = brain
+        guard let backend else { next(); return }
         Task { [weak self] in
-            if let backend = self?.backend {
-                switch b {
-                case "chatgpt": _ = await backend.set("provider", "chatgpt")
-                case "demo": _ = await backend.set("mode", "dry_run")
-                case "local": _ = await backend.set("local", "on")
-                default: _ = await backend.set("provider", "auto")
-                }
+            let r: [String: Any]
+            switch b {
+            case "chatgpt": r = await backend.set("provider", "chatgpt")
+            case "demo": r = await backend.set("mode", "dry_run")
+            case "local": r = await backend.set("local", "on")
+            default: r = await backend.set("provider", "auto")
             }
+            guard let self else { return }
+            guard (r["ok"] as? Bool) == true else { self.saveNote = r["error"] as? String ?? Self.saveFailed; return }
             if b == "demo" { PanelStore.shared.mode = "dry_run" }
+            self.saveNote = nil
+            self.modelChanged = true
+            self.next()
         }
-        next()
     }
 
     var canContinueBrain: Bool {
@@ -347,6 +525,8 @@ final class OnboardingModel: ObservableObject {
         stop()
         Task { [weak self] in
             await self?.backend?.markOnboarded()
+            // The engine read its model at start: it restarts once to use what was chosen here (spacedive/setup.py).
+            if self?.modelChanged == true { emit(["event": "model_changed"]) }
             self?.onFinish()
         }
     }
@@ -615,6 +795,7 @@ struct OnboardingView: View {
                 }
             case .model:
                 Button("Continue") { model.confirmBrain() }.buttonStyle(SDPrimaryButton()).disabled(!model.canContinueBrain)
+                if let n = model.saveNote { Text(n).font(SD.Font.callout).foregroundStyle(SD.red) }
                 if !model.canContinueBrain {
                     Button("Try the demo instead") { model.choose("demo") }.buttonStyle(SDLinkButton(color: .white.opacity(0.62)))
                 }
@@ -727,7 +908,7 @@ struct OnboardingView: View {
                 }
                 .transition(.opacity.combined(with: .scale(scale: 0.94)))
             } else {
-                Button("Turn on") { PermissionProbe.openPane(k) }.buttonStyle(SDQuietButton(height: 24))
+                Button("Turn on") { model.turnOn(k) }.buttonStyle(SDQuietButton(height: 24))
                     .transition(.opacity)
             }
         }
@@ -739,12 +920,21 @@ struct OnboardingView: View {
     }
 
     private struct Choice { let id, title, detail: String }
-    private let choices = [
-        Choice(id: "openrouter", title: "OpenRouter key", detail: "Any model, pay per use"),
-        Choice(id: "chatgpt", title: "ChatGPT via Codex", detail: "Your ChatGPT sign-in, no key"),
-        Choice(id: "demo", title: "Demo", detail: "Shows where it would click"),
-        Choice(id: "local", title: "Local", detail: "Every model runs on this Mac"),
+    private static let base: [String: Choice] = [
+        "openrouter": Choice(id: "openrouter", title: "OpenRouter key", detail: "Any model, pay per use"),
+        "chatgpt": Choice(id: "chatgpt", title: "ChatGPT via Codex", detail: "Your ChatGPT sign-in, no key"),
+        "local": Choice(id: "local", title: "Local", detail: "Every model runs on this Mac"),
     ]
+    private static let demo = Choice(id: "demo", title: "Demo", detail: "Shows where it would click")
+    /// What already works comes first (its detail says what was found); Demo always closes the list.
+    private var choices: [Choice] {
+        model.order.compactMap { id in
+            Self.base[id].map { c in
+                guard let f = model.found[id], f.ready, !f.detail.isEmpty else { return c }
+                return Choice(id: c.id, title: c.title, detail: f.detail)
+            }
+        } + [Self.demo]
+    }
 
     private var brain: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -852,7 +1042,7 @@ struct OnboardingView: View {
             if let s = model.chatgpt {
                 Image(systemName: s.ok ? "checkmark" : "info.circle").font(.system(size: s.ok ? 10.5 : 12, weight: s.ok ? .semibold : .regular))
                     .foregroundStyle(s.ok ? SD.Descent.markerHi : .white.opacity(0.5))
-                Text(s.ok ? "Signed in to ChatGPT. Spacedive will think with it." : s.fix).font(SD.Font.callout).foregroundStyle(.white.opacity(0.62))
+                Text(s.ok ? "\(model.found["chatgpt"]?.detail ?? "Signed in to ChatGPT"). Spacedive will think with it." : s.fix).font(SD.Font.callout).foregroundStyle(.white.opacity(0.62))
                     .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             } else {
                 ProgressView().controlSize(.mini)
@@ -865,7 +1055,10 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: 0) {
             heading("What stays here, what goes out", "A step sends only what it needs, and only to the model you picked.")
             VStack(alignment: .leading, spacing: 16) {
-                privacyRow("waveform", "Your voice stays here", "Speech turns into text on this Mac when it can. Otherwise Apple's speech service does it.")
+                VStack(alignment: .leading, spacing: 8) {
+                    privacyRow("waveform", "Your voice, only while you hold", "Audio is recorded only while you hold the talk key, then turned into text by your model provider.")
+                    SpeechFetchLine(fetch: model.speech).padding(.leading, 34)
+                }
                 privacyRow("text.viewfinder", "The words on screen go to your model", "Button and field names from the front window, with what you asked.")
                 privacyRow("photo", "A picture only when needed", "Of the front window, when an app has few controls to read. Off in Settings.")
                 privacyRow("key", "Keys stay in your Keychain", "Each key is sent only to its own service.")
@@ -916,7 +1109,20 @@ struct OnboardingView: View {
                 .strokeBorder(model.practiceOK || model.listening ? SD.Descent.markerHi.opacity(0.45) : SD.Descent.surfaceLine,
                               lineWidth: model.practiceOK || model.listening ? 1 : 0.5))
             .animation(SD.Motion.snappy, value: model.practiceOK)
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Button(model.recordingKey ? "Press a key…" : "Change key") { model.startRecordingKey() }
+                    .buttonStyle(.link).font(SD.Font.callout)
+                if !model.keyRefused.isEmpty {
+                    Text(model.keyRefused).font(SD.Font.caption).foregroundStyle(.white.opacity(0.62))
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if let shown = model.shownNote {
+                    TalkClashLine(note: shown.note, light: false) { model.useFix(shown.setting) }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.top, 10)
         }
+        .onDisappear { model.stopRecordingKey() }
     }
 
     private var done: some View {
@@ -924,6 +1130,7 @@ struct OnboardingView: View {
             heading("You are set.",
                     "Hold \(model.talkKeys) to talk or press \(PanelStore.shared.typeKey) to type, from any app. The arrow in the menu bar shows what is running and what you asked before.")
             Button("Start using Spacedive") { model.finish() }.buttonStyle(SDPrimaryButton())
+            SpeechFetchLine(fetch: model.speech, whileFetching: true).padding(.top, 14)
         }
     }
 }

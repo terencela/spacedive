@@ -6,6 +6,9 @@
 # Usage descriptions: without NSMicrophoneUsageDescription / NSCameraUsageDescription / NSSpeechRecognitionUsageDescription
 # / NSAppleEventsUsageDescription macOS kills the process (or refuses) instead of asking. Accessibility, Input
 # Monitoring and Screen Recording have no usage key; their prompt shows the app name only.
+# A key here asks nothing by itself. First launch asks only Microphone (plus Accessibility and Input Monitoring, which
+# have no key). Speech Recognition is optional live text, used only when already allowed; Camera and Automation are
+# asked the first time you use them. So the texts stay generic: no app names, nothing that reads as needed up front.
 # Sparkle (later): set SPARKLE_FEED_URL and SPARKLE_PUBLIC_ED_KEY to add SUFeedURL / SUPublicEDKey.
 set -eu
 NAME="${1:?usage: info-plist.sh <Name> <bundle id> <version> [build]}"
@@ -34,8 +37,8 @@ cat <<PLIST
 <key>LSUIElement</key><true/>
 <key>NSMicrophoneUsageDescription</key><string>$N listens while you hold the talk key.</string>
 <key>NSCameraUsageDescription</key><string>$N looks through the camera only when you ask it to read something you hold up, like a recipe or a receipt.</string>
-<key>NSSpeechRecognitionUsageDescription</key><string>$N turns what you say into text on your Mac while you hold the talk key.</string>
-<key>NSAppleEventsUsageDescription</key><string>$N shows approval questions and, when you ask, works with your apps (Notes, Reminders, Calendar, Finder and other scriptable apps).</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>$N can show your words live while you hold the talk key.</string>
+<key>NSAppleEventsUsageDescription</key><string>$N shows approval questions and works with your apps when you ask it to.</string>
 PLIST
 [ -n "${SPARKLE_FEED_URL:-}" ] && printf '<key>SUFeedURL</key><string>%s</string>\n' "$(esc "$SPARKLE_FEED_URL")"
 [ -n "${SPARKLE_PUBLIC_ED_KEY:-}" ] && printf '<key>SUPublicEDKey</key><string>%s</string>\n' "$(esc "$SPARKLE_PUBLIC_ED_KEY")"

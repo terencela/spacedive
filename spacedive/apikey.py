@@ -52,10 +52,11 @@ def eleven_url() -> str:
 # ------------------------------------------------------------------ shape
 
 def clean(raw: str) -> str:
-    """What people paste: surrounding spaces and quotes, `Bearer `, `OPENROUTER_API_KEY=`, `export `, a trailing `# comment`."""
+    """What people paste: surrounding spaces and quotes, `Bearer `, `OPENROUTER_API_KEY=` (or any other `NAME_API_KEY=`,
+    e.g. GEMINI_API_KEY), `export `, a trailing `# comment`."""
     k = re.sub(r"\s+#.*$", "", (raw or "").strip())
     for _ in range(3):
-        k = re.sub(r"^(export\s+)?OPENROUTER_API_KEY\s*=\s*", "", k).strip()
+        k = re.sub(r"^(export\s+)?[A-Z][A-Z0-9_]*_API_KEY\s*=\s*", "", k).strip()
         k = re.sub(r"^Bearer\s+", "", k, flags=re.I).strip()
         k = k.strip("\"'`“”‘’ \t\r\n")
     return k
@@ -499,6 +500,164 @@ def _report(st: KeyStatus, res: Resolution, el: KeyStatus | None, out=print) -> 
         out(f"  check:  {el.message}")
         if el.fix:
             out(f"  fix:    {el.fix}")
+
+
+
+# ------------------------------------------------------------------ a failed command, in one plain sentence
+
+EXPLAIN_EVERY_S = 60.0  # the same sentence at most once a minute (a burst of failures is said once)
+_said: dict[str, float] = {}
+_HTTP_CODE = re.compile(r"\bHTTP (\d{3})\b")
+
+
+def _explain_kind(exc: BaseException) -> tuple[str, str]:
+    """(kind, provider message) for an error from a model request: invalid | no_credits | rate_limited |
+    server_error | offline | missing | provider | "" (not a key or connection problem)."""
+    from spacedive.brain import providers
+
+    code: int | None = None
+    if isinstance(exc, providers.ProviderError):  # raised directly (or re-raised by a caller from a 424 answer)
+        return "provider", str(exc)
+    if isinstance(exc, httpx.HTTPStatusError):
+        code = exc.response.status_code
+        if _out_of_credit(exc.response):  # OpenAI-style 429 "insufficient_quota", Gemini billing: no credits, not a wait
+            return "no_credits", ""
+        if code == providers.FAILED_STATUS:  # the ChatGPT plan / Gemini key behind the zero-key hook said why
+            try:
+                said = str(((exc.response.json() or {}).get("error") or {}).get("message") or "")
+            except (ValueError, AttributeError):
+                said = ""
+            return "provider", said
+    elif isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout)):
+        return "offline", ""
+    elif isinstance(exc, httpx.TimeoutException):
+        return "server_error", ""
+    elif isinstance(exc, (RuntimeError, SystemExit)):
+        text = str(exc.code if isinstance(exc, SystemExit) else exc)
+        if "API_KEY is not set" in text:
+            return "missing", ""
+        if "connection failed" in text.lower():  # spacedive/brain/policy.py post_json, Gemini
+            return "offline", ""
+        m = _HTTP_CODE.search(text)  # "Model provider returned HTTP 402; no action executed."
+        code = int(m.group(1)) if m else None
+    if code is None:
+        return "", ""
+    if code in (401, 403):
+        return "invalid", ""
+    if code == 402:
+        return "no_credits", ""
+    if code == 429:
+        return "rate_limited", ""
+    if code >= 500:
+        return "server_error", ""
+    return "", ""
+
+
+# Error codes that mean the account is out of money or plan quota, whatever the HTTP status says.
+_NO_CREDIT_CODES = {"insufficient_quota", "billing_hard_limit_reached", "quota_exceeded", "out_of_usage",
+                    "credit_balance_too_low", "insufficient_credits", "payment_required"}
+
+
+def _error_fields(response: httpx.Response) -> list[str]:
+    try:
+        err = (response.json() or {}).get("error")
+    except (ValueError, AttributeError, TypeError):
+        return []
+    if not isinstance(err, dict):
+        return [str(err).lower()] if err else []
+    return [str(err.get(k) or "").lower() for k in ("code", "type", "status", "message")]
+
+
+def _out_of_credit(response: httpx.Response) -> bool:
+    code, kind, status, message = (_error_fields(response) + ["", "", "", ""])[:4]
+    if code in _NO_CREDIT_CODES or kind in _NO_CREDIT_CODES:
+        return True
+    return status == "resource_exhausted" and "billing" in message  # Gemini: the free tier is used up, billing needed
+
+
+def _provider_name(exc: BaseException) -> str:
+    """Who answered, from the request's host: "OpenRouter" (also the default), "Gemini", "OpenAI" or "local"."""
+    try:
+        host = (exc.request.url.host or "").lower()  # type: ignore[attr-defined]
+    except (AttributeError, RuntimeError):
+        return "OpenRouter"
+    if "generativelanguage" in host or host.endswith("googleapis.com"):
+        return "Gemini"
+    if host.endswith("openai.com"):
+        return "OpenAI"
+    if host in ("127.0.0.1", "localhost", "::1", "[::1]"):
+        return "local"
+    return "OpenRouter"
+
+
+def _wait_line(exc: BaseException) -> str:
+    """ "Try again in N s." when the server said how long to wait (Retry-After, at most 5 minutes)."""
+    from spacedive import lang
+    from spacedive.brain import http_retry
+
+    response = getattr(exc, "response", None) if isinstance(exc, httpx.HTTPStatusError) else None
+    wait = http_retry.retry_after(response)
+    if wait is None or wait > 300:
+        return ""
+    n = max(1, round(wait))
+    return " " + lang.t(f"Versuch es in {n} s wieder.", f"Try again in {n} s.")
+
+
+def explain(exc: BaseException, *, clock: Callable[[], float] = time.monotonic, again: bool = False) -> str | None:
+    """One plain sentence (German or English, the language in use) for a command that failed because of the key,
+    the account, the provider or the connection: refused key (401/403), no credits (402), too many requests (429),
+    the provider's own problem (5xx, a timeout), no internet, no key, or the ChatGPT plan's own reason (424 from the
+    zero-key hook). None: not such a problem (keep the real error). "" (empty): the same sentence was already given
+    less than a minute ago; say nothing new. again=True: the reply to a command, always said (never "")."""
+    from spacedive import lang
+    from spacedive.brain import providers
+
+    kind, said = _explain_kind(exc)
+    if not kind:
+        return None
+    text = {
+        "invalid": lang.t("OpenRouter kennt diesen Schlüssel nicht (gelöscht, deaktiviert oder vertippt). Lege einen neuen an "
+                          "auf openrouter.ai/settings/keys und füge ihn in den Einstellungen ein.",
+                          "OpenRouter does not know this key (it was deleted, disabled or mistyped). Make a new one at "
+                          "openrouter.ai/settings/keys and paste it in Settings."),
+        "no_credits": lang.t("Dein OpenRouter-Guthaben ist leer. Lade es auf openrouter.ai auf.",
+                             "Your OpenRouter account has no credits. Add some on openrouter.ai."),
+        "rate_limited": lang.t("OpenRouter bremst gerade. Versuch es in einer Minute.",
+                               "OpenRouter is rate limiting right now. Try again in a minute."),
+        "server_error": lang.t("Der Modelldienst hat gerade ein Problem. Versuch es gleich noch einmal.",
+                               "The model service has a problem right now. Try again in a moment."),
+        "offline": lang.t("Ich komme nicht ins Internet. Prüfe die Verbindung.",
+                          "I can't reach the internet. Check the connection."),
+        "missing": providers.no_model_line(),
+        "provider": said or lang.t("Das Modell konnte nicht antworten. Es wurde nichts ausgeführt.",
+                                   "The model could not answer. Nothing was executed."),
+    }[kind]
+    name = _provider_name(exc)
+    if name != "OpenRouter" and kind in ("invalid", "no_credits", "rate_limited"):  # never blame OpenRouter for Gemini
+        who_de, who_en = ("das lokale Modell", "the local model") if name == "local" else (name, name)
+        text = {
+            "invalid": lang.t(f"{who_de} nimmt diesen Schlüssel nicht an. Prüfe ihn in den Einstellungen.",
+                              f"{who_en} does not accept this key. Check it in Settings."),
+            "no_credits": lang.t(f"Bei {who_de} ist kein Guthaben oder Kontingent mehr übrig.",
+                                 f"{who_en} says there are no credits or quota left on this account."),
+            "rate_limited": lang.t(f"{who_de} bremst gerade.", f"{who_en} is rate limiting right now."),
+        }[kind]
+        text = text[:1].upper() + text[1:]
+        if kind == "rate_limited" and not _wait_line(exc):
+            text += lang.t(" Versuch es in einer Minute.", " Try again in a minute.")
+    if kind in ("rate_limited", "server_error"):
+        wait = _wait_line(exc)
+        if wait:  # the server said how long: that replaces the vague "in a minute / in a moment"
+            for vague in (" Versuch es in einer Minute.", " Try again in a minute.",
+                          " Versuch es gleich noch einmal.", " Try again in a moment."):
+                text = text.replace(vague, "")
+            text += wait
+    now = clock()
+    last = _said.get(text)
+    if not again and last is not None and now - last < EXPLAIN_EVERY_S:
+        return ""
+    _said[text] = now
+    return text
 
 
 def main(argv: list[str] | None = None) -> int:

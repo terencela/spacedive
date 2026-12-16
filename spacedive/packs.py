@@ -78,7 +78,20 @@ def available(base: Path | None = None) -> list[str]:
     return sorted(p.name for p in d.iterdir() if (p / "pack.toml").exists()) if d.exists() else []
 
 
+_ACTIVE: dict[tuple[str, str], Pack | None] = {}  # loaded once per name: the connector is not run again every command
+
+
 def active() -> Pack | None:
-    """The pack named in SPACEDIVE_PACK, if any."""
+    """The pack named in SPACEDIVE_PACK, if any. A pack that does not load (a misspelled name, a broken pack.toml) is
+    reported in one log line and then left out: it never breaks a command."""
     name = os.environ.get("SPACEDIVE_PACK", "").strip()
-    return load(name) if name else None
+    if not name:
+        return None
+    key = (name, str(packs_dir()))
+    if key not in _ACTIVE:
+        try:
+            _ACTIVE[key] = load(name)
+        except Exception as e:  # noqa: BLE001
+            print(f"  ! pack {name!r} not loaded ({type(e).__name__}: {e}); available: {', '.join(available()) or 'none'}")
+            _ACTIVE[key] = None
+    return _ACTIVE[key]

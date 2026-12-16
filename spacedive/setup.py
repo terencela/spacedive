@@ -4,12 +4,14 @@ Runs inside the app (SPACEDIVE_HOME is set by the launcher) before voice mode st
   1. The OpenRouter key (spacedive/apikey.py): none, or one OpenRouter refuses -> a native dialog with hidden input asks
      for it, checks it, stores it in the Keychain. No credits, rate limit or no internet -> one notification and one
      spoken sentence, then it starts anyway.
-  2. macOS permissions of this app: microphone and speech are asked by macOS's own dialogs. A switch that reads as
-     off here is checked again in a fresh process of the app (a long-running process can keep a stale "off"). What is
+  2. macOS permissions of this app, only what the free path needs: Accessibility, Input Monitoring (the talk key) and
+     the Microphone (macOS's own dialog). A switch that reads as off here is checked again in a fresh process of the
+     app (a long-running process can keep a stale "off"). What is
      really off is shown in the buddy's onboarding window (Onboarding.swift, live switches); without the buddy, one
      osascript dialog per switch with a button for exactly that page of System Settings. Each switch is shown at most
      once per run and not again on later launches (runtime/setup-state.json); at most one restart per 15 minutes.
-     Screen Recording is optional and never asked for here.
+     Never asked here: Screen Recording (optional), Speech Recognition (optional live text, used only when already
+     allowed), Camera, Calendar, Notes, Reminders (macOS asks the first time you use them).
   3. Once: "Start Spacedive when you log in?" (spacedive/login.py).
   4. "Ready. Hold § (left of 1) or ⌃Space and speak." (a notification; spoken only when spacedive/voice/talk.py allows it).
 
@@ -22,6 +24,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -37,7 +40,7 @@ PANES = {
     "microphone": "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
     "speech": "x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition",
 }
-ORDER = ("accessibility", "input_monitoring", "microphone", "speech")
+ORDER = ("accessibility", "input_monitoring", "microphone")  # all that the first start asks for
 
 
 def _t(de: str, en: str) -> str:
@@ -230,6 +233,45 @@ def _request(perm: str) -> None:
         pass
 
 
+REQUESTABLE = ("accessibility", "input_monitoring", "microphone", "screen_recording")
+
+
+def _ask_os(perm: str) -> None:
+    """macOS's own request for one switch, from this process (inside the app: Spacedive is the one listed).
+    Microphone waits up to 60 s for the answer; the others return at once (their prompt points to System Settings)."""
+    if perm in ("accessibility", "input_monitoring"):
+        _request(perm)
+        return
+    try:
+        if perm == "screen_recording":
+            import Quartz  # type: ignore
+
+            Quartz.CGRequestScreenCaptureAccess()
+        elif perm == "microphone":
+            from AVFoundation import AVCaptureDevice, AVMediaTypeAudio  # type: ignore
+            from Foundation import NSDate, NSRunLoop  # type: ignore
+
+            done: list[bool] = []
+            AVCaptureDevice.requestAccessForMediaType_completionHandler_(AVMediaTypeAudio, lambda ok: done.append(bool(ok)))
+            end = time.time() + 60
+            while not done and time.time() < end:
+                NSRunLoop.currentRunLoop().runUntilDate_(NSDate.dateWithTimeIntervalSinceNow_(0.25))
+    except Exception:  # noqa: BLE001 - an API difference between macOS versions never crashes the window's helper
+        pass
+
+
+def request_one(perm: str, has: Callable[[str], bool] | None = None, ask: Callable[[str], None] | None = None) -> dict:
+    """The onboarding window's "Turn on" (`python -m spacedive.setup request PERM`, run by the app): ask macOS once, so
+    Spacedive is in the Privacy list before the pane opens. Never asks for a switch that is already on, never for
+    anything but the four the window shows (Speech, Camera and Automation are asked at first use)."""
+    if perm not in REQUESTABLE:
+        return {"ok": False, "perm": perm, "error": f"unknown permission {perm!r}"}
+    if (has or _has)(perm):
+        return {"ok": True, "perm": perm, "asked": False, "on": True}
+    (ask or _ask_os)(perm)
+    return {"ok": True, "perm": perm, "asked": True, "on": bool((has or _has)(perm))}
+
+
 def _bundle_path() -> str:
     try:
         from Foundation import NSBundle  # type: ignore
@@ -280,7 +322,8 @@ def _probe() -> dict:
     return doctor.probe()
 
 
-def _ask_mic_and_speech(perms: dict) -> dict:
+def _ask_mic(perms: dict) -> dict:
+    """macOS's own Microphone dialog. Only the microphone: Speech Recognition is never asked (doctor.request)."""
     from spacedive import doctor
 
     return doctor.request({**perms, "input_monitoring": True, "accessibility": True}, wait_s=120)
@@ -324,7 +367,7 @@ class Mac:
     probe: Callable[[], dict] = _probe
     has: Callable[[str], bool] = _has
     request: Callable[[str], None] = _request
-    ask_mic_and_speech: Callable[[dict], dict] = _ask_mic_and_speech
+    ask_mic: Callable[[dict], dict] = _ask_mic
     relaunch: Callable[[], bool] = _relaunch
     fresh_probe: Callable[[], dict | None] = field(default=lambda: fresh_probe())
     buddy_ok: Callable[[], bool] = field(default=lambda: buddy_ok())
@@ -334,18 +377,51 @@ class Mac:
     client: httpx.Client | None = None
     keychain_write: Callable[[str], bool] | None = None
     zero_key: Callable[[], list[dict]] | None = None  # spacedive/brain/providers.describe (tests pass fakes)
+    later: Callable[[Callable[[], None]], None] = field(default=lambda fn: _in_background(fn))  # the key check after start
 
 
 # ------------------------------------------------------------------ 1. key
 
+KEY_CHECK_TIMEOUT_S = 6.0
+
+
+def _in_background(fn: Callable[[], None]) -> None:
+    threading.Thread(target=fn, name="key-check", daemon=True).start()
+
+
+def check_key_later(mac: Mac) -> None:
+    """The online key check (key info + credits at openrouter.ai), after Spacedive has started: a refused key, no
+    credits, a limit or no connection is said once; nothing waits for it."""
+    def go() -> None:
+        try:
+            client = mac.client or httpx.Client(timeout=KEY_CHECK_TIMEOUT_S)
+            st, _ = apikey.current(client=client)
+        except Exception:  # noqa: BLE001 - a failed check must never stop the app
+            return
+        if st.status in apikey.NEEDS_NEW_KEY and st.status != "missing":
+            mac.notify(f"{st.message} {st.fix}".strip())
+            mac.speak(spoken(st))
+        elif st.status not in apikey.OK_STATES and st.status not in ("unchecked", "missing"):
+            mac.notify(f"{st.message} {st.fix}".strip())
+            mac.speak(spoken(st))
+        elif st.status == "low_credits":
+            mac.notify(f"{st.message} {st.fix}".strip())
+
+    mac.later(go)
+
+
 def ensure_key(mac: Mac) -> bool:
-    """False when there is no usable key and the person cancelled."""
+    """False when there is no usable key and the person cancelled. Nothing here waits for the network when a key is
+    there: its shape is checked at once, and the online check runs in the background after start (check_key_later)."""
     from spacedive import local
 
     if local.enabled():
         return True
-    client = mac.client or httpx.Client(timeout=6.0)
-    st, _ = apikey.current(client=client)
+    st, _ = apikey.current(offline=True)
+    if st.status == "unchecked":  # a key that looks right: start now, check it online in the background
+        check_key_later(mac)
+        return True
+    client = mac.client or httpx.Client(timeout=KEY_CHECK_TIMEOUT_S)  # only for a key pasted into the dialog
     missing = st.status == "missing"
     if missing:
         ready = zero_key_ready(mac)
@@ -425,9 +501,10 @@ def spoken(st: apikey.KeyStatus) -> str:
 # ------------------------------------------------------------------ 2. permissions
 
 def required_missing(perms: dict) -> list[str]:
-    """Switches that must be on. Screen Recording is optional (vision only): never in this list, never nagged."""
+    """Switches that must be on. Screen Recording (vision) and Speech Recognition (live text) are optional: never in
+    this list, never nagged."""
     out = [p for p in ("accessibility", "input_monitoring") if perms.get(p) is False]
-    out += [p for p in ("microphone", "speech") if perms.get(p) in ("denied", "restricted")]
+    out += [p for p in ("microphone",) if perms.get(p) in ("denied", "restricted")]
     return out
 
 
@@ -541,8 +618,8 @@ def ensure_permissions(mac: Mac) -> str:
     buddy can show the onboarding window, that window (live switches) replaces the dialogs."""
     st = load_state(mac.data)
     perms = mac.probe()
-    if "not_asked" in (perms.get("microphone"), perms.get("speech")):
-        perms = mac.ask_mic_and_speech(perms)  # macOS's own Allow / Don't Allow dialogs (macOS shows them once)
+    if perms.get("microphone") == "not_asked":
+        perms = mac.ask_mic(perms)  # macOS's own Allow / Don't Allow dialog (macOS shows it once); never Speech
     stale: list[str] = []
     if required_missing(perms):
         perms, stale = merge_fresh(perms, mac.fresh_probe())
@@ -639,13 +716,84 @@ def on_buddy_permission(perm: str, on: bool, mac: "Mac | None" = None) -> str:
     return "relaunch" if _maybe_relaunch(mac, st, [perm]) == "relaunch" else ""
 
 
-def resume_page(data: Path | None = None) -> str:
-    """The onboarding page to reopen after setup's own restart ("" = none). Read once."""
+MODEL_RELAUNCH_KEY = "relaunched_for_model"
+MODEL_RELAUNCH_WINDOW_S = 60.0
+
+
+def on_model_changed(mac: "Mac | None" = None) -> str:
+    """The onboarding window saved a key or chose a model and finished (Onboarding.swift →
+    {"event":"model_changed"}): the running engine read its keys and provider at start and would still say "No
+    model yet". Restart it once so it uses the new model (never twice within a minute). Returns "relaunch" (the
+    caller then quits this process) or "" (no app to start again, e.g. a developer run: say what to do instead)."""
+    mac = mac or Mac()
+    st = load_state(mac.data)
+    now = mac.wall()
+    if now - float(st.get(MODEL_RELAUNCH_KEY) or 0) < MODEL_RELAUNCH_WINDOW_S:
+        return ""
+    st[MODEL_RELAUNCH_KEY] = now
+    save_state(st, mac.data)
+    if mac.relaunch():
+        return "relaunch"
+    mac.notify(_t("Das neue Modell gilt nach einem Neustart von Spacedive.", "The new model is used once Spacedive starts again."))
+    return ""
+
+
+def resume_page(data: Path | None = None, onboarded: bool | None = None) -> str:
+    """The onboarding page to open at start ("" = none chosen here).
+
+    After setup's own restart: the page it left (read once). Otherwise, while onboarding was never finished: the
+    first page not done yet, from the progress the window saved (resume_step). Finished once: nothing."""
     st = load_state(data)
     page = str(st.pop("resume_onboarding", "") or "")
     if page:
         save_state(st, data)
+        return page
+    if onboarded is None:
+        from spacedive import settings
+
+        onboarded = settings.onboarded()
+    if onboarded:
+        return ""
+    return resume_step(str(st.get(PROGRESS_KEY) or ""), still_off(data))
+
+
+# Onboarding progress (Onboarding.swift saves it on every page change through `python -m spacedive.setup progress PAGE`):
+# the furthest page reached, so a window closed half way, a Quit or macOS's "Quit & Reopen" after a switch went on
+# opens again where the person was, not at the welcome.
+PAGES = ("welcome", "permissions", "model", "privacy", "talk", "done")
+PROGRESS_KEY = "onboarding_reached"
+
+
+def save_progress(page: str, data: Path | None = None) -> str:
+    """Remember `page` when it is further than what was reached before. Returns the page kept."""
+    if page not in PAGES:
+        return ""
+    st = load_state(data)
+    before = str(st.get(PROGRESS_KEY) or "")
+    if before in PAGES and PAGES.index(before) >= PAGES.index(page):
+        return before
+    st[PROGRESS_KEY] = page
+    save_state(st, data)
     return page
+
+
+def still_off(data: Path | None = None) -> list[str]:
+    """The required switches the last start found off (runtime/permissions.json); [] when unknown."""
+    try:
+        saved = json.loads(((data or config.DATA) / "runtime" / "permissions.json").read_text())
+        return required_missing(saved.get("perms") or {})
+    except (OSError, ValueError, AttributeError):
+        return []
+
+
+def resume_step(reached: str, off: list[str]) -> str:
+    """Where to pick up: the page reached, with two corrections. Nothing reached yet (or only the welcome): from the
+    start (""). The permissions page with every required switch now on: it has nothing left, so the model page."""
+    if reached not in PAGES or reached == "welcome":
+        return ""
+    if reached == "permissions" and not off:
+        return "model"
+    return reached
 
 
 def _later(mac: Mac, missing: list[str]) -> str:
@@ -698,4 +846,11 @@ def ready(mac: Mac | None = None) -> None:
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["progress"]:  # the onboarding window: `python -m spacedive.setup progress model`
+        print(json.dumps({"reached": save_progress(sys.argv[2] if len(sys.argv) > 2 else "")}))
+        sys.exit(0)
+    if sys.argv[1:2] == ["request"]:  # the onboarding window's "Turn on": `python -m spacedive.setup request accessibility`
+        out = request_one(sys.argv[2] if len(sys.argv) > 2 else "")
+        print(json.dumps(out))
+        sys.exit(0 if out["ok"] else 2)
     sys.exit(0 if run() else 1)

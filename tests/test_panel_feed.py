@@ -135,7 +135,8 @@ def test_end_status_from_the_reply(reply, failed, want):
 def test_talk_key_labels():
     assert feed.talk_key_label("section") == "§"
     assert feed.talk_key_label("right_option") == "Right ⌥"
-    assert feed.talk_key_label("key:100") == "key 100"
+    assert feed.talk_key_label("key:100") == "F8"
+    assert feed.talk_key_label("key:49:524288") == "⌥Space"
 
 
 # ---------------------------------------------------------------- through the buddy

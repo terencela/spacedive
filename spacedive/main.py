@@ -29,7 +29,7 @@ from typing import Any
 import numpy as np
 
 from spacedive.act import actions
-from spacedive import config, fast, lang
+from spacedive import config, fast, lang, trail
 from spacedive.brain import guard
 from spacedive.brain.brain import Brain, Plan, split_compound
 from spacedive.brain import brain as brain_mod
@@ -90,16 +90,24 @@ SELLER_MESSAGE = os.environ.get("SELLER_MESSAGE", "Hi! Is this still available?"
 def run_task(goal: str, speaker: Speaker | None = None, start_url: str | None = None, recommend: bool = False,
              message: str | None = None) -> str:
     """Run a screen task; moving the mouse during it takes the screen back (the task stops)."""
-    from spacedive import control
+    from spacedive import amend, control
+
+    thread = threading.current_thread().name
 
     def took_over() -> None:
         print("  ⇠ mouse moved: you took over, task stopped")
-        control.cancel_task()
+        amend.hold(goal, "takeover")  # "go on" picks it up again from the current screen
+        stop = getattr(control, "stop_for_takeover", None)  # a background job stops only itself
+        if stop is not None:
+            stop(thread)
+        else:
+            control.cancel_task()
         _buddy_call("pause")  # the companion turns amber and still
 
     with control.takeover_watch(on_takeover=took_over) as watch:
         result = _run_task(goal, speaker, start_url, recommend, message)
-    return lang.t("Du hast übernommen.", "You took over.") if watch.fired else result
+    return lang.t("Du hast übernommen. Sag „weiter“, dann mache ich weiter.",
+                  "You took over. Say go on and I'll continue.") if watch.fired else result
 
 
 def _run_task(goal: str, speaker: Speaker | None = None, start_url: str | None = None, recommend: bool = False,
@@ -156,14 +164,21 @@ def _run_task(goal: str, speaker: Speaker | None = None, start_url: str | None =
                     print("  ■ task stopped")
                     return lang.t("Gestoppt.", "Stopped.")
         except Exception as e:  # noqa: BLE001
-            print(f"  ! {e}")
-            from spacedive import local
+            from spacedive import applog, local
+            from spacedive.act import synth
 
+            if isinstance(e, synth.Stopped) or control.cancelled():  # Stop, Esc or the talk key mid-step
+                print("  ■ task stopped", flush=True)
+                return lang.t("Gestoppt.", "Stopped.")
+            print("  ! " + applog.error("task", "task failed", e), flush=True)
             if isinstance(e, local.LocalDecisionError):
                 return "The local model was not sure. I stopped and clicked nothing."
             if isinstance(e, local.LocalOnlyError):
                 return "Local mode: that needs the internet, so I stopped."
-            return "I couldn't finish that."
+            said = stop_reason(e)
+            if said:
+                return said
+            return failure_line(e) or "I couldn't finish that."
         st = agent.state
         if getattr(agent.desktop, "dry", False):
             from spacedive.act import dry as dry_desktop
@@ -174,7 +189,7 @@ def _run_task(goal: str, speaker: Speaker | None = None, start_url: str | None =
 
         reply = "Done." if st["status"] == "done" else (
             lang.t("Ich glaube, es ist erledigt. Bitte kurz prüfen.", "I think it's done. Please check.")
-            if st["status"] == "unverified" else "I couldn't finish that.")
+            if st["status"] == "unverified" else stop_reason(st.get("last_error")) or "I couldn't finish that.")
         if recommend and TASK_DRIVER == "browser" and st["status"] == "done":
             try:
                 rec = agent.recommend()
@@ -234,14 +249,16 @@ def execute(plan: Plan, dry: bool = False, speaker: Speaker | None = None, comma
 
         if dry:
             # Dry run: a screen task is planned on the real screen and shown with the buddy; nothing is posted.
-            route = router.decide(plan.utterance, router.available_routes())
+            route = "desktop" if plan.args.get("screen_only") else router.decide(plan.utterance, router.available_routes())
             if route != "desktop":
                 return f"[dry] route: {route}"
             with run_mode.forced("dry_run"):
                 return "[dry] " + run_task(plan.utterance, speaker)
         OVERLAY.set("thinking", "…")
         try:
-            said = None if plan.args.get("screen_only") else router.handle(plan.utterance)  # follow-up: the page in front
+            # screen_only (spacedive/brain/settle.py): the phrase checks run, the route model does not; the page in front
+            said = router.handle(plan.utterance, screen=True) if plan.args.get("screen_only") else router.handle(
+                plan.utterance, intent=act, speaker=speaker)
         except Exception as e:  # noqa: BLE001  (a failing route must not kill the listener)
             print(f"  ! route failed: {e}")
             said = lang.t("Das hat nicht geklappt.", "That didn't work.")
@@ -308,14 +325,22 @@ def execute(plan: Plan, dry: bool = False, speaker: Speaker | None = None, comma
         actions.web_search(a["engine"], a["query"])
         return f"Searching {a['engine'].replace('_', ' ')} for {a['query']}."
     if act == "type_text":
+        if not instant_allowed("type", a["text"]) or (a["submit"] and not instant_allowed(
+                "key", "Return", keys=("enter", None))):
+            return lang.t("Nicht freigegeben.", "Not approved.")
         actions.type_text(a["text"])
         if a["submit"]:
             actions.press("enter")
         return "Done."
     if act == "shortcut" and a.get("combo"):  # "press command K": exactly the keys the user named, in the front app
+        if not instant_allowed("key", a.get("label") or "+".join([*a["combo"][1], a["combo"][0]]),
+                               keys=(a.get("label") or "chord", (a["combo"][0], list(a["combo"][1])))):
+            return lang.t("Nicht freigegeben.", "Not approved.")
         actions.press_keys(a["combo"][0], a["combo"][1])
         return a.get("label") or "Done."
     if act == "shortcut":
+        if not instant_allowed("key", a["shortcut"].replace("_", " "), keys=(a["shortcut"], None)):
+            return lang.t("Nicht freigegeben.", "Not approved.")
         actions.press(a["shortcut"])
         if a["shortcut"].startswith("chord:"):
             return lang.t("Gedrückt.", "Pressed.")
@@ -343,6 +368,53 @@ def execute(plan: Plan, dry: bool = False, speaker: Speaker | None = None, comma
     return ""
 
 
+def stop_reason(err: Any) -> str:
+    """A task that stopped itself for a reason the person should hear ("Stopped: going back and forth between two
+    steps.", a password field that can't be hidden, a model reply that can't be read): that line, else ""."""
+    text = " ".join(str(err or "").split())
+    return text[:200] if text.startswith("Stopped:") else ""
+
+
+def instant_allowed(kind: str, label: str, *, keys: tuple | None = None) -> bool:
+    """Typing or keys from a quick command pass the same safety check as the screen agent's steps: a terminal
+    command, Return in a chat, ⌘Q, a read-only app or pause everything ask or are refused."""
+    try:
+        from spacedive import broker
+        from spacedive.act import actions
+
+        app = actions.frontmost_app()
+        return bool(broker.get().check(kind, label, app=app, detail=label if kind == "type" else "", keys=keys))
+    except Exception as e:  # noqa: BLE001  (no broker: the earlier behaviour, but logged)
+        print(f"  ! safety check unavailable: {e}", flush=True)
+        return True
+
+
+_LAST_REPLY: list[str] = [""]  # "say that again"
+
+
+def keep_caption(line: str, spoken: float) -> bool:
+    """A long answer keeps its caption until it has been said (plus 1.5 s to finish reading)."""
+    try:
+        from spacedive.pointer import buddy
+
+        want = spoken + 1.5
+        if want <= buddy.caption_secs(line):
+            return False
+        b = buddy.get()
+        return bool(b.available and b.caption(line, secs=min(want, 120.0)))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def heard_own_voice(speaker: Any, text: str) -> bool:
+    """Open-mic modes: a transcript that is our own reply coming back through the speakers."""
+    check = getattr(speaker, "is_echo", None)
+    try:
+        return bool(check is not None and check(text))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _failed(reply: str) -> bool:
     return reply in ("That failed.", "Not sure what you meant.", "I don't see that app.") or reply.startswith("I couldn't")
 
@@ -353,16 +425,21 @@ def deliver(speaker: Speaker | None, utterance: str, reply: str, dry: bool = Fal
         if reply.startswith("[dry]"):
             print(f"  ◀ {reply}")
         return
-    line = flavor(reply) if (not dry and FEEDBACK == "voice") else reply
+    already = bool(getattr(reply, "spoken", False))  # spoken while it was written (spacedive/modes/quick.py)
+    line = flavor(reply) if (not dry and FEEDBACK == "voice" and not already) else reply
     print(f"  ◀ {line}")
     if dry:
         return
+    _LAST_REPLY[0] = line
     _caption(line)
     from spacedive.voice import talk
 
     kind = "fail" if _failed(reply) else talk.kind_for(utterance, reply)
     try:
-        spoken = (lang.speak(speaker, line, kind=kind) or 0.0) if (speaker is not None and FEEDBACK == "voice") else 0.0
+        if already:
+            spoken = len(line) * 0.06  # about how long it plays (the caption stays that long)
+        else:
+            spoken = (lang.speak(speaker, line, kind=kind) or 0.0) if (speaker is not None and FEEDBACK == "voice") else 0.0
     except Exception as e:  # noqa: BLE001  (speech never takes the reply down: the caption is there, the chime plays)
         from spacedive import applog
 
@@ -370,6 +447,50 @@ def deliver(speaker: Speaker | None, utterance: str, reply: str, dry: bool = Fal
         spoken = 0.0
     if not spoken:
         ding(SOUND_FAIL if kind == "fail" else SOUND_DONE)
+    else:
+        keep_caption(line, float(spoken))
+    try:
+        from spacedive import applog
+
+        applog.info("turn", f"heard {utterance[:200]!r} -> {line[:300]!r} ({kind}, "
+                            f"{'spoken' if spoken else 'not spoken'})")
+    except Exception:  # noqa: BLE001  (logging never takes a reply down)
+        pass
+
+
+def _pill_hide() -> None:
+    """Hide only the top pill (the companion keeps its own state)."""
+    try:
+        getattr(OVERLAY, "pill_hide", OVERLAY.hide)()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def failure_line(exc: BaseException) -> str | None:
+    """A plain line for a failure the user can act on: the key (missing, refused, out of credit) or no network.
+    None for anything else."""
+    import httpx
+
+    try:
+        line = key_problem(exc)
+    except Exception:  # noqa: BLE001
+        line = None
+    if line:
+        return line
+    if isinstance(exc, httpx.TransportError):
+        return lang.t("Ich erreiche das Modell gerade nicht. Ist das Internet da?",
+                      "I can't reach the model right now. Is the internet on?")
+    if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 429:
+        return lang.t("Das Modell ist gerade überlastet. Gleich nochmal versuchen.",
+                      "The model is busy right now. Try again in a moment.")
+    if isinstance(exc, PermissionError):
+        return str(exc)
+    try:  # provider trouble (5xx, timeout, "HTTP nnn", the ChatGPT plan's own reason): one plain sentence (spacedive/apikey.py)
+        from spacedive import apikey
+
+        return apikey.explain(exc, again=True) or None
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def handle(brain: Brain, speaker: Speaker, utterance: str, dry: bool, depth: int = 0, plan: Plan | None = None) -> bool:
@@ -382,6 +503,7 @@ def handle(brain: Brain, speaker: Speaker, utterance: str, dry: bool, depth: int
     if depth == 0:
         control.new_task()
         lang.heard(utterance)
+        trail.record("heard", utterance)  # the local trail for Report a Problem (spacedive/trail.py)
         from spacedive.voice import talk
 
         talk.last_route = None
@@ -389,6 +511,7 @@ def handle(brain: Brain, speaker: Speaker, utterance: str, dry: bool, depth: int
         quick = fast.on_final(utterance, dry=dry)
         if quick is not None:
             print(f"  ⚡ {quick}" if quick else "  ⚡ (game)")
+            trail.record("result", quick or "(game)", action="instant")
             return True
         # -- end instant keys
         from spacedive import scope
@@ -400,6 +523,7 @@ def handle(brain: Brain, speaker: Speaker, utterance: str, dry: bool, depth: int
     plan = plan or brain.evaluate(utterance)
     plan = guard.reroute(plan)  # a named shortcut or on-screen field keeps the command on the screen in front
     print(f"  → {plan}")
+    trail.record("route", plan.action, app=plan.args.get("app") or plan.args.get("in_app"), confidence=plan.confidence)
     # A screen task stays whole: the click loop does its steps in order and keeps their context. Split, "confirm"
     # alone or "go to Settings" alone lost it (real-screen run: "…command K and go to Settings" opened System Settings).
     if plan.args.get("compound") and depth == 0 and plan.action != "task":
@@ -441,6 +565,8 @@ def handle(brain: Brain, speaker: Speaker, utterance: str, dry: bool, depth: int
     except Exception as e:  # noqa: BLE001
         reply = "That failed."
         print(f"  ! {e}")
+        trail.record("error", f"{plan.action}: {type(e).__name__}: {e}")
+    trail.record("result", reply if isinstance(reply, str) else "", action=plan.action, ok=not _failed(reply))
     if reply == "__stop__":
         if FEEDBACK == "voice":
             speaker.say(flavor("Bye."), kind="chatter")
@@ -564,7 +690,9 @@ class Session:
         if needs_portaudio:
             self.stt = WhisperServer()
             self.stt.start()
-            self.listener = Listener(device=args.device)
+            open_mic = bool(args.always_on or getattr(args, "smart", False))  # hands-free: never hear our own voice
+            self.listener = Listener(device=args.device, gate=(lambda: bool(
+                getattr(self, "speaker", None) is not None and self.speaker.speaking())) if open_mic else None)
             self.listener.on_level = _buddy_level()  # waveform follows the mic
             self.listener.start()
 
@@ -579,10 +707,13 @@ class Session:
         if len(pcm) < config.SAMPLE_RATE * 0.25:
             return True
         t0 = time.perf_counter()
-        text = self.stt.transcribe(pcm)
+        text = _transcribe(self.stt, pcm)
         stt_ms = int((time.perf_counter() - t0) * 1000)
         if not text:
             print("  (heard nothing)")
+            return True
+        if heard_own_voice(self.speaker, text):
+            print(f"   ·  {text}   (ignored: our own reply)")
             return True
         print(f"🗣  {text}   ({len(pcm)/config.SAMPLE_RATE:.1f}s audio, stt {stt_ms}ms)")
         self.listener.pause(0.3)
@@ -670,10 +801,13 @@ def run_smart(s: Session) -> None:
         pcm = s.listener.next_utterance()
         OVERLAY.set("heard", "Transcribing…")
         t0 = time.perf_counter()
-        text = s.stt.transcribe(pcm)
+        text = _transcribe(s.stt, pcm)
         stt_ms = int((time.perf_counter() - t0) * 1000)
         if not text:
             OVERLAY.set("idle", IDLE_LABEL, revert_after=0.1)
+            continue
+        if heard_own_voice(s.speaker, text):
+            print(f"   ·  {text}   (ignored: our own reply)")
             continue
         OVERLAY.set("heard", text)
         addressed, cmd = strip_wake(text)
@@ -815,6 +949,10 @@ def run_option_space(s: Session) -> None:
         "via_click": False,
     }
     lock = threading.Lock()
+    from spacedive import control as _control
+
+    # A Stop also drops a sentence released but not yet heard: it must not start a command after the stop.
+    _control.on_stop.append(lambda: session.__setitem__("armed_until", 0.0))
 
     def armed() -> bool:
         return session["holding"] or time.monotonic() < session["armed_until"]
@@ -840,9 +978,22 @@ def run_option_space(s: Session) -> None:
         buddy.get().send(cmd="stop_control", on=True)  # "Stop (§)" by the companion while it works
         try:
             reply = execute(plan, dry=s.args.dry_run, speaker=s.speaker, commanded=True)
+            if not control.cancelled():  # stopped (or replaced by a newer command): its reply is not spoken
+                deliver(s.speaker, plan.utterance, reply, s.args.dry_run)
+            return reply
+        except Exception as e:  # noqa: BLE001  (never a silent end: say it failed and why)
+            from spacedive import applog
+            from spacedive.act import synth
+
+            if isinstance(e, synth.Stopped) or control.cancelled():
+                reply = lang.t("Gestoppt.", "Stopped.")  # buddy.finish shows the quiet paused look
+                return reply
+            print("  ! " + applog.error("command", "command failed", e), flush=True)
+            reply = failure_line(e) or lang.t("Das hat nicht geklappt.", "That didn't work.")
             deliver(s.speaker, plan.utterance, reply, s.args.dry_run)
             return reply
         finally:
+            _pill_hide()  # the step pill ("3. Clicked Send") goes when the command is done
             control.end_task(gen)
             buddy.get().send(cmd="stop_control", on=False)
             buddy.get().finish(reply, failed=_failed(reply))  # check mark, short error, or just away
@@ -871,6 +1022,8 @@ def run_option_space(s: Session) -> None:
     def on_final(text: str) -> None:
         # Brief flash of heard text, then hide — never leave an idle "Hold F8" chip.
         if text:
+            if armed():  # a slow model must not drop the command as "not held"; a Stop disarms it (armed_until 0)
+                session["armed_until"] = max(session["armed_until"], time.monotonic() + 30.0)
             lang.heard(text)
             # -- instant keys (spacedive/fast): short key command or game mode, < 1 ms, no model
             quick = fast.on_final(text, dry=s.args.dry_run)
@@ -880,25 +1033,93 @@ def run_option_space(s: Session) -> None:
                 ctrl.reset_utterance()
                 return
             # -- end instant keys
-            # -- corrections while it works (spacedive/amend): passed into the running task, or "stop"
             from spacedive import amend
 
+            # -- answered at once, with or without a running task, never planned
+            if amend.is_hearing_check(text):
+                print(f"🗣  {text}  ✓ mic check", flush=True)
+                session["carry"] = None
+                deliver(s.speaker, text, lang.t("Ja, ich höre dich gut.", "Yes, loud and clear."), s.args.dry_run)
+                _buddy_idle()
+                ctrl.reset_utterance()
+                return
+            if amend.is_hush(text):
+                print(f"🗣  {text}  🔇 hush", flush=True)
+                _hush()
+                OVERLAY.hide()
+                _buddy_idle()
+                ctrl.reset_utterance()
+                return
+            if amend.is_repeat(text) and amend.running() is None:
+                again = _LAST_REPLY[0] or lang.t("Noch nichts zu wiederholen.", "Nothing to repeat yet.")
+                print(f"🗣  {text}  ↺ {again}", flush=True)
+                deliver(s.speaker, text, again, s.args.dry_run)
+                _buddy_idle()
+                ctrl.reset_utterance()
+                return
+            # -- "go on" after a takeover, "wait" or "my turn": the stopped task again, from the current screen
+            again = amend.resume(text)
+            if again:
+                print(f"🗣  {text}  ▶ resume", flush=True)
+                text = again
+            # -- corrections while it works (spacedive/amend): passed into the running task, or "stop"
             taken = amend.intercept(text)
             if taken:
                 print(f"🗣  {text}  ✎ {taken}", flush=True)
                 OVERLAY.set("heard", text, revert_after=1.2)
-                show_correction(text, taken)  # the bar now shows the new instruction; the task goes on
+                if taken in ("paused", "handed_back"):
+                    OVERLAY.set("done", lang.t("Angehalten. Sag „weiter“.", "Paused. Say go on."), revert_after=1.5)
+                    _buddy_idle()
+                else:
+                    show_correction(text, taken)  # the bar now shows the new instruction; the task goes on
                 ctrl.reset_utterance()
                 return
-            text = amend.followup(text) or text  # just finished: "write it to Andrew" carries the previous goal
+            if amend.is_stop(text):  # "stop", "abbrechen", "arrête" with nothing running: never a new task (Freefall)
+                print(f"🗣  {text}  ■ stop", flush=True)
+                from spacedive import control
+
+                control.cancel_task()
+                OVERLAY.set("done", lang.t("Gestoppt", "Stopped"), revert_after=0.8)
+                _buddy_idle()
+                ctrl.reset_utterance()
+                return
+            text = amend.followup(text) or text  # just finished: "send it to Mia" carries the previous goal
             # -- end corrections
+            # -- "um", "okay": nothing to do. "can you", "open the": wait for the rest (next hold or typing, 8 s)
+            from spacedive.voice.partials import join_carry, judge
+
+            text = join_carry(session.get("carry"), text, time.monotonic())
+            session["carry"] = None
+            verdict = judge(text)
+            if verdict == "filler":
+                print(f"🗣  {text}  · filler, nothing to do", flush=True)
+                OVERLAY.hide()
+                _buddy_idle()
+                ctrl.reset_utterance()
+                return
+            if verdict == "incomplete":
+                print(f"🗣  {text}  … waiting for the rest", flush=True)
+                session["carry"] = (text, time.monotonic())
+                OVERLAY.set("heard", text + " …", revert_after=2.5)
+                _buddy_idle()
+                ctrl.reset_utterance()
+                return
             OVERLAY.set("heard", text, revert_after=0.6)
             print(f"🗣  {text}", flush=True)
+            if not s.args.dry_run:  # a question or a remark: its answer starts now, while the intent model runs
+                from spacedive.modes import quick
+                from spacedive.voice import talk
+
+                if talk.is_question(text):
+                    quick.start(text)
             before = len(ctrl.history)
             ctrl.handle_transcript(text, final=True)
             ctrl.wait_until_idle(timeout_s=8.0)
+            give_up = time.monotonic() + 60.0
+            while ctrl.deciding_final() and time.monotonic() < give_up and armed():
+                time.sleep(0.05)  # a slow model: the final is still being planned, never plan it a second time
             # If mid-sentence already opened the app, the rest must still run on release.
-            if len(ctrl.history) == before and armed():
+            if len(ctrl.history) == before and not ctrl.claimed() and armed():
                 try:
                     plan = ctrl.plan_for(text) or s.brain.evaluate(text)
                     print(f"  → final-fallback {plan}", flush=True)
@@ -909,11 +1130,25 @@ def run_option_space(s: Session) -> None:
                     from spacedive import applog
 
                     print("  ! " + applog.error("final-fallback", "command failed", e), flush=True)
+                    line = failure_line(e) or lang.t("Ich erreiche das Modell gerade nicht.", "Couldn't reach the model.")
+                    OVERLAY.set("error", line[:120], revert_after=3.0)
+                    _buddy_idle()
+                    deliver(s.speaker, text, line, s.args.dry_run)
             ctrl.reset_utterance()
         else:
-            print("  · SFSpeech final empty", flush=True)
+            with lock:
+                eng = session.get("engine") or session.get("last_engine")
+            source = getattr(eng, "last_source", "")
+            print(f"  · nothing to act on ({source or 'empty'})", flush=True)
             fast.on_final("", dry=s.args.dry_run)  # instant keys: close the utterance (game mode listens again)
-            OVERLAY.hide()
+            _buddy_idle()  # the spinner from key-up never stays
+            if source == "none":  # speech, but no model answered and Apple had no words
+                OVERLAY.set("error", lang.t("Nicht verstanden. Tippen: ⇧⌘Leertaste", "Couldn't make that out. Type: ⇧⌘Space"),
+                            revert_after=2.5)
+            elif source == "silence":
+                OVERLAY.set("error", lang.t("Nichts gehört", "No speech heard"), revert_after=1.5)
+            else:
+                OVERLAY.hide()
             ctrl.reset_utterance()
 
     def on_error(message: str) -> None:
@@ -923,29 +1158,39 @@ def run_option_space(s: Session) -> None:
         print("  ! " + applog.error("speech", message), flush=True)
         OVERLAY.set("error", message[:80], revert_after=2.5)
 
-    # Quitting is Esc twice within SPACEDIVE_QUIT_WINDOW (0.6 s), see spacedive/control.py StopKey. A quick double press
-    # of the talk key no longer quits: it was too easy to hit by accident.
+    # Esc twice within SPACEDIVE_QUIT_WINDOW (0.6 s) stops everything; Control-Option-Esc twice quits (spacedive/control.py
+    # StopKey). A quick double press of the talk key never quits: it was too easy to hit by accident.
 
-    def on_press(*, via_click: bool = False) -> None:
-        if approver.answer_pending(True):
+    def on_press(*, via_click: bool = False, at: float | None = None) -> None:
+        # `at`: when the key went down. A press from before an approval question opened never answers it.
+        # A question is waiting: a tap says yes (on key up); a hold says no and what to do instead.
+        if approver.pending and not via_click and (at is None or at >= getattr(approver, "_opened_at", 0.0)):
+            session["ask_press"] = at if at is not None else time.monotonic()
+        elif approver.answer_pending(True, at=at):
             print(f"  ✓ approved ({HOLD_LABEL})", flush=True)
             ding(SOUND_START)
             return
-        from spacedive import control, safety
+        from spacedive import amend, control, safety
 
         if safety.paused():  # pause everything: the talk key only shows the line
             if not safety.say(safety.PAUSED_LINE):
                 OVERLAY.set("error", safety.PAUSED_LINE, revert_after=3.0)
             return
         stopped_at = 0.0
-        if press_stops_task(control):  # § while a task runs: stop it at once; a tap ends there, a hold says the new command
+        asking = bool(session.get("ask_press"))
+        amend.hold_running("press")  # a correction said in this hold goes on with the stopped (or declined) task
+        if not asking and press_stops_task(control):  # § while a task runs: stop it; a tap ends there, a hold says the new command
             stopped_at = time.monotonic()
             ding(SOUND_STOP)
         _barge_in(s.speaker)  # talking over Spacedive: its reply stops at once
-        control.new_task()
+        if not asking:
+            control.new_task()  # (a hold during a question keeps the task: it hears "no" and the correction)
         from spacedive.see import screen as _screen
 
         _screen.prime()  # capture + read the front window in the background, ready before the user stops speaking
+        from spacedive.brain import warm
+
+        warm.listen_started()  # open the model connections now, so the first decision skips the handshake
         with lock:
             if session["holding"]:
                 return
@@ -958,11 +1203,13 @@ def run_option_space(s: Session) -> None:
             ding(SOUND_START)
             OVERLAY.set("listening", "…")
             _buddy_call("circle_start")  # circle something with the pointer while you talk
-            eng = AppleLiveSpeech(on_partial, on_final, on_error, hold_mode=True, on_level=_buddy_level())  # orb/waveform follow the mic
+            eng = AppleLiveSpeech(on_partial, on_final, on_error, hold_mode=True, on_level=_buddy_level(),  # orb/waveform follow the mic
+                                  clip=_clip_recorder())  # the whole hold → text at key up (spacedive/voice/clip.py)
             session["engine"] = eng
         try:
             eng.start()
-            print("  · SFSpeech started (hold F8)", flush=True)
+            print(f"  · listening (Apple live text {'on' if eng._apple else 'off'}, "
+                  f"clip model {'on' if eng.clip is not None else 'off'})", flush=True)
         except PermissionError as e:
             on_error(str(e))
             with lock:
@@ -984,6 +1231,22 @@ def run_option_space(s: Session) -> None:
         with lock:
             if not session["holding"]:
                 return
+            ask_at = session.pop("ask_press", None)
+            if ask_at is not None:
+                tap = is_stop_tap(ask_at, time.monotonic())
+                approver.answer_pending(tap, at=ask_at)  # tap: yes; hold: no, the words that follow correct the task
+                print(f"  {'✓ approved' if tap else '✗ declined, listening for what instead'} ({HOLD_LABEL})", flush=True)
+                if tap:
+                    session["holding"] = False
+                    session["via_click"] = False
+                    session["armed_until"] = 0.0
+                    eng = session["engine"]
+                    session["engine"] = None
+                    if eng is not None:
+                        eng.stop()
+                    OVERLAY.hide()
+                    _buddy_call("circle_end")
+                    return
             if is_stop_tap(session.pop("stopped_at", 0.0), time.monotonic()):
                 session["holding"] = False  # a quick tap that stopped a task: just the stop, no new command
                 session["via_click"] = False
@@ -1002,9 +1265,10 @@ def run_option_space(s: Session) -> None:
             session["armed_until"] = time.monotonic() + 12.0
             eng = session["engine"]
             session["engine"] = None
+            session["last_engine"] = eng  # its last_source says why a hold gave no words
             ding(SOUND_STOP)
         # Hide immediately so the browser is clear; on_final may briefly flash heard text.
-        OVERLAY.hide()
+        _pill_hide()
         _buddy_call("circle_end")  # a closed loop comes back as the region for this task
         try:  # "click this": the pointer position (and the element under it) as the talk key goes up
             from spacedive.pointer import here
@@ -1012,7 +1276,8 @@ def run_option_space(s: Session) -> None:
             threading.Thread(target=here.remember, daemon=True, name="pointer-here").start()
         except Exception:  # noqa: BLE001
             pass
-        _buddy_busy()  # visible at once (<~10 ms): the spinner shows while the final transcript and the decision arrive
+        if eng is not None and (getattr(eng, "_listening", False) or getattr(eng, "_parked", None) is not None):
+            _buddy_busy()  # visible at once (<~10 ms): the spinner shows while the final transcript and the decision arrive
         if eng is not None:
             eng.finish_hold()
 
@@ -1039,6 +1304,7 @@ def run_option_space(s: Session) -> None:
         from spacedive import amend, control
 
         lang.heard(text)
+        supersede_voice(session, lock)  # a voice final still on its way must not run as well
         if amend.running() is None:  # a new command (a running task takes it as a correction instead)
             _barge_in(s.speaker)
             control.new_task()
@@ -1117,13 +1383,32 @@ def run_always_on(s: Session) -> None:
         return reply
 
     ctrl = PartialController(s.brain, exec_plan, dry=s.args.dry_run)
+    from spacedive.voice.audio import Stall
+    from spacedive.voice.partials import join_carry, judge
+
+    stall = Stall(2.0)  # words that stop changing end the sentence in a loud room
+    carry: tuple[str, float] | None = None
     try:
         while True:
+            stall.reset()
             pcm_final = s.listener.next_utterance_with_partials(
-                on_partial=lambda pcm: _feed_rolling(s, ctrl, pcm),
+                on_partial=lambda pcm: _feed_rolling(s, ctrl, pcm, stall),
                 partial_every_ms=450,
+                stalled=stall,
             )
-            text = s.stt.transcribe(pcm_final) if len(pcm_final) >= config.SAMPLE_RATE * 0.25 else ""
+            text = _transcribe(s.stt, pcm_final) if len(pcm_final) >= config.SAMPLE_RATE * 0.25 else ""
+            if text and heard_own_voice(s.speaker, text):
+                print(f"   ·  {text}   (ignored: our own reply)")
+                text = ""
+            if text:
+                text = join_carry(carry, text, time.monotonic())
+                carry = None
+                verdict = judge(text)
+                if verdict != "complete":
+                    print(f"   ·  {text}   ({verdict})")
+                    if verdict == "incomplete":
+                        carry = (text, time.monotonic())
+                    text = ""
             if text:
                 print(f"🗣  {text}   ({len(pcm_final)/config.SAMPLE_RATE:.1f}s audio)")
                 ctrl.handle_transcript(text, final=True)
@@ -1136,13 +1421,15 @@ def run_always_on(s: Session) -> None:
         ctrl.close()
 
 
-def _feed_rolling(s: Session, ctrl: Any, pcm: np.ndarray) -> None:
+def _feed_rolling(s: Session, ctrl: Any, pcm: np.ndarray, stall: Any = None) -> None:
     if len(pcm) < config.SAMPLE_RATE * 0.4:
         return
     try:
         text = s.stt.transcribe(pcm)
     except Exception:
         return
+    if stall is not None and text:
+        stall.update(text)
     if text:
         print(f"  … partial: {text}")
         ctrl.handle_transcript(text, final=False)
@@ -1238,6 +1525,25 @@ def _buddy_feed(name: str, *args: Any) -> None:
         pass
 
 
+def supersede_voice(session: dict, lock: Any) -> bool:
+    """A typed command replaces what the talk key heard but has not delivered yet: that engine is stopped, so its late
+    final never runs too. Returns True when a pending voice final was dropped."""
+    with lock:
+        eng = session.get("engine") or session.get("last_engine")
+        holding = session.get("holding")
+        if holding:
+            session["holding"] = False
+            session["engine"] = None
+    if eng is None or getattr(eng, "_delivered", False):
+        return False
+    try:
+        eng.stop()
+    except Exception:  # noqa: BLE001
+        return False
+    print("  · typed command replaces the voice one still on its way", flush=True)
+    return True
+
+
 STOP_TAP_S = 0.45  # a talk-key press shorter than this, made while a task ran, is only a stop
 
 
@@ -1321,6 +1627,39 @@ def _start_panel() -> bool:
         return False
 
 
+def _clip_recorder():  # noqa: ANN202
+    """A recorder for this hold when a clip model can be asked (spacedive/voice/clip.py), else None (Apple's final)."""
+    try:
+        from spacedive.voice import clip
+
+        return clip.ClipRecorder() if clip.available() else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _buddy_idle() -> None:
+    try:
+        from spacedive.pointer import buddy
+
+        b = buddy.get()
+        if b.available:
+            b.state("idle")
+    except Exception:  # noqa: BLE001  (feedback only)
+        pass
+
+
+def _transcribe(stt, pcm) -> str:
+    """One transcription for the listening loops: a failed request (network, key, model) prints why and counts as
+    nothing heard, so the loop keeps listening instead of ending."""
+    try:
+        return stt.transcribe(pcm) or ""
+    except Exception as e:  # noqa: BLE001
+        from spacedive import applog
+
+        print("  ! " + applog.error("speech", "transcription failed", e), flush=True)
+        return ""
+
+
 def _buddy_busy() -> None:
     try:
         from spacedive.pointer import buddy
@@ -1350,6 +1689,7 @@ def _mirror_to_buddy(overlay) -> None:
         b.state("idle")
 
     overlay.set, overlay.hide = set_both, hide_both
+    overlay.pill_hide = hide_  # only the top pill: the companion keeps what it shows
     b.state("idle")  # start the buddy next to the cursor
 
 
@@ -1378,30 +1718,59 @@ def stop_task() -> None:
     """Menu bar «Stop task» / Control-Option-Esc: the running agent stops after its current step."""
     from spacedive import control
 
+    running = control.task_active()
     control.cancel_task()
-    OVERLAY.set("error", "Gestoppt", revert_after=1.5)
+    if running:  # the quiet paused look by the pointer, never a red error or the done burst; nothing when idle
+        try:
+            from spacedive.pointer import buddy
+
+            b = buddy.get()
+            if b.available:
+                b.companion("paused", lang.t("Gestoppt", "Stopped"))
+        except Exception:  # noqa: BLE001  (feedback only)
+            pass
 
 
 def _quit_from_keys() -> None:
     from spacedive import applog, control
 
-    applog.info("app", "quit: Esc twice")
+    applog.info("app", "quit: Control-Option-Esc twice")
     try:
-        OVERLAY.set("done", lang.t("Spacedive aus", "Spacedive off"), revert_after=1.0)
+        OVERLAY.set("done", lang.t("Spacedive ist aus. Wieder öffnen: Programme › Spacedive",
+                                   "Spacedive is off. Open it again from Applications."), revert_after=3.0)
     except Exception:  # noqa: BLE001
         pass
     control.quit_now()
 
 
+_SPEAKER: list = [None]  # the session's speaker once it exists: Esc hushes it, every Stop silences it
+
+
+def _speaking() -> bool:
+    sp = _SPEAKER[0]
+    return bool(sp is not None and sp.speaking())
+
+
+def _hush() -> None:
+    sp = _SPEAKER[0]
+    if sp is not None:
+        sp.interrupt()
+    _caption("")  # the answer goes with its voice
+
+
 def start_stop_controls() -> None:
-    """Global keys: Esc twice within ~0.6 s quits (SPACEDIVE_QUIT_WINDOW); Control-Option-Esc once stops the task,
-    twice quits. Needs the same permission as the talk key; Esc itself always reaches the app in front."""
+    """Global keys: Esc stops a running task or hushes the voice; Esc twice within ~0.6 s (SPACEDIVE_QUIT_WINDOW)
+    stops both and never quits; Control-Option-Esc once stops the task, twice quits. Needs the same permission as
+    the talk key; Esc itself always reaches the app in front."""
     from spacedive import control
 
-    key = control.StopKey(on_stop=stop_task, on_quit=_quit_from_keys, on_esc=control.esc_stops(stop_task))
+    if _hush not in control.on_stop:
+        control.on_stop.append(_hush)  # every Stop (menu, keys, ×, the talk key, a takeover) also ends the speech
+    key = control.StopKey(on_stop=stop_task, on_quit=_quit_from_keys,
+                          on_esc=control.esc_stops(stop_task, speaking=_speaking, hush=_hush))
     if key.start():
-        print(f"  · stop keys ready: Esc stops a running task, Esc twice (within {key.quit_window_s:g} s) quits; "
-              "Control-Option-Esc stops the task", flush=True)
+        print(f"  · stop keys ready: Esc stops a running task or the voice, Esc twice (within {key.quit_window_s:g} s) "
+              "stops everything; Control-Option-Esc stops the task, twice quits", flush=True)
     else:
         print("  · stop key unavailable (no Accessibility/Input Monitoring); use the menu bar", flush=True)
 
@@ -1432,6 +1801,13 @@ def run_voice(args: argparse.Namespace) -> None:
     def worker() -> None:
         start_stop_controls()
         s = Session(args)
+        _SPEAKER[0] = s.speaker  # Esc and Stop silence this voice (start_stop_controls)
+        try:
+            from spacedive.voice import tts as _tts
+
+            _tts.set_default(s.speaker)  # guide steps and suggestions speak on this voice too, so Esc hushes them
+        except Exception:  # noqa: BLE001
+            pass
         try:
             if args.ptt:
                 run_ptt(s)
@@ -1514,6 +1890,10 @@ def _main() -> None:
         from spacedive import applog
 
         return applog.main(sys.argv[2:])
+    if sys.argv[1:2] == ["report"]:  # spacedive report: the last steps + version as a zip in ~/Downloads (spacedive/trail.py)
+        from spacedive import trail as trail_mod
+
+        return trail_mod.main(sys.argv[2:])
     if sys.argv[1:2] == ["demo"]:  # spacedive demo ["goal"]: scripted dry run, no key, no network (spacedive/demo.py)
         from spacedive import demo
 
@@ -1592,8 +1972,8 @@ def _main() -> None:
         run_goal(args)
     else:
         if not (args.ptt or args.always_on or args.smart or args.hold) and not _speech_usage_declared():
-            print("Voice needs Spacedive.app: macOS gives the microphone and speech recognition to that app, not to\n"
-                  "this terminal. Start it with: spacedive   (check what is missing: spacedive doctor)", file=sys.stderr)
+            print("Voice needs Spacedive.app: macOS gives the microphone to that app, not to this terminal.\n"
+                  "Start it with: spacedive   (check what is missing: spacedive doctor)", file=sys.stderr)
             return 2
         run_voice(args)
 

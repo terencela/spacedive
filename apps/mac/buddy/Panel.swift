@@ -356,16 +356,31 @@ func panelObserve(_ cmd: String, _ msg: [String: Any]) {
         let shown = s.notice
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { if s.notice == shown { s.notice = nil } }
     case "listen_start": s.listening = true
-    case "listen_end", "dismiss": s.listening = false
+    case "listen_end", "dismiss", "error", "done": s.listening = false  // a failed mic or a finished turn is not listening
+    case "state": if str("state") == "idle" { s.listening = false }
     default: break
     }
 }
 
 // MARK: - View
 
+/// The open question, without the companion's per-frame motion: the panel re-renders only when the question
+/// itself changes (asked, hovered, answered), never at the companion's 120 Hz.
+@MainActor
+final class AskWatch: ObservableObject {
+    static let shared = AskWatch()
+    @Published private(set) var confirm: CompanionModel.Confirm?
+    private var sub: AnyCancellable?
+    init() {
+        let source = CompanionModel.shared
+        confirm = source.confirm
+        sub = source.$confirm.removeDuplicates().sink { [weak self] c in self?.confirm = c }
+    }
+}
+
 struct PanelView: View {
     @ObservedObject var store: PanelStore
-    @ObservedObject var companion: CompanionModel
+    @ObservedObject var ask: AskWatch
     @FocusState private var lineFocused: Bool
     /// Snapshots: draw the field's text instead of a live NSTextField, and freeze the clock.
     var still = false
@@ -382,8 +397,27 @@ struct PanelView: View {
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 12)
+            // A long task never pushes the footer off screen: when the window is capped (MenuBarPanel.place) this
+            // part scrolls and the ask line and the footer stay.
+            ViewThatFits(in: .vertical) {
+                middle
+                ScrollView(.vertical) { middle }
+            }
+            Rectangle().fill(SD.hairline).frame(height: 0.5)
+            footer.padding(.horizontal, 14).frame(height: 34)
+        }
+        .frame(width: 372)
+        .animation(SD.Motion.soft, value: store.current?.id)
+        .animation(SD.Motion.snappy, value: store.choosingMode)
+        .animation(SD.Motion.snappy, value: store.paused)
+        .onAppear { if !still { store.refreshExamples() } }
+    }
+
+    /// The task in the air, the last landing, tries and the logbook.
+    @ViewBuilder private var middle: some View {
+        VStack(spacing: 0) {
             if let t = store.current {
-                FlightLog(task: t, store: store, companion: companion, still: still)
+                FlightLog(task: t, store: store, ask: ask, still: still)
                     .padding(.horizontal, 12).padding(.bottom, 12)
                     .transition(.opacity.combined(with: .offset(y: -6)))
             } else if let l = store.landed {
@@ -397,14 +431,7 @@ struct PanelView: View {
             if !store.recent.isEmpty && store.current == nil {
                 logbook.padding(.horizontal, 12).padding(.bottom, 8)
             }
-            Rectangle().fill(SD.hairline).frame(height: 0.5)
-            footer.padding(.horizontal, 14).frame(height: 34)
         }
-        .frame(width: 372)
-        .animation(SD.Motion.soft, value: store.current?.id)
-        .animation(SD.Motion.snappy, value: store.choosingMode)
-        .animation(SD.Motion.snappy, value: store.paused)
-        .onAppear { if !still { store.refreshExamples() } }
     }
 
     // MARK: Header: name, pilot, pause, settings
@@ -625,7 +652,7 @@ struct PanelView: View {
 
     private var footer: some View {
         HStack(spacing: 14) {
-            Text(store.statusLine(asking: companion.confirm != nil))
+            Text(store.statusLine(asking: ask.confirm != nil))
                 .font(SD.Font.callout).foregroundStyle(SD.ink3).lineLimit(1)
             Spacer()
             Button("Quit") { store.quit() }.buttonStyle(SDLinkButton())
@@ -638,7 +665,7 @@ struct PanelView: View {
 struct FlightLog: View {
     let task: PanelTask
     @ObservedObject var store: PanelStore
-    @ObservedObject var companion: CompanionModel
+    @ObservedObject var ask: AskWatch
     var still = false
 
     private enum Kind: Equatable { case done, active, asking, next }
@@ -660,7 +687,7 @@ struct FlightLog: View {
         if let i = out.lastIndex(where: { $0.kind == .done }) {
             for j in out.indices where j != i { out[j].undo = false }
         }
-        if let c = companion.confirm {
+        if let c = ask.confirm {
             if let last = out.last, last.kind == .active { out.removeLast() }
             out.append(Entry(id: "ask-\(c.id)", kind: .asking, label: c.summary))
         }
@@ -735,8 +762,8 @@ struct FlightLog: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityLabel("Why: \(why)")
                 }
-                if e.kind == .asking, let c = companion.confirm {
-                    AskBlock(confirm: c, companion: companion, still: still).padding(.top, 4)
+                if e.kind == .asking, let c = ask.confirm {
+                    AskBlock(confirm: c, still: still).padding(.top, 4)
                 }
             }
             .padding(.bottom, last ? 0 : 8)
@@ -802,10 +829,14 @@ struct DescentDot: View {
 /// The question before a risky step: what will go out, exactly, and the answer. The bar drains; running out is no.
 struct AskBlock: View {
     let confirm: CompanionModel.Confirm
-    @ObservedObject var companion: CompanionModel
     var still = false
 
     var body: some View {
+        // Its own clock: the countdown drains without the companion's per-frame updates.
+        TimelineView(.periodic(from: .now, by: 0.25)) { _ in content }
+    }
+
+    @ViewBuilder private var content: some View {
         let left = confirm.remaining(at: still ? confirm.start + confirm.total * 0.35 : CompanionModel.now)
         VStack(alignment: .leading, spacing: 8) {
             if !confirm.detail.isEmpty {
@@ -826,9 +857,9 @@ struct AskBlock: View {
                 .accessibilityLabel("What will go out: " + confirm.detailRows.map { "\($0.0) \($0.1)" }.joined(separator: ". "))
             }
             HStack(spacing: 6) {
-                Button("No") { companion.answerConfirm(false) }.buttonStyle(SDSmallButton())
+                Button("No") { CompanionModel.shared.answerConfirm(false) }.buttonStyle(SDSmallButton())
                     .keyboardShortcut(.cancelAction)
-                Button("Yes, go") { companion.answerConfirm(true) }.buttonStyle(SDSmallButton(tint: SD.blue))
+                Button("Yes, go") { CompanionModel.shared.answerConfirm(true) }.buttonStyle(SDSmallButton(tint: SD.blue))
                 Spacer(minLength: 8)
                 DrainBar(fraction: left / max(confirm.total, 1)).frame(width: 64, height: 3)
                 Text("\(Int(left.rounded(.up))) s").font(SD.Font.digits).foregroundStyle(SD.ink3)
@@ -884,6 +915,7 @@ struct LandingCard: View {
             Text(item.title).font(SD.Font.body).foregroundStyle(SD.ink2).lineLimit(2)
             if let reply = item.reply {
                 Text(reply).font(SD.Font.body).foregroundStyle(SD.ink).textSelection(.enabled)
+                    .lineLimit(8).truncationMode(.tail)  // the whole answer goes to Copy; the card shows the start
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(9).frame(maxWidth: .infinity, alignment: .leading)
                     .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(SD.paperRaised))
@@ -1012,7 +1044,7 @@ struct PanelRoot: View {
     @ObservedObject var store: PanelStore
     var still = false
     var body: some View {
-        PanelView(store: store, companion: CompanionModel.shared, still: still)
+        PanelView(store: store, ask: AskWatch.shared, still: still)
             .background(PanelSurface())
             .clipShape(RoundedRectangle(cornerRadius: SD.Radius.panel, style: .continuous))
     }
@@ -1029,6 +1061,10 @@ final class MenuBarPanel: NSObject {
     private var item: NSStatusItem?
     private var panel: PanelWindow?
     private var host: NSHostingView<AnyView>?
+    /// An offscreen copy of the panel's content, never in a window: it only measures the height the content wants.
+    /// The visible hosting view never sizes its window (PanelHosting.swift); `place()` is the only owner.
+    private var measure: NSHostingView<AnyView>?
+    private var pendingShrink: DispatchWorkItem?
     private var outside: Any?
     private var escape: Any?
     private var sizeWatch: AnyCancellable?
@@ -1080,6 +1116,7 @@ final class MenuBarPanel: NSObject {
             pause.target = self
             menu.addItem(withTitle: "Logbook…", action: #selector(logbook), keyEquivalent: "").target = self
             menu.addItem(withTitle: "Settings…", action: #selector(settings), keyEquivalent: ",").target = self
+            menu.addItem(withTitle: "Report a Problem…", action: #selector(report), keyEquivalent: "").target = self
             menu.addItem(.separator())
             menu.addItem(withTitle: "Quit Spacedive", action: #selector(quit), keyEquivalent: "q").target = self
             menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
@@ -1092,6 +1129,8 @@ final class MenuBarPanel: NSObject {
     @objc private func settings() { store.openSettings() }
     @objc private func logbook() { hide(); store.openLogbook() }
     @objc private func quit() { store.quit() }
+    /// Saves the last steps and the version as a zip in Downloads (spacedive/trail.py); nothing is uploaded.
+    @objc private func report() { store.emitter(["event": "report"]) }
 
     func toggle() {
         if let panel, panel.isVisible { hide() } else { show() }
@@ -1132,8 +1171,11 @@ final class MenuBarPanel: NSObject {
     }
 
     private func make() -> PanelWindow {
-        let h = NSHostingView(rootView: AnyView(PanelRoot(store: store)))
-        let size = h.fittingSize
+        // Top-aligned: while a shrink waits, the spare height sits below the panel, not around it.
+        let h = PanelHosting.make(PanelRoot(store: store).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top))
+        let m = NSHostingView(rootView: AnyView(PanelRoot(store: store)))
+        measure = m
+        let size = m.fittingSize
         let p = PanelWindow(contentRect: NSRect(origin: .zero, size: size),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         p.isFloatingPanel = true
@@ -1149,20 +1191,40 @@ final class MenuBarPanel: NSObject {
         p.contentView = h
         host = h
         panel = p
-        // Content grows and shrinks (a task starts, ends): keep the top edge under the menu bar.
-        sizeWatch = store.objectWillChange.merge(with: CompanionModel.shared.objectWillChange)
+        // Content grows and shrinks (a task starts, ends, a question opens): keep the top edge under the menu bar.
+        // Only the question matters from the companion, never its per-frame motion (that kept resetting the wait).
+        let asked = CompanionModel.shared.$confirm.map { $0?.id }.removeDuplicates().map { _ in () }
+        sizeWatch = store.objectWillChange.map { _ in () }.merge(with: asked)
             .debounce(for: .milliseconds(30), scheduler: RunLoop.main)
             .sink { [weak self] _ in MainActor.assumeIsolated { if let p = self?.panel, p.isVisible { self?.place(p) } } }
         return p
     }
 
-    private func place(_ p: PanelWindow) {
+    /// Sizes and places the panel: under its menu-bar icon, inside the visible screen, never taller than it (the
+    /// middle scrolls), on whole pixels. Grows at once; shrinks after a short wait so fading rows are not clipped.
+    private func place(_ p: PanelWindow, now: Bool = false) {
         guard let button = item?.button, let bw = button.window else { return }
-        let size = host?.fittingSize ?? p.frame.size
         let anchor = bw.frame
-        let visible = bw.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? anchor
+        let screen = bw.screen ?? NSScreen.main
+        let visible = screen?.visibleFrame ?? anchor
+        let size = measure?.fittingSize ?? p.frame.size
+        guard size.width > 0, size.height > 0 else { return }
         let x = min(max(anchor.midX - size.width / 2, visible.minX + 8), visible.maxX - size.width - 8)
-        let y = anchor.minY - size.height - 6
-        p.setFrame(NSRect(x: x, y: y, width: size.width, height: size.height), display: true)
+        let wanted = CGRect(x: x, y: anchor.minY - size.height - 6, width: size.width, height: size.height)
+        let target = pixelAligned(panelFrame(wanted, visible: visible), scale: screen?.backingScaleFactor ?? 2)
+        pendingShrink?.cancel()
+        pendingShrink = nil
+        if p.frame == target { return }
+        if now || !p.isVisible || target.height >= p.frame.height {
+            p.setFrame(target, display: false)
+            return
+        }
+        let work = DispatchWorkItem { [weak self, weak p] in
+            guard let self, let p else { return }
+            self.pendingShrink = nil
+            self.place(p, now: true)
+        }
+        pendingShrink = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
     }
 }

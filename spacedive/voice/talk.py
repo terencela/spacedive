@@ -14,7 +14,7 @@ from __future__ import annotations
 import os
 import re
 
-ANSWER_ROUTES = {"ask", "document", "camera"}  # camera: "what am I holding" (a written list sets "camera_write")
+ANSWER_ROUTES = {"ask", "document", "camera", "answer"}  # camera: "what am I holding" (a written list sets "camera_write"); answer: spacedive/modes/answer.py
 last_route: str | None = None  # set by the router for the current command
 
 _QUESTION = re.compile(

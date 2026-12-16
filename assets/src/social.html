@@ -1,8 +1,69 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="base.css">
 <style>
-  /* GitHub social preview, 1200x630: the hero, scaled to fit. */
-  body { width: 1200px; height: 630px; }
-  iframe { border: 0; width: 1280px; height: 640px; transform: scale(0.984375); transform-origin: 0 0; margin-left: -30px; }
+  /* GitHub social preview, 1280x640. A real NASA photo of the edge of space (ISS072-E-30246, public domain):
+     the name's story. The pointer dives head first from the pill toward the sunrise on the horizon. */
+  html, body { margin: 0; }
+  body { width: 1280px; height: 640px; overflow: hidden; position: relative; background: #02040b; color: #f4f6ff;
+    font-family: -apple-system, "SF Pro Display", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+  .photo { position: absolute; inset: 0; background: url(photo/earth.jpg) center / cover no-repeat; transform: translateY(58px) scale(1.12); transform-origin: 70% 100%; }
+  /* keep the text side calm: darken the left, leave the sunrise untouched */
+  .shade { position: absolute; inset: 0;
+    background: linear-gradient(90deg, rgba(2,4,11,.82) 0%, rgba(2,4,11,.55) 38%, rgba(2,4,11,0) 62%); }
+  .brand { position: absolute; left: 84px; top: 74px; height: 46px; }
+  h1 { position: absolute; left: 82px; top: 150px; margin: 0; font-size: 80px; line-height: 0.98; font-weight: 700;
+    letter-spacing: -0.04em; }
+  .sub { position: absolute; left: 86px; top: 348px; margin: 0; font-size: 25px; line-height: 1.35; font-weight: 500;
+    color: #c3cbe8; letter-spacing: -0.01em; }
+  .alt { position: absolute; left: 86px; bottom: 62px; margin: 0; font-size: 19px; font-weight: 500; color: #8e98bd; letter-spacing: -0.005em; }
+  .alt b { color: #e9edff; font-weight: 600; }
+
+  .notch { position: absolute; left: 760px; top: 96px; transform: none; height: 54px; font-size: 19px; padding: 0 20px 0 16px; gap: 12px;
+    box-shadow: 0 0 0 1px rgba(255,255,255,.14), 0 18px 40px rgba(0,0,0,.55); border-radius: 27px; }
+  .notch .orb { width: 16px; height: 16px; }
+  svg.fx { position: absolute; inset: 0; }
+  #diver { position: absolute; }
 </style></head>
-<body><iframe src="hero.html" scrolling="no"></iframe></body></html>
+<body>
+  <div class="photo"></div>
+  <div class="shade"></div>
+  <img class="brand" src="../spacedive-logo-dark.png" alt="Spacedive">
+  <h1>Say the task.<br>Your Mac does it.</h1>
+  <p class="sub">Open-source Skydive for macOS.<br>Any app, any model, nothing risky without your OK.</p>
+  <p class="alt">Skydive jumps from 4,000 m. <b>We jump from 39,000, the edge of space.</b></p>
+
+  <div class="notch" id="pill"></div>
+  <svg class="fx" id="fx" width="1280" height="640"></svg>
+  <div id="diver"></div>
+
+<script src="brand.js"></script>
+<script>
+  // the pill: listening, with the words already in
+  const bars = [6, 11, 16, 9, 14, 7, 12, 5].map((h) => `<b style="height:${h}px"></b>`).join("");
+  document.getElementById("pill").innerHTML =
+    `<span class="orb"></span><span>Post the launch on LinkedIn</span><span class="bars">${bars}</span>`;
+
+  // the dive: from just under the pill, curving down to the sunrise on the horizon
+  const P0 = [905, 176], C = [990, 236], P1 = [1062, 398];
+  const c = cometPath(P0, C, P1, 0.0, 1.0, 26);
+  document.getElementById("fx").innerHTML = `
+    <defs><linearGradient id="cg" gradientUnits="userSpaceOnUse" x1="${c.tail[0]}" y1="${c.tail[1]}" x2="${c.head[0]}" y2="${c.head[1]}">
+      <stop offset="0" stop-color="#6b5cff" stop-opacity="0"/><stop offset=".55" stop-color="#6b5cff" stop-opacity=".55"/>
+      <stop offset="1" stop-color="#5c8dff" stop-opacity=".95"/></linearGradient></defs>
+    <path d="${c.d}" fill="url(#cg)"/>`;
+
+  // the arrow, head first along the path's end direction
+  const SIZE = 66;
+  const dx = P1[0] - C[0], dy = P1[1] - C[1];
+  const travel = Math.atan2(dy, dx) * 180 / Math.PI;      // direction of travel
+  const tipDir = Math.atan2(3 - 14, 3 - 14) * 180 / Math.PI; // the arrow's tip points up-left from its centre
+  const d = document.getElementById("diver");
+  d.innerHTML = arrowSVG(SIZE, "idle", true);
+  const tip = [3 / 28 * SIZE, 3 / 28 * SIZE];
+  d.style.left = (P1[0] - SIZE / 2) + "px";
+  d.style.top = (P1[1] - SIZE / 2) + "px";
+  d.style.width = SIZE + "px"; d.style.height = SIZE + "px";
+  d.style.transform = `rotate(${travel - tipDir}deg) translate(${SIZE / 2 - tip[0]}px, ${SIZE / 2 - tip[1]}px)`;
+  d.style.transformOrigin = "50% 50%";
+</script>
+</body></html>

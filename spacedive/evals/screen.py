@@ -295,6 +295,10 @@ class MacScreen(Screen):
         region = region or self.bounds()
         if self._capture:
             return self._capture(region)
+        from spacedive.see.screen import capture_allowed
+
+        if not capture_allowed():
+            raise PermissionError("Screen Recording is off for Spacedive")
         with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as f:
             path = Path(f.name)
         try:

@@ -12,6 +12,7 @@ Needs Accessibility (or Input Monitoring) permission for Spacedive.
 """
 from __future__ import annotations
 
+import queue
 import subprocess
 import threading
 import time
@@ -52,13 +53,22 @@ def talk_keycodes(layout: str | None = None) -> frozenset[int]:
 HOLD_LABEL = "key left of 1"
 
 # Settings > Talk key (SPACEDIVE_TALK_KEY): section (default, the key left of 1) | right_option | fn | f5 |
-# key:<keycode>[:<modifier flags>] (a recorded shortcut). Modifier keys arrive as flagsChanged events.
+# key:<keycode>[:<modifier flags>] (a recorded shortcut). Modifier keys arrive as flagsChanged events: right Option
+# (61), fn (63), right Command (54, key:54) and right Control (62, key:62) can be held on their own.
 F5_KEYCODE = 96
 FN_KEYCODE = 63
-FLAG_OPTION = 0x80000        # kCGEventFlagMaskAlternate
+FLAG_OPTION = 0x80000        # kCGEventFlagMaskAlternate (either Option key)
 FLAG_FN = 0x800000           # kCGEventFlagMaskSecondaryFn
+LEFT_OPTION_BIT = 0x20       # NX_DEVICELALTKEYMASK: which Option key is down
+RIGHT_OPTION_BIT = 0x40      # NX_DEVICERALTKEYMASK
+FLAG_COMMAND_ = 0x100000     # kCGEventFlagMaskCommand (FLAG_COMMAND below, for the chord)
+FLAG_CONTROL_ = 0x40000      # kCGEventFlagMaskControl
+ESC_KEYCODE = 53             # never a talk key: Esc stops tasks (and ⌃⌥Esc), the tap would swallow it
 MODIFIER_MASK = 0x1E0000     # shift | control | option | command
-MODIFIER_KEYS = {_k: _f for _k, _f in ((61, FLAG_OPTION), (FN_KEYCODE, FLAG_FN))}
+MODIFIER_KEYS = {61: FLAG_OPTION, FN_KEYCODE: FLAG_FN, 54: FLAG_COMMAND_, 62: FLAG_CONTROL_}
+# The device bits that say which of the two keys is down: (this key, its twin on the other side).
+_DEVICE_BITS = {61: (RIGHT_OPTION_BIT, LEFT_OPTION_BIT), 54: (0x10, 0x08), 62: (0x2000, 0x01)}
+HELD_LABELS = {61: "Right ⌥", FN_KEYCODE: "fn", 54: "Right ⌘", 62: "Right ⌃"}
 
 
 class TalkKey:
@@ -92,7 +102,7 @@ def talk_key(value: str | None = None, layout: str | None = None) -> TalkKey:
             mods = int(parts[2]) & MODIFIER_MASK if len(parts) > 2 else 0
         except (IndexError, ValueError):
             code = -1
-        if 0 <= code < 256:
+        if 0 <= code < 256 and code != ESC_KEYCODE:
             return TalkKey(frozenset({code}), MODIFIER_KEYS.get(code, 0), mods if code not in MODIFIER_KEYS else 0, v)
     return TalkKey(talk_keycodes(layout), name="section")
 
@@ -131,7 +141,20 @@ def mods_label(mods: int) -> str:
 
 
 def chord_label(keycode: int, mods: int) -> str:
-    return mods_label(mods) + ("Space" if keycode == SPACE_KEYCODE else f"key {keycode}")
+    from spacedive.voice.clashes import KEY_NAMES
+
+    return mods_label(mods) + KEY_NAMES.get(keycode, f"key {keycode}")
+
+
+def key_label(value: str | None = None) -> str:
+    """The talk key setting as people read it: §, Right ⌥, fn, F5, Right ⌘, ⌥Space, F19."""
+    key = talk_key(value)
+    if key.name == "section":
+        return "§" if ISO_SECTION in key.keycodes else "`"
+    code = next(iter(key.keycodes))
+    if key.is_modifier:
+        return HELD_LABELS.get(code, f"key {code}")
+    return chord_label(code, key.mods)
 
 
 class LayoutClash:
@@ -142,6 +165,11 @@ class LayoutClash:
 
     def __bool__(self) -> bool:
         return self.keyboards >= 2 and self.chord in self.switch_chords
+
+    def talk_key_line(self) -> str:
+        """Said under the talk key when the recorded shortcut is the one macOS switches keyboards with."""
+        return (f"Your Mac switches keyboards with {self.label}, so holding it may change the keyboard instead of "
+                f"talking. Record another talk key.")
 
     @property
     def label(self) -> str:
@@ -208,12 +236,27 @@ def combo_key(value: str | None = None, *, prefs: InputPrefs | None = None,
     v = (os.environ.get("SPACEDIVE_TALK_COMBO", "") if value is None else value).strip().lower() or "auto"
     if v in ("off", "0", "no", "none", "false"):
         return None
-    if v not in COMBOS:  # auto: ⌃Space unless this Mac switches keyboards with it
-        v = "ctrl_shift_space" if detect_layout_clash(prefs=prefs) else "ctrl_space"
+    if v not in COMBOS:  # auto: ⌃Space unless this Mac switches keyboards with it, or a known app uses it
+        v = "ctrl_shift_space" if detect_layout_clash(prefs=prefs) or _apps_on(SPACE_KEYCODE, FLAG_CONTROL, prefs) \
+            else "ctrl_space"
     key = TalkKey(frozenset({SPACE_KEYCODE}), mods=COMBOS[v], name=v)
     if main is not None and not main.is_modifier and SPACE_KEYCODE in main.keycodes and main.mods in (0, key.mods):
         return None  # the main talk key already is this chord (a recorded bare Space catches it too)
     return key
+
+
+def _apps_on(keycode: int, mods: int, prefs: InputPrefs | None) -> list[str]:
+    """Known apps on this Mac that use this chord, from their own preference files (read only). A test that passes
+    `prefs` describes a whole Mac, so then no real app is read."""
+    if prefs is not None:
+        return []
+    try:
+        from spacedive.voice import clashes
+
+        key = clashes.Key(keycode, mods)
+        return list(dict.fromkeys(o.who for o in clashes.app_owners() if o.key.same(key)))
+    except Exception:  # noqa: BLE001
+        return []
 
 
 def combo_note(value: str | None = None, prefs: InputPrefs | None = None) -> str:
@@ -227,9 +270,98 @@ def combo_note(value: str | None = None, prefs: InputPrefs | None = None) -> str
         return ""
     if v not in COMBOS:
         clash = detect_layout_clash(prefs=prefs)
-        return clash.moved_line() if clash else ""
+        if clash:
+            return clash.moved_line()
+        apps = _apps_on(SPACE_KEYCODE, FLAG_CONTROL, prefs)
+        if apps and key.mods != FLAG_CONTROL:
+            who = apps[0] if len(apps) == 1 else ", ".join(apps[:-1]) + " and " + apps[-1]
+            return (f"{who} {'uses' if len(apps) == 1 else 'use'} ⌃Space, so Spacedive listens on "
+                    f"{chord_label(SPACE_KEYCODE, key.mods)}.")
+        return ""
     clash = detect_layout_clash(SPACE_KEYCODE, key.mods, prefs)
     return clash.kept_line() if clash else ""
+
+
+def talk_key_note(value: str | None = None, prefs: InputPrefs | None = None) -> str:
+    """The same check for the talk key itself: a recorded chord (⌃Space, ⌃⌥Space) that macOS uses to switch keyboards
+    on this Mac gets a line; "" otherwise."""
+    key = talk_key(value)
+    if key.is_modifier or not key.mods:
+        return ""
+    clash = detect_layout_clash(next(iter(key.keycodes)), key.mods, prefs)
+    return clash.talk_key_line() if clash else ""
+
+
+def clash_keys(key: TalkKey) -> list:
+    """The talk key as clashes.Key values (the key left of 1 may be two key codes)."""
+    from spacedive.voice import clashes
+
+    if key.is_modifier:
+        return [clashes.Key(code, held=True) for code in sorted(key.keycodes)]
+    return [clashes.Key(code, key.mods) for code in sorted(key.keycodes)]
+
+
+# What one click switches to when a talk key clashes: the first of these nobody else uses.
+_TALK_KEY_FIXES = ("section", "right_option", "f5")
+_COMBO_FIXES = ("ctrl_shift_space", "off")
+
+
+def talk_notes(values: dict[str, str] | None = None, scan=None, prefs: InputPrefs | None = None) -> dict:  # noqa: ANN001
+    """For Settings and onboarding: per setting ("talk_key", "talk_combo") the key's label, one plain line when
+    someone else also answers to it, and a one-click fix {"value", "label"} to a key nobody else uses (None when
+    there is no clash, or no free key).
+
+    `values`: the settings (default: the saved ones); `scan`: a clashes.Scan (default: this Mac, with the Carbon
+    question); `prefs`: the keyboard preferences (tests)."""
+    from spacedive.voice import clashes
+
+    if values is None:
+        from spacedive import settings
+
+        values = settings.current()
+    scan = scan or clashes.Scan(probe=clashes.held_by_another_app)
+
+    def owners(key: TalkKey | None) -> list:
+        found: list = []
+        for k in clash_keys(key) if key is not None else []:
+            found += [o for o in scan.owners(k) if o not in found]
+        return found
+
+    def overlaps(a: TalkKey, b: TalkKey | None) -> bool:
+        return b is not None and bool(a.keycodes & b.keycodes) and a.mods == b.mods
+
+    tk_value, combo_value = values.get("talk_key", "section"), values.get("talk_combo", "auto")
+    main = talk_key(tk_value)
+    combo = combo_key(combo_value, prefs=prefs, main=main)
+
+    main_owners = owners(main)
+    main_line = clashes.line(clash_keys(main)[0], main_owners) if main_owners else talk_key_note(tk_value, prefs)
+    main_fix = None
+    if main_line:
+        for c in _TALK_KEY_FIXES:
+            k = talk_key(c)
+            if c != main.name and not overlaps(k, combo) and not owners(k):
+                main_fix = {"value": c, "label": key_label(c)}
+                break
+
+    combo_owners = owners(combo)
+    combo_line = ""
+    if combo is not None:
+        combo_line = clashes.line(clash_keys(combo)[0], combo_owners) if combo_owners else combo_note(combo_value, prefs)
+    combo_fix = None
+    if combo is not None and (combo_owners or (combo_line and combo_value in COMBOS)):
+        for c in _COMBO_FIXES:
+            if c == "off":
+                combo_fix = {"value": "off", "label": "Off"}
+                break
+            k = TalkKey(frozenset({SPACE_KEYCODE}), mods=COMBOS[c], name=c)
+            if c != combo.name and not overlaps(k, main) and not owners(k) \
+                    and not detect_layout_clash(SPACE_KEYCODE, k.mods, prefs):
+                combo_fix = {"value": c, "label": chord_label(SPACE_KEYCODE, k.mods)}
+                break
+    return {"talk_key": {"label": key_label(tk_value), "line": main_line, "fix": main_fix},
+            "talk_combo": {"label": chord_label(SPACE_KEYCODE, combo.mods) if combo else "", "line": combo_line,
+                           "fix": combo_fix}}
 
 
 def talk_keys(main: TalkKey | None = None, combo: str | None = None) -> list[TalkKey]:
@@ -247,7 +379,8 @@ def talk_label(keys: list[TalkKey] | None = None) -> str:
         if k.mods and SPACE_KEYCODE in k.keycodes:
             names.append(chord_label(SPACE_KEYCODE, k.mods))
         else:
-            names.append({"section": "§", "right_option": "Right ⌥", "fn": "fn", "f5": "F5"}.get(k.name, "the talk key"))
+            names.append({"section": "§", "right_option": "Right ⌥", "fn": "fn", "f5": "F5"}.get(k.name)
+                         or (key_label(k.name) if k.name.startswith("key:") else "the talk key"))
     chords = [n for n in names if n.startswith("⌃")]
     return " or ".join(chords or names)  # the chord is the one key we show; a plain key only when it is the sole one
 
@@ -308,6 +441,19 @@ def open_permission_panes() -> None:
     return
 
 
+def with_press_time(fn: Callable[..., None], at: float | None) -> Callable[[], None]:
+    """`fn` to call with no arguments; it gets `at=` (when the key went down) when it takes that keyword."""
+    import inspect
+
+    if at is None:
+        return fn
+    try:
+        takes = "at" in inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        takes = False
+    return (lambda: fn(at=at)) if takes else fn
+
+
 class CapsLockListener:
     def __init__(self, on_press: Callable[[], None], on_release: Callable[[], None]) -> None:
         self.on_press, self.on_release = on_press, on_release
@@ -329,7 +475,7 @@ class CapsLockListener:
             if code == F18_KEYCODE:
                 if etype == Quartz.kCGEventKeyDown and not self.down:
                     self.down = True
-                    self.on_press()
+                    with_press_time(self.on_press, time.monotonic())()
                 elif etype == Quartz.kCGEventKeyUp and self.down:
                     self.down = False
                     self.on_release()
@@ -358,6 +504,43 @@ class CapsLockListener:
         return self.ok.is_set()
 
 
+_LIVE: list["F8HoldListener"] = []  # the listener that is running (one per app)
+
+
+def _settings_stamp() -> tuple[int, int] | None:
+    """When the settings file last changed (None: no file, or it can't be read)."""
+    try:
+        from spacedive import settings
+
+        st = settings.env_path().stat()
+        return st.st_mtime_ns, st.st_size
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _combo_setting() -> str:
+    import os
+
+    return (os.environ.get("SPACEDIVE_TALK_COMBO", "") or "auto").strip().lower()
+
+
+def key_held() -> bool | None:
+    """Is the key that started the current hold still physically down? None: no hold from a key (a click on the
+    pill's mic), or no listener, or the state can't be read."""
+    listener = _LIVE[-1] if _LIVE else None
+    return None if listener is None else listener.physically_held()
+
+
+def _hid_key_down(code: int) -> bool | None:
+    """The key's state as the keyboard reports it (not as apps saw it), None when it can't be read."""
+    try:
+        import Quartz  # type: ignore
+
+        return bool(Quartz.CGEventSourceKeyState(Quartz.kCGEventSourceStateHIDSystemState, code))
+    except Exception:  # noqa: BLE001
+        return None
+
+
 class F8HoldListener:
     """Hold the key left of 1 (or ⌃Space) to talk. Global session CGEventTap.
 
@@ -378,17 +561,109 @@ class F8HoldListener:
         self.ok = threading.Event()
         self.failed = threading.Event()
         self.tap_mode: str | None = None
+        self.note = ""  # one plain line when the tap can only listen (what to switch on)
         self._tap = None
+        self._state = threading.Lock()  # down/active change on the tap thread and in the watchdog
+        self._pressed_at = 0.0
+        self.key_state: Callable[[int], bool | None] = _hid_key_down  # tests pass a fake
+        self.check_every_s = 1.0
+        self._quit = threading.Event()
+        self._jobs: "queue.Queue[Callable[[], None]]" = queue.Queue()
+        self._worker: threading.Thread | None = None
+        self._listen_only = False
+        self._stamp = _settings_stamp()
+        self._values = (self.key.name, _combo_setting())  # the talk key and chord settings in use
 
-    def _dispatch(self, fn: Callable[[], None]) -> None:
-        """Run press/release off the tap thread so a slow SFSpeech start cannot disable the tap."""
-        threading.Thread(target=fn, daemon=True, name="f8-hold-cb").start()
+    def use(self, talk_key_value: str, combo_value: str) -> None:
+        """Listen on these keys from now on (Settings or onboarding changed them; no restart). A hold that is on keeps
+        its key until it ends."""
+        key = talk_key(talk_key_value)
+        keys = [key] if self._listen_only else talk_keys(key, combo_value)
+        self._values = (talk_key_value, combo_value)
+        with self._state:
+            self.key, self.keys = key, keys
+            self.keycodes = frozenset().union(*(k.keycodes for k in keys))
+        print(f"  · talk key now {talk_label(keys)}", flush=True)
+
+    def reload_if_changed(self) -> bool:
+        """The watchdog's look at the settings file: when it changed, use its talk key and chord. True if it did."""
+        stamp = _settings_stamp()
+        if stamp == self._stamp:
+            return False
+        self._stamp = stamp
+        try:
+            import os
+
+            from spacedive import settings
+
+            now = settings.current()
+            tk, combo = now.get("talk_key", "section"), now.get("talk_combo", "auto")
+        except Exception:  # noqa: BLE001
+            return False
+        if (tk, combo) == self._values:
+            return False
+        os.environ["SPACEDIVE_TALK_KEY"], os.environ["SPACEDIVE_TALK_COMBO"] = tk, combo  # labels elsewhere agree
+        self.use(tk, combo)
+        return True
+
+    def _dispatch(self, fn: Callable[..., None], at: float | None = None) -> None:
+        """Run press/release off the tap thread so a slow SFSpeech start cannot disable the tap, one after the other
+        on one worker: a quick tap's release never runs before its press has finished starting the microphone.
+
+        `at`: when the key went down (time.monotonic, stamped here on the tap thread). The press callback may run
+        much later; an approval question that opened in between must not take this press as its answer."""
+        self._jobs.put(with_press_time(fn, at))
+        if self._worker is None or not self._worker.is_alive():
+            self._worker = threading.Thread(target=self._work, daemon=True, name="f8-hold-cb")
+            self._worker.start()
+
+    def _work(self) -> None:
+        while True:
+            job = self._jobs.get()
+            try:
+                job()
+            except Exception as e:  # noqa: BLE001  (one failing callback must not stop the next key)
+                print(f"  ! talk key callback: {type(e).__name__}: {e}", flush=True)
+
+    def physically_held(self) -> bool | None:
+        """The current hold's key, read from the keyboard: True/False, None when no key hold or unreadable."""
+        with self._state:
+            active = self.active if self.down else None
+        if active is None:
+            return None
+        states = [self.key_state(code) for code in active.keycodes]
+        if any(st is True for st in states):
+            return True
+        return False if states and all(st is False for st in states) else None
+
+    def check_key(self, now: float | None = None) -> bool:
+        """The watchdog's look at the keyboard: when the key that started the hold is no longer down but its key up
+        never reached the tap (macOS drops events now and then), the release is delivered here. True if it was."""
+        now = time.monotonic() if now is None else now
+        if not self.down or now - self._pressed_at < 0.5:  # a press this fresh is still being delivered
+            return False
+        if self.physically_held() is not False:
+            return False
+        with self._state:
+            if not self.down:
+                return False  # the real key up came in meanwhile
+            self.down, self.active = False, None
+        print("  · listen key up (missed; read from the keyboard)", flush=True)
+        self._dispatch(self.on_release)
+        return True
 
     def _watchdog(self) -> None:
         import Quartz  # type: ignore
 
-        while True:
-            time.sleep(1.0)
+        while not self._quit.wait(self.check_every_s):
+            try:
+                self.check_key()
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                self.reload_if_changed()
+            except Exception:  # noqa: BLE001
+                pass
             tap = self._tap
             if tap is None:
                 continue
@@ -399,20 +674,43 @@ class F8HoldListener:
             except Exception:
                 return
 
-    def handle(self, what: str, code: int, flags: int) -> bool:
+    def close(self) -> None:
+        self._quit.set()
+        if self in _LIVE:
+            _LIVE.remove(self)
+
+    def _press(self, key: TalkKey) -> None:
+        self.down, self.active = True, key
+        self._pressed_at = time.monotonic()
+        self._dispatch(self.on_press, self._pressed_at)
+
+    def _option_pressed(self, key: TalkKey, flags: int) -> bool:
+        """Right Option (or right Command, right Control): the device bits say which of the two keys is down (left held
+        while right goes up still has the shared flag). Some keyboards send no device bits: then the shared flag is
+        all there is."""
+        bits = _DEVICE_BITS.get(next(iter(key.keycodes)))
+        if bits and flags & (bits[0] | bits[1]):
+            return bool(flags & bits[0])
+        return bool(flags & key.flag)
+
+    def handle(self, what: str, code: int, flags: int, repeat: bool | None = None) -> bool:
         """One key event for a talk key ("down", "up" or "flags"). True = let it through, False = it was ours.
 
         A plain key (§) is always ours. A chord (⌃Space) is ours only with its modifiers; once a hold started, the
         repeats and the key up are ours whatever is still held (letting go of ⌃ first must not type spaces), and a
-        key up is only taken when its key down was."""
+        key up is only taken when its key down was. `repeat`: the event's auto-repeat mark; a fresh key down while a
+        hold is on means its key up was lost, so that hold ends and a new one starts."""
+        with self._state:
+            return self._handle(what, code, flags, repeat)
+
+    def _handle(self, what: str, code: int, flags: int, repeat: bool | None) -> bool:
         if what == "flags":
             key = next((k for k in self.keys if k.is_modifier and code in k.keycodes), None)
             if key is None:
                 return True
-            pressed = bool(flags & key.flag)
+            pressed = self._option_pressed(key, flags)
             if pressed and not self.down:
-                self.down, self.active = True, key
-                self._dispatch(self.on_press)
+                self._press(key)
             elif not pressed and self.down and self.active is key:
                 self.down, self.active = False, None
                 self._dispatch(self.on_release)
@@ -420,15 +718,18 @@ class F8HoldListener:
         if what == "down":
             if self.down and self.active is not None and code in self.active.keycodes:
                 self._swallowed.add(code)
+                if repeat is False:  # a new press: the last key up never came
+                    print("  · listen key down again (the key up was lost): new hold", flush=True)
+                    self._dispatch(self.on_release)
+                    self._press(self.active)
                 return False  # auto-repeat while held
             key = next((k for k in self.keys if not k.is_modifier and k.matches_down(code, flags)), None)
             if key is None:
                 return True  # a chord's key without its modifiers keeps typing (Space stays Space)
             self._swallowed.add(code)
             if not self.down:
-                self.down, self.active = True, key
                 print(f"  · listen key down ({key.name})", flush=True)
-                self._dispatch(self.on_press)
+                self._press(key)
             return False
         if what == "up":
             if code not in self._swallowed:
@@ -441,14 +742,24 @@ class F8HoldListener:
             return False
         return True
 
+    LISTEN_ONLY_LINE = ("Spacedive hears the talk key but cannot keep it from typing. Turn on Spacedive in "
+                        "Privacy & Security > Accessibility.")
+
+    def listen_only(self) -> None:
+        """Only a listen-only tap could be made: the key still types, and ⌃Space would also reach the app in front,
+        so the chord is not armed. One plain line says what to switch on."""
+        self._listen_only = True
+        self.keys = [self.key]
+        self.keycodes = frozenset(self.key.keycodes)
+        self.note = self.LISTEN_ONLY_LINE
+        print(f"  ! {self.note}", flush=True)
+
     def _run(self) -> None:
         import Quartz  # type: ignore
 
-        # keyDown + keyUp only. The key left of 1 is a normal key.
-        # No flagsChanged (that is Fn/Globe). No NX_SYSDEFINED (media/F-row).
-        mask = (1 << Quartz.kCGEventKeyDown) | (1 << Quartz.kCGEventKeyUp)
-        if any(k.is_modifier for k in self.keys):  # Settings chose right Option or Fn: those only send flagsChanged
-            mask |= 1 << Quartz.kCGEventFlagsChanged
+        # keyDown + keyUp, and flagsChanged so a talk key changed to right Option or fn later works without a new
+        # tap (modifier events always pass through untouched). No NX_SYSDEFINED (media/F-row).
+        mask = (1 << Quartz.kCGEventKeyDown) | (1 << Quartz.kCGEventKeyUp) | (1 << Quartz.kCGEventFlagsChanged)
 
         def cb(proxy, etype, event, refcon):  # noqa: ANN001
             if etype in (Quartz.kCGEventTapDisabledByTimeout, Quartz.kCGEventTapDisabledByUserInput):
@@ -460,13 +771,20 @@ class F8HoldListener:
             except Exception:
                 return event
             code = Quartz.CGEventGetIntegerValueField(event, Quartz.kCGKeyboardEventKeycode)
-            if code not in self.keycodes:
+            active = self.active
+            if code not in self.keycodes and not (active is not None and code in active.keycodes):
                 return event
             what = {Quartz.kCGEventKeyDown: "down", Quartz.kCGEventKeyUp: "up",
                     Quartz.kCGEventFlagsChanged: "flags"}.get(kind)
             if what is None:
                 return event
-            return event if self.handle(what, int(code), int(Quartz.CGEventGetFlags(event))) else None
+            repeat = None
+            if what == "down":
+                try:
+                    repeat = bool(Quartz.CGEventGetIntegerValueField(event, Quartz.kCGKeyboardEventAutorepeat))
+                except Exception:  # noqa: BLE001
+                    repeat = None
+            return event if self.handle(what, int(code), int(Quartz.CGEventGetFlags(event)), repeat) else None
 
         # Session tap sees real keyDown with any app frontmost (Finder included).
         tap = Quartz.CGEventTapCreate(
@@ -493,12 +811,15 @@ class F8HoldListener:
             return
         self.tap_mode = mode
         self._tap = tap
+        if mode == "ListenOnly":
+            self.listen_only()
         src = Quartz.CFMachPortCreateRunLoopSource(None, tap, 0)
         Quartz.CFRunLoopAddSource(Quartz.CFRunLoopGetCurrent(), src, Quartz.kCFRunLoopCommonModes)
         Quartz.CGEventTapEnable(tap, True)
+        _LIVE.append(self)  # key_held(): the listener can ask whether the key is still down
         threading.Thread(target=self._watchdog, daemon=True, name="f8-hold-watchdog").start()
         print(
-            f"  · event tap installed (mode={mode}, mask=keyDown|keyUp, "
+            f"  · event tap installed (mode={mode}, mask=keyDown|keyUp|flagsChanged, "
             f"listen={talk_label(self.keys)}, global=yes, Fn=passthrough, F8=not-captured)",
             flush=True,
         )

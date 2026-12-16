@@ -7,9 +7,22 @@ import re
 
 from spacedive.voice.tts import PERSONA
 
-USER_NAME = os.environ.get("USER_NAME", "Wayne")
+def _mac_first_name() -> str:
+    """The first name of this Mac's user (System Settings › Users), "" when there is none to tell."""
+    try:
+        import pwd
+
+        full = (pwd.getpwuid(os.getuid()).pw_gecos or "").split(",")[0].strip()
+    except (ImportError, KeyError, OSError):
+        return ""
+    first = full.split()[0] if full.split() else ""
+    return first if first.isalpha() and first[:1].isupper() else ""
+
+
+USER_NAME = os.environ.get("USER_NAME") or _mac_first_name()
 # How the butler addresses you. Weighted: "sir" most often, the grander ones as a treat.
-HONORIFICS = ["sir"] * 5 + ["my lord"] * 3 + ["your lordship", "your grace", "my liege", f"master {USER_NAME}", "your excellency"]
+HONORIFICS = (["sir"] * 5 + ["my lord"] * 3 + ["your lordship", "your grace", "my liege", "your excellency"]
+              + ([f"master {USER_NAME}"] if USER_NAME else []))
 
 
 def _h() -> str:

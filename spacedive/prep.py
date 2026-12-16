@@ -35,6 +35,14 @@ def norm(text: str) -> str:
     return " ".join((text or "").split()).rstrip(" .!?,;:")
 
 
+def loose(text: str) -> str:
+    """Words only, lower case: Apple's partial "Hey how are you" and the clip's "Hey, how are you?" are the same
+    words. Good enough for the route; the prepared first step still needs the exact text."""
+    import re
+
+    return " ".join(re.findall(r"[^\W_]+", (text or "").lower()))
+
+
 @dataclass
 class Prepared:
     text: str
@@ -138,11 +146,13 @@ def _work(p: Prepared, decide_route: Callable[[str], str], observe: Callable[[],
         print(f"  ⚡ prepared {p.text!r}: route={p.route} {p.timings}{' error=' + p.error if p.error else ''}", flush=True)
 
 
-def take(text: str, wait_s: float = 2.0) -> Prepared | None:
-    """The preparation for exactly this final text, waiting a little for one still in flight."""
+def take(text: str, wait_s: float = 2.0, exact: bool = True) -> Prepared | None:
+    """The preparation for this final text (exact: the same text; else the same words), waiting a little for one
+    still in flight."""
     with _LOCK:
         p = _CURRENT
-    if p is None or p.key != norm(text) or time.monotonic() - p.started > MAX_AGE_S:
+    same = (p.key == norm(text)) if (p is not None and exact) else (p is not None and loose(p.text) == loose(text))
+    if p is None or not same or time.monotonic() - p.started > MAX_AGE_S:
         return None
     if not p.done.wait(wait_s):
         return None
@@ -150,7 +160,7 @@ def take(text: str, wait_s: float = 2.0) -> Prepared | None:
 
 
 def route_for(text: str) -> str | None:
-    p = take(text)
+    p = take(text, exact=False)
     return p.route if p else None
 
 

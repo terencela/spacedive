@@ -31,7 +31,26 @@ def combo_events(combo: str) -> tuple[int, int]:
     flags = 0
     for m in mods:
         flags |= flags_for[m]
-    return KEYCODES[key], flags
+    code = KEYCODES[key]
+    try:  # ⌘Z is the key that types "z" on this layout (spacedive/act/keymap.py); without a reader, the US place
+        from spacedive.act import keymap
+
+        code = keymap.shortcut_code(key, code, flags)
+    except Exception:  # noqa: BLE001
+        pass
+    return code, flags
+
+
+AX_TIMEOUT_S = 0.2  # a hung app answers no Accessibility read for longer than this
+
+
+def _ax_timeout(el: object) -> None:
+    try:
+        import ApplicationServices as AS  # type: ignore
+
+        AS.AXUIElementSetMessagingTimeout(el, AX_TIMEOUT_S)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 class MacHands:
@@ -40,6 +59,7 @@ class MacHands:
 
         self.desktop = Desktop()
         self.page: dict[str, Any] | None = None
+        self.should_stop = lambda: False  # the ToolBox sets its cancel check: drags and scrolls stop on it
 
     def front_app(self) -> str:
         from spacedive.act import actions
@@ -59,6 +79,7 @@ class MacHands:
                    "value": (a.get("value") or "")[:80]}
             if r:
                 row["cx"], row["cy"] = r["x"] + r["w"] / 2, r["y"] + r["h"] / 2
+                row["w"], row["h"] = r["w"], r["h"]
             out.append(row)
         return out
 
@@ -88,15 +109,40 @@ class MacHands:
     def describe_at(self, x: float, y: float) -> str:
         import ApplicationServices as AS  # type: ignore
 
-        err, el = AS.AXUIElementCopyElementAtPosition(AS.AXUIElementCreateSystemWide(), x, y, None)
+        wide = AS.AXUIElementCreateSystemWide()
+        _ax_timeout(wide)
+        err, el = AS.AXUIElementCopyElementAtPosition(wide, x, y, None)
         if err != 0 or el is None:
             return ""
+        _ax_timeout(el)
         words = []
         for attr in ("AXTitle", "AXDescription", "AXValue", "AXHelp"):
             e, v = AS.AXUIElementCopyAttributeValue(el, attr, None)
             if e == 0 and isinstance(v, str) and v.strip():
                 words.append(v.strip()[:60])
         return " · ".join(dict.fromkeys(words))[:120]
+
+    def focused(self) -> dict[str, str]:
+        """Role and name of the element with keyboard focus (what Return or Space would press)."""
+        import ApplicationServices as AS  # type: ignore
+
+        wide = AS.AXUIElementCreateSystemWide()
+        _ax_timeout(wide)
+        err, el = AS.AXUIElementCopyAttributeValue(wide, "AXFocusedUIElement", None)
+        if err != 0 or el is None:
+            return {}
+        _ax_timeout(el)
+        out: dict[str, str] = {}
+        for key, attr in (("role", "AXRole"), ("subrole", "AXSubrole"), ("label", "AXTitle"),
+                          ("description", "AXDescription"), ("placeholder", "AXPlaceholderValue")):
+            e, v = AS.AXUIElementCopyAttributeValue(el, attr, None)
+            if e == 0 and isinstance(v, str) and v.strip():
+                out[key] = v.strip()[:80]
+        if not out.get("label"):
+            out["label"] = out.get("description") or out.get("placeholder") or ""
+        if out.get("subrole") == "AXSecureTextField":
+            out["label"] = (out["label"] + " password").strip()
+        return out
 
     # ---------- input events
 
@@ -127,6 +173,8 @@ class MacHands:
                 time.sleep(0.01)
 
     def drag(self, x1: float, y1: float, x2: float, y2: float, steps: int = 24) -> None:
+        """Press, move in steps, release. A stop (the user talked over it) or an error mid-way lets go where the
+        pointer is: the button never stays down."""
         import Quartz  # type: ignore
 
         btn = Quartz.kCGMouseButtonLeft
@@ -134,19 +182,32 @@ class MacHands:
         synth_post(Quartz.CGEventCreateMouseEvent(None, Quartz.kCGEventMouseMoved, (x1, y1), btn), Q=Quartz)
         time.sleep(0.03)
         synth_post(Quartz.CGEventCreateMouseEvent(None, Quartz.kCGEventLeftMouseDown, (x1, y1), btn), Q=Quartz)
-        time.sleep(0.12)  # apps (Calendar, timelines) start a drag only after a short hold
-        for i in range(1, steps + 1):
-            x, y = x1 + (x2 - x1) * i / steps, y1 + (y2 - y1) * i / steps
-            self._own(x, y)
-            synth_post(Quartz.CGEventCreateMouseEvent(None, Quartz.kCGEventLeftMouseDragged, (x, y), btn), Q=Quartz)
-            time.sleep(0.012)
-        time.sleep(0.08)
-        synth_post(Quartz.CGEventCreateMouseEvent(None, Quartz.kCGEventLeftMouseUp, (x2, y2), btn), Q=Quartz)
+        at = (x1, y1)
+        try:
+            time.sleep(0.12)  # apps (Calendar, timelines) start a drag only after a short hold
+            for i in range(1, steps + 1):
+                if self.should_stop():
+                    return
+                x, y = x1 + (x2 - x1) * i / steps, y1 + (y2 - y1) * i / steps
+                self._own(x, y)
+                synth_post(Quartz.CGEventCreateMouseEvent(None, Quartz.kCGEventLeftMouseDragged, (x, y), btn),
+                           Q=Quartz)
+                at = (x, y)
+                time.sleep(0.012)
+            time.sleep(0.08)
+        finally:
+            synth_post(Quartz.CGEventCreateMouseEvent(None, Quartz.kCGEventLeftMouseUp, at, btn), Q=Quartz,
+                       always=True)
 
     def type_text(self, text: str) -> None:
+        from spacedive.act import actions, typing
         from spacedive.see.desktop import Desktop
 
-        Desktop.type_unicode(text)
+        # The app in front when typing starts must stay in front for every chunk (a dialog can take focus mid-text),
+        # and no keys go out while another app's password prompt holds Secure Input.
+        pid = actions.frontmost_pid() or None
+        typing.guard_secure_input(pid, front=lambda: pid)
+        Desktop.type_unicode(text, pid=pid)
 
     def key(self, combo: str) -> None:
         import Quartz  # type: ignore
@@ -168,6 +229,8 @@ class MacHands:
         dy = {"up": 1, "down": -1}.get(direction, 0) * 3
         dx = {"left": 1, "right": -1}.get(direction, 0) * 3
         for _ in range(amount):
+            if self.should_stop():
+                return
             ev = Quartz.CGEventCreateScrollWheelEvent(None, Quartz.kCGScrollEventUnitLine, 2, dy, dx)
             synth_post(ev, Q=Quartz)
             time.sleep(0.01)

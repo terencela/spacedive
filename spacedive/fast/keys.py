@@ -2,7 +2,9 @@
 
 A key spec is a name ("up", "space", "page_down", "f5"), one letter or digit ("w"),
 or a combo ("cmd+z", "shift+up"). Letters mean the key at that place on a US keyboard
-(games read key positions, so W A S D stay W A S D on a Swiss keyboard).
+(games read key positions, so W A S D stay W A S D on a Swiss keyboard); a letter held
+with Command or Control is a shortcut and goes out on the key that types it on the
+layout in use (spacedive/act/keymap.py), so cmd+z is undo on a Swiss keyboard too.
 
 QuartzSink posts real events to the frontmost app (CGEventPost at the HID tap: the
 same path a physical keyboard uses, so games see it). It is the only sink that
@@ -10,6 +12,8 @@ touches the Mac. Tests use FakeSink.
 """
 from __future__ import annotations
 from spacedive.act.synth import post as synth_post  # tagged, held keys/buttons tracked (spacedive/act/synth.py)
+from spacedive.act.keymap import shortcut_code  # ⌘Z goes out on the key that types "z" on this layout
+from spacedive.act.synth import set_flags
 
 import queue
 import threading
@@ -89,9 +93,9 @@ class QuartzSink:
 
     def _send(self, k: Key, is_down: bool) -> None:
         Q = self.Q
-        ev = Q.CGEventCreateKeyboardEvent(self.source, k.code, is_down)
-        if k.flags:
-            Q.CGEventSetFlags(ev, k.flags)
+        code = shortcut_code(k.name.rsplit("+", 1)[-1], k.code, k.flags) if k.flags else k.code
+        # Flags always set: 0 for a plain key, so a held Control from the talk key never rides along.
+        ev = set_flags(Q.CGEventCreateKeyboardEvent(self.source, code, is_down), k.flags, Q)
         if self.post:
             synth_post(ev, Q=Q)
 

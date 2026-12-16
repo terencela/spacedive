@@ -8,6 +8,7 @@ move (``control.autodo_moved``) so the takeover watch does not stop the task. Th
 """
 from __future__ import annotations
 from spacedive.act.synth import post as synth_post  # tagged, held keys/buttons tracked (spacedive/act/synth.py)
+from spacedive.act.synth import mouse_event  # explicit modifier flags, one shared source
 
 import math
 import os
@@ -87,7 +88,7 @@ class QuartzSink:
                  "down": Quartz.kCGEventRightMouseDown if right else Quartz.kCGEventLeftMouseDown,
                  "up": Quartz.kCGEventRightMouseUp if right else Quartz.kCGEventLeftMouseUp}
         btn = Quartz.kCGMouseButtonRight if right else Quartz.kCGMouseButtonLeft
-        ev = Quartz.CGEventCreateMouseEvent(None, types[kind], (x, y), btn)
+        ev = mouse_event(types[kind], (x, y), btn, Q=Quartz)  # no modifier rides along (a held Control = right-click)
         if kind != "move":
             Quartz.CGEventSetIntegerValueField(ev, Quartz.kCGMouseEventClickState, clicks)
         synth_post(ev, Q=Quartz)
@@ -102,9 +103,24 @@ def _mark_own(x: float, y: float) -> None:
         pass
 
 
+def check_point(x: float, y: float) -> None:
+    """A point that is not a real number (NaN, infinity, from a broken read) is never posted."""
+    try:
+        ok = math.isfinite(float(x)) and math.isfinite(float(y))
+    except (TypeError, ValueError):
+        ok = False
+    if not ok:
+        try:
+            from spacedive.see.desktop import StaleScreen
+        except Exception:  # noqa: BLE001  (no desktop module: off macOS, tests)
+            raise ValueError("That point is not on the screen. Observe again.") from None
+        raise StaleScreen("That point is not on the screen. Observe again.")
+
+
 def glide(x: float, y: float, *, sink: Sink | None = None, sleep: Callable[[float], None] = time.sleep,
           mark: Callable[[float, float], None] = _mark_own, pace: str | None = None) -> list[tuple[float, float]]:
     """Move the real cursor to (x, y) along an eased path. Returns the points."""
+    check_point(x, y)
     sink = sink or QuartzSink()
     start = sink.location()  # type: ignore[attr-defined]
     pts = glide_path(start, (x, y), pace)

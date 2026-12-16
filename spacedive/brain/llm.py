@@ -17,13 +17,25 @@ REASONING = os.environ.get("SPACEDIVE_FAST_REASONING", "none")  # none | minimal
 BASE = os.environ.get("TEXT_MODEL_BASE_URL", "https://openrouter.ai/api/v1").rstrip("/")
 
 
+def check_base(url: str) -> str:
+    """A key is only ever sent over https, or to a server on this Mac; never to an address carrying user:password."""
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(url)
+    if parts.username is not None or parts.password is not None:
+        raise RuntimeError("The model address must not contain a user name or password.")
+    if parts.scheme != "https" and not local.is_local_url(url):
+        raise RuntimeError("Use an https address or a server on this Mac for the model.")
+    return url
+
+
 def base() -> str:
     """The chat server: OpenRouter, the local server in local mode, or the zero-key provider (spacedive/brain/providers.py)."""
     if local.enabled():
         return local.chat_base()
     from spacedive.brain import providers
 
-    return providers.SENTINEL_BASE if providers.active() else BASE
+    return providers.SENTINEL_BASE if providers.active() else check_base(BASE)
 
 
 def pick_model(name: str | None = None) -> str:
@@ -73,9 +85,25 @@ def chat_json(system: str, user: Any, *, model: str | None = None, max_tokens: i
     reasoning = body_reasoning(body["model"])
     if reasoning:
         body["reasoning"] = reasoning
-    r = (client or shared_client()).post(f"{base()}/chat/completions", headers={"Authorization": f"Bearer {key()}"}, json=body)
+    from spacedive.brain import http_retry
+
+    url, auth = f"{base()}/chat/completions", {"Authorization": f"Bearer {key()}"}
+    c = client or shared_client()
+    r = http_retry.send(lambda: c.post(url, headers=auth, json=body))  # a 502/429 hiccup is tried again; no timeout
     r.raise_for_status()
-    return parse_json(r.json()["choices"][0]["message"]["content"])
+    return parse_json(answer_text(r.json()))
+
+
+def answer_text(data: dict[str, Any]) -> str:
+    """The answer's text. Raises ValueError for a cut-off (finish_reason "length") or refused answer: never acted on."""
+    try:
+        choice = data["choices"][0]
+    except (KeyError, IndexError, TypeError):
+        raise ValueError("model returned no answer; nothing executed") from None
+    message = choice.get("message") or {}
+    if choice.get("finish_reason") == "length" or message.get("refusal"):
+        raise ValueError("model answer cut off or refused; nothing executed")
+    return message.get("content") or ""
 
 
 def body_reasoning(model: str) -> dict[str, str] | None:
@@ -92,5 +120,5 @@ def shared_client() -> httpx.Client:
     """One kept-alive connection to OpenRouter: no new TLS handshake per spoken command."""
     global _CLIENT
     if _CLIENT is None:
-        _CLIENT = httpx.Client(timeout=60)
+        _CLIENT = httpx.Client(timeout=60, limits=httpx.Limits(keepalive_expiry=30.0))  # warmed on the talk key
     return _CLIENT

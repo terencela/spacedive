@@ -40,16 +40,21 @@ def watch(speaking: Callable[[], bool], interrupt: Callable[[], None], *, rate: 
     def loop() -> None:
         import sounddevice as sd
 
+        from spacedive.pointer.level import LoudestChannel
+        from spacedive.voice.audio import input_channels
+
         while True:
             if not speaking():
                 time.sleep(0.1)
                 continue
             run = LoudRun()
+            pick = LoudestChannel()  # the voice can sit on any input of an audio interface
             try:
-                with sd.InputStream(samplerate=rate, channels=1, dtype="float32", blocksize=rate // 20) as stream:
+                with sd.InputStream(samplerate=rate, channels=input_channels(), dtype="float32",
+                                    blocksize=rate // 20) as stream:
                     while speaking():
                         frame, _ = stream.read(rate // 20)
-                        if run.feed(frame[:, 0]):
+                        if run.feed(pick.pick(frame.T)):
                             print("  ✋ barge-in: stopped speaking", flush=True)
                             interrupt()
                             break

@@ -34,20 +34,69 @@ def pcm_rms(samples) -> float:  # noqa: ANN001  (numpy array)
     return float(np.sqrt(np.mean(a * a)))
 
 
-def buffer_rms(buffer) -> float:  # noqa: ANN001  (AVAudioPCMBuffer from an AVAudioEngine tap)
-    """RMS of the first channel of an AVAudioPCMBuffer, without copying through Python floats."""
+def buffer_channels(buffer):  # noqa: ANN001, ANN201  (AVAudioPCMBuffer from an AVAudioEngine tap)
+    """Every channel of an AVAudioPCMBuffer as a float32 array of shape (channels, frames), a view (no copy).
+
+    An audio interface can carry the voice on any input (a mic on input 2), so callers look at all of them."""
     import numpy as np
 
     n = int(buffer.frameLength())
     data = buffer.floatChannelData()
     if not n or data is None:
+        return np.zeros((1, 0), np.float32)
+    fmt = buffer.format() if hasattr(buffer, "format") else None
+    chans = max(1, int(fmt.channelCount())) if fmt is not None else 1
+    interleaved = bool(fmt.isInterleaved()) if fmt is not None and hasattr(fmt, "isInterleaved") else False
+
+    def read(ptr, count: int):  # noqa: ANN001, ANN202
+        try:
+            return np.frombuffer(ptr.as_buffer(count), dtype=np.float32, count=count)
+        except Exception:  # noqa: BLE001  (older PyObjC: slice the varlist)
+            return np.asarray(ptr[0:count], dtype=np.float32)
+
+    if interleaved:  # one block, frames of `chans` samples
+        return read(data[0], n * chans).reshape(n, chans).T
+    return np.stack([read(data[c], n) for c in range(chans)])
+
+
+def buffer_rms(buffer) -> float:  # noqa: ANN001  (AVAudioPCMBuffer from an AVAudioEngine tap)
+    """RMS of the loudest channel of an AVAudioPCMBuffer (the voice can sit on any input)."""
+    chans = buffer_channels(buffer)
+    if chans.size == 0:
         return 0.0
-    ch = data[0]
-    try:
-        a = np.frombuffer(ch.as_buffer(n), dtype=np.float32, count=n)
-    except Exception:  # noqa: BLE001  (older PyObjC: slice the varlist)
-        a = np.asarray(ch[0:n], dtype=np.float32)
-    return pcm_rms(a)
+    return max(pcm_rms(c) for c in chans)
+
+
+class LoudestChannel:
+    """Picks the channel that carries the voice, per buffer, without flip-flopping.
+
+    Starts on channel 0 and moves only when another channel is at least SWITCH_DB louder in the same buffer and
+    above WAKE_DB (so two similar mics, or room noise, never make it jump). One per hold: the choice sticks."""
+
+    SWITCH_DB = 6.0
+    WAKE_DB = -50.0
+
+    def __init__(self) -> None:
+        self.chan = 0
+
+    def pick(self, chans):  # noqa: ANN001, ANN201  (array (channels, frames))
+        """The samples of the chosen channel for this buffer."""
+        import numpy as np
+
+        a = np.asarray(chans, dtype=np.float32)
+        if a.ndim == 1:
+            return a
+        if a.shape[0] == 0:
+            return np.zeros(0, np.float32)
+        if self.chan >= a.shape[0]:
+            self.chan = 0
+        if a.shape[0] > 1 and a.shape[1]:
+            rms = np.sqrt(np.mean(np.square(a, dtype=np.float64), axis=1))
+            db = 20.0 * np.log10(np.maximum(rms, 1e-9))
+            best = int(np.argmax(db))
+            if best != self.chan and db[best] >= self.WAKE_DB and db[best] - db[self.chan] >= self.SWITCH_DB:
+                self.chan = best
+        return a[self.chan]
 
 
 class Throttle:

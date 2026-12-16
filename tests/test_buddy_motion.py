@@ -222,7 +222,7 @@ def test_mic_listener_reports_level_and_settles(monkeypatch):
     lst.on_level = got.append
     loud = np.full(audio.FRAME, 0.1, dtype=np.float32)
     quiet = np.zeros(audio.FRAME, dtype=np.float32)
-    for f in [quiet] * 5 + [loud] * 20 + [quiet] * 25:
+    for f in [quiet] * 5 + [loud] * 20 + [quiet] * 35:  # 35 x 30 ms: past the 800 ms end-of-sentence pause
         lst.q.put(f)
     lst.next_utterance()
     assert max(got) > 0.5 and got[-1] == 0.0
@@ -274,6 +274,9 @@ def test_speaker_feeds_the_level_sink(tmp_path, monkeypatch):
     sp = tts.Speaker.__new__(tts.Speaker)
     sp.enabled, sp.rate, sp.proc, sp.last_engine = True, 180, None, "kokoro"
     sp.failed, sp.first_sound_s, sp._errors, sp._gen, sp._pipe, sp._pipe_gen = set(), None, {}, 0, None, -1
+    import threading
+
+    sp._lock = threading.Lock()
     wav = _wav(tmp_path / "r.wav", 0.5, 0.3)
     sp.render = lambda text, lang, to_file=False: ("kokoro", wav)  # type: ignore[method-assign]
     started = []

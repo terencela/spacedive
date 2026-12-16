@@ -1,0 +1,663 @@
+[
+ {
+  "id": "li_connections",
+  "text": "go to my connections",
+  "front": "Safari",
+  "screen": "linkedin_de",
+  "expect": "screen",
+  "target": [
+   "Mein Netzwerk",
+   "Kontakte"
+  ],
+  "page": "/mynetwork/invite-connect/connections/"
+ },
+ {
+  "id": "li_connections_en",
+  "text": "go to my connections",
+  "front": "Safari",
+  "screen": "linkedin_en",
+  "expect": "screen",
+  "target": [
+   "My Network",
+   "Connections"
+  ],
+  "page": "/mynetwork/invite-connect/connections/"
+ },
+ {
+  "id": "li_kontakte_de",
+  "text": "geh zu meinen Kontakten",
+  "front": "Safari",
+  "screen": "linkedin_de",
+  "expect": "screen",
+  "target": [
+   "Mein Netzwerk",
+   "Kontakte"
+  ],
+  "page": "/mynetwork/invite-connect/connections/"
+ },
+ {
+  "id": "li_notifications",
+  "text": "show my notifications",
+  "front": "Safari",
+  "screen": "linkedin_de",
+  "expect": "screen",
+  "target": [
+   "Mitteilungen"
+  ],
+  "page": "linkedin.com/notifications/"
+ },
+ {
+  "id": "li_notifications_de",
+  "text": "zeig mir meine Mitteilungen",
+  "front": "Safari",
+  "screen": "linkedin_de",
+  "expect": "screen",
+  "target": [
+   "Mitteilungen"
+  ],
+  "page": "linkedin.com/notifications/"
+ },
+ {
+  "id": "li_my_network",
+  "text": "click on my network",
+  "front": "Safari",
+  "screen": "linkedin_de",
+  "expect": "screen",
+  "target": [
+   "Mein Netzwerk"
+  ]
+ },
+ {
+  "id": "li_jobs",
+  "text": "go to the jobs page",
+  "front": "Safari",
+  "screen": "linkedin_de",
+  "expect": "screen",
+  "target": [
+   "Jobs"
+  ],
+  "page": "linkedin.com/jobs/"
+ },
+ {
+  "id": "li_profile",
+  "text": "go to my profile",
+  "front": "Safari",
+  "screen": "linkedin_en",
+  "expect": "screen",
+  "target": [
+   "Me",
+   "View profile"
+  ],
+  "page": "linkedin.com/in/me/"
+ },
+ {
+  "id": "li_messages",
+  "text": "show my messages on linkedin",
+  "front": "Safari",
+  "screen": "linkedin_en",
+  "expect": "screen",
+  "target": [
+   "Messaging"
+  ],
+  "page": "linkedin.com/messaging/"
+ },
+ {
+  "id": "web_second_result",
+  "text": "open the second result",
+  "front": "Safari",
+  "screen": "google_results",
+  "expect": "screen",
+  "target": [
+   "Swiss weather forecast - MeteoSwiss"
+  ]
+ },
+ {
+  "id": "web_first_link_de",
+  "text": "klick auf das zweite Ergebnis",
+  "front": "Safari",
+  "screen": "google_results",
+  "expect": "screen",
+  "target": [
+   "Swiss weather forecast - MeteoSwiss"
+  ]
+ },
+ {
+  "id": "web_settings_tab",
+  "text": "click the settings tab",
+  "front": "Safari",
+  "screen": "github_repo",
+  "expect": "screen",
+  "target": [
+   "Settings"
+  ]
+ },
+ {
+  "id": "web_issues",
+  "text": "go to the issues",
+  "front": "Safari",
+  "screen": "github_repo",
+  "expect": "screen",
+  "target": [
+   "Issues"
+  ]
+ },
+ {
+  "id": "web_cookies",
+  "text": "accept the cookies",
+  "front": "Safari",
+  "screen": "google_results",
+  "expect": "screen",
+  "target": [
+   "Accept all"
+  ]
+ },
+ {
+  "id": "web_first_video",
+  "text": "play the first video",
+  "front": "Safari",
+  "screen": "youtube_results",
+  "expect": "screen",
+  "target": [
+   "Lo-fi beats to study to"
+  ]
+ },
+ {
+  "id": "web_subscriptions",
+  "text": "go to my subscriptions",
+  "front": "Safari",
+  "screen": "youtube_results",
+  "expect": "screen",
+  "target": [
+   "Subscriptions"
+  ],
+  "page": "/feed/subscriptions"
+ },
+ {
+  "id": "web_sign_in",
+  "text": "click sign in",
+  "front": "Safari",
+  "screen": "github_repo",
+  "expect": "screen",
+  "target": [
+   "Sign in"
+  ]
+ },
+ {
+  "id": "finder_second_file",
+  "text": "open the second file",
+  "front": "Finder",
+  "screen": "finder",
+  "expect": "screen",
+  "target": [
+   "Budget 2027.numbers"
+  ]
+ },
+ {
+  "id": "finder_sort",
+  "text": "sort by date",
+  "front": "Finder",
+  "screen": "finder",
+  "expect": "screen",
+  "target": null
+ },
+ {
+  "id": "finder_select_first",
+  "text": "select the first file",
+  "front": "Finder",
+  "screen": "finder",
+  "expect": "screen",
+  "target": [
+   "Anna CV.pdf"
+  ]
+ },
+ {
+  "id": "finder_pictures_de",
+  "text": "geh zum Ordner Bilder in der Seitenleiste",
+  "front": "Finder",
+  "screen": "finder",
+  "expect": "screen|open_folder",
+  "target": [
+   "Bilder"
+  ]
+ },
+ {
+  "id": "notes_groceries",
+  "text": "open the note about groceries",
+  "front": "Notes",
+  "screen": "notes",
+  "expect": "screen",
+  "target": [
+   "Groceries"
+  ]
+ },
+ {
+  "id": "notes_shopping_de",
+  "text": "öffne die Notiz Einkaufsliste",
+  "front": "Notes",
+  "screen": "notes",
+  "expect": "screen",
+  "target": [
+   "Einkaufsliste"
+  ]
+ },
+ {
+  "id": "notes_pin",
+  "text": "pin this note",
+  "front": "Notes",
+  "screen": "notes",
+  "expect": "screen",
+  "target": [
+   "Pin Note"
+  ]
+ },
+ {
+  "id": "settings_wifi",
+  "text": "go to wi-fi settings",
+  "front": "System Settings",
+  "screen": "system_settings",
+  "expect": "screen",
+  "target": [
+   "WLAN"
+  ]
+ },
+ {
+  "id": "settings_bluetooth",
+  "text": "click the bluetooth tab",
+  "front": "System Settings",
+  "screen": "system_settings",
+  "expect": "screen",
+  "target": [
+   "Bluetooth"
+  ]
+ },
+ {
+  "id": "settings_general",
+  "text": "open the general section",
+  "front": "System Settings",
+  "screen": "system_settings",
+  "expect": "screen",
+  "target": [
+   "Allgemein"
+  ]
+ },
+ {
+  "id": "settings_privacy_de",
+  "text": "geh zu Datenschutz und Sicherheit",
+  "front": "System Settings",
+  "screen": "system_settings",
+  "expect": "screen",
+  "target": [
+   "Datenschutz & Sicherheit"
+  ]
+ },
+ {
+  "id": "mail_latest",
+  "text": "open the latest email",
+  "front": "Mail",
+  "screen": "mail",
+  "expect": "screen",
+  "target": [
+   "Anna Meier, Lunch on Friday?"
+  ]
+ },
+ {
+  "id": "mail_sent",
+  "text": "go to the sent folder",
+  "front": "Mail",
+  "screen": "mail",
+  "expect": "screen",
+  "target": [
+   "Gesendet"
+  ]
+ },
+ {
+  "id": "mail_unread",
+  "text": "show my unread mails",
+  "front": "Mail",
+  "screen": "mail",
+  "expect": "screen",
+  "target": null
+ },
+ {
+  "id": "mail_anna_de",
+  "text": "öffne die letzte Mail von Anna",
+  "front": "Mail",
+  "screen": "mail",
+  "expect": "screen",
+  "target": [
+   "Anna Meier, Lunch on Friday?"
+  ]
+ },
+ {
+  "id": "fast_open_safari",
+  "text": "open Safari",
+  "front": "Finder",
+  "expect": "open_app"
+ },
+ {
+  "id": "fast_profile_url",
+  "text": "go to linkedin.com/in/anna-meier",
+  "front": "Safari",
+  "expect": "open_website",
+  "url": "linkedin.com/in/anna-meier"
+ },
+ {
+  "id": "fast_youtube",
+  "text": "go to youtube",
+  "front": "Safari",
+  "expect": "open_website"
+ },
+ {
+  "id": "fast_open_linkedin",
+  "text": "open linkedin",
+  "front": "Finder",
+  "expect": "open_website"
+ },
+ {
+  "id": "fast_youtube_de",
+  "text": "geh auf youtube",
+  "front": "Safari",
+  "expect": "open_website"
+ },
+ {
+  "id": "fast_search",
+  "text": "search google for weather in Zurich",
+  "front": "Safari",
+  "expect": "web_search"
+ },
+ {
+  "id": "fast_settings_de",
+  "text": "öffne die Systemeinstellungen",
+  "front": "Finder",
+  "expect": "open_app"
+ },
+ {
+  "id": "fast_new_tab",
+  "text": "open a new tab",
+  "front": "Safari",
+  "expect": "new_item|shortcut"
+ },
+ {
+  "id": "fast_close_tab",
+  "text": "close this tab",
+  "front": "Safari",
+  "expect": "shortcut"
+ },
+ {
+  "id": "fast_reload",
+  "text": "reload the page",
+  "front": "Safari",
+  "expect": "shortcut"
+ },
+ {
+  "id": "fast_back",
+  "text": "go back",
+  "front": "Safari",
+  "expect": "shortcut"
+ },
+ {
+  "id": "fast_volume",
+  "text": "turn the volume up",
+  "front": "Finder",
+  "expect": "volume"
+ },
+ {
+  "id": "fast_pause",
+  "text": "pause the music",
+  "front": "Finder",
+  "expect": "media"
+ },
+ {
+  "id": "fast_screenshot",
+  "text": "take a screenshot",
+  "front": "Finder",
+  "expect": "screenshot"
+ },
+ {
+  "id": "fast_downloads",
+  "text": "open my downloads folder",
+  "front": "Finder",
+  "expect": "open_folder"
+ },
+ {
+  "id": "fast_copy",
+  "text": "copy that",
+  "front": "Notes",
+  "expect": "shortcut|none"
+ },
+ {
+  "id": "chatter",
+  "text": "I think it might rain later today",
+  "front": "Finder",
+  "expect": "none"
+ },
+ {
+  "id": "web_next_page",
+  "text": "go to the next page of results",
+  "front": "Safari",
+  "screen": "google_results",
+  "expect": "screen",
+  "target": [
+   "Next"
+  ]
+ },
+ {
+  "id": "web_cart",
+  "text": "open my cart",
+  "front": "Safari",
+  "screen": "github_repo",
+  "expect": "screen",
+  "target": null,
+  "blocked_ok": true,
+  "note": "no cart on this page: stopping is right"
+ },
+ {
+  "id": "web_menu_de",
+  "text": "öffne das Menü",
+  "front": "Safari",
+  "screen": "linkedin_de",
+  "expect": "screen",
+  "target": null
+ },
+ {
+  "id": "web_blue_button",
+  "text": "click the blue button",
+  "front": "Safari",
+  "screen": "github_repo",
+  "expect": "screen",
+  "target": null
+ },
+ {
+  "id": "web_comments",
+  "text": "scroll to the comments",
+  "front": "Safari",
+  "screen": "youtube_results",
+  "expect": "screen",
+  "target": null
+ },
+ {
+  "id": "web_history_yt",
+  "text": "show my watch history",
+  "front": "Safari",
+  "screen": "youtube_results",
+  "expect": "screen",
+  "target": [
+   "History"
+  ],
+  "page": "/feed/history"
+ },
+ {
+  "id": "mail_first_de",
+  "text": "klick auf die erste Mail",
+  "front": "Mail",
+  "screen": "mail",
+  "expect": "screen",
+  "target": [
+   "Anna Meier, Lunch on Friday?"
+  ]
+ },
+ {
+  "id": "settings_display_de",
+  "text": "zeig mir die Bildschirme",
+  "front": "System Settings",
+  "screen": "system_settings",
+  "expect": "screen",
+  "target": [
+   "Displays"
+  ]
+ },
+ {
+  "id": "fast_chrome",
+  "text": "open chrome",
+  "front": "Finder",
+  "expect": "open_app"
+ },
+ {
+  "id": "fast_github",
+  "text": "go to github",
+  "front": "Safari",
+  "expect": "open_website"
+ },
+ {
+  "id": "fast_gmail",
+  "text": "open gmail",
+  "front": "Safari",
+  "expect": "open_website"
+ },
+ {
+  "id": "fast_reddit",
+  "text": "pull up reddit",
+  "front": "Safari",
+  "expect": "open_website"
+ },
+ {
+  "id": "fast_wikipedia_de",
+  "text": "öffne wikipedia",
+  "front": "Safari",
+  "expect": "open_website"
+ },
+ {
+  "id": "fast_mute",
+  "text": "mute",
+  "front": "Finder",
+  "expect": "volume"
+ },
+ {
+  "id": "fast_next_song",
+  "text": "next song",
+  "front": "Finder",
+  "expect": "media"
+ },
+ {
+  "id": "fast_next_song_de",
+  "text": "nächstes Lied",
+  "front": "Finder",
+  "expect": "media"
+ },
+ {
+  "id": "fast_louder_de",
+  "text": "mach lauter",
+  "front": "Finder",
+  "expect": "volume"
+ },
+ {
+  "id": "fast_undo",
+  "text": "undo that",
+  "front": "Notes",
+  "expect": "shortcut"
+ },
+ {
+  "id": "fast_save",
+  "text": "save this",
+  "front": "Notes",
+  "expect": "shortcut"
+ },
+ {
+  "id": "fast_select_all",
+  "text": "select all",
+  "front": "Notes",
+  "expect": "shortcut"
+ },
+ {
+  "id": "fast_lock",
+  "text": "lock the screen",
+  "front": "Finder",
+  "expect": "system"
+ },
+ {
+  "id": "fast_documents",
+  "text": "open my documents folder",
+  "front": "Finder",
+  "expect": "open_folder"
+ },
+ {
+  "id": "fast_new_note",
+  "text": "new note",
+  "front": "Notes",
+  "expect": "new_item|task|apple"
+ },
+ {
+  "id": "fast_yt_search",
+  "text": "search youtube for cat videos",
+  "front": "Safari",
+  "expect": "web_search"
+ },
+ {
+  "id": "fast_google_q",
+  "text": "google how tall is the eiffel tower",
+  "front": "Safari",
+  "expect": "web_search"
+ },
+ {
+  "id": "fast_notes_de",
+  "text": "öffne Notizen",
+  "front": "Finder",
+  "expect": "open_app"
+ },
+ {
+  "id": "fast_screenshot_de",
+  "text": "mach einen Screenshot",
+  "front": "Finder",
+  "expect": "screenshot"
+ },
+ {
+  "id": "fast_dark",
+  "text": "turn on dark mode",
+  "front": "Finder",
+  "expect": "system|task"
+ },
+ {
+  "id": "fast_spotify",
+  "text": "open spotify",
+  "front": "Finder",
+  "expect": "open_app|open_website"
+ },
+ {
+  "id": "fast_desktop",
+  "text": "show the desktop",
+  "front": "Finder",
+  "expect": "system"
+ },
+ {
+  "id": "li_connections_other_tab",
+  "text": "go to my connections",
+  "front": "Safari",
+  "screen": "safari_other_tab",
+  "expect": "screen",
+  "target": [
+   "LinkedIn"
+  ],
+  "note": "LinkedIn only in other tabs: switching to it is the first step",
+  "tab_ok": true
+ },
+ {
+  "id": "li_connections_unread",
+  "text": "go to my connections",
+  "front": "Safari",
+  "screen": "linkedin_unread",
+  "expect": "screen",
+  "target": null,
+  "note": "page elements not read: the known-page step opens connections before the screen loop",
+  "page": "/mynetwork/invite-connect/connections/"
+ }
+]

@@ -84,6 +84,12 @@ extension NSColor {
 
 // MARK: - State
 
+/// How long a short message should stay to be read: about 2.6 words a second plus a second, 3 to 6 s.
+func readingSeconds(_ text: String) -> Double {
+    let words = Double(text.split(whereSeparator: { $0.isWhitespace }).count)
+    return min(6, max(3, 1 + words / 2.6))
+}
+
 /// What the companion is doing. Raw values are the names Python sends ({"cmd":"companion","state":"paused"}).
 enum CompanionState: String, CaseIterable {
     case rest = "idle", hearing = "listening", reading = "thinking", acting = "working", asking = "waiting",
@@ -233,8 +239,10 @@ final class CompanionModel: ObservableObject {
                 detail[key].flatMap { $0.isEmpty ? nil : (label, $0) }
             }
         }
+        /// Hovering holds the clock at most this long in all (Python's own wait gives up after the same time).
+        static let maxHold = 120.0
         func remaining(at time: Double) -> Double {
-            let paused = pausedFor + (hoverStart.map { time - $0 } ?? 0)
+            let paused = min(Self.maxHold, pausedFor + (hoverStart.map { time - $0 } ?? 0))
             return max(0, total - (time - start - paused))
         }
     }
@@ -276,6 +284,10 @@ final class CompanionModel: ObservableObject {
     private var rawLevel: Double = 0
     private var levelAt: Double = 0
     private var holdUntil: Double?
+    /// Last time Python said anything about the state or its label: "reading" with no word for long goes back to rest.
+    private var lastTouch: Double = 0
+    /// Reading the screen with no news for this long (and no task running) is a leftover: back to rest.
+    static let staleReading = 20.0
 
     init() {
         pose.tip = Self.restPoint(for: Self.pointer)
@@ -307,15 +319,18 @@ final class CompanionModel: ObservableObject {
             lastStateChange = Self.now
             CompanionAnnouncer.shared.announce(labelText.isEmpty ? "Spacedive is idle" : "Spacedive: \(labelText)")
         }
+        lastTouch = Self.now
         errorStart = s == .stuck ? Self.now : nil
         if s == .landed { burstStart = Self.now }
-        stateReset = s.linger.map { Self.now + $0 }
+        // An error stays long enough to be read: longer words, longer stay (3 to 6 s).
+        stateReset = s == .stuck ? Self.now + readingSeconds(labelText) : s.linger.map { Self.now + $0 }
         if s == .rest { holdUntil = nil }
     }
 
     /// Only the label (e.g. the step Spacedive is on), state unchanged.
     func setLabel(_ text: String) {
         guard confirm == nil, !text.isEmpty, text != labelText else { return }
+        lastTouch = Self.now
         labelText = text
     }
 
@@ -480,6 +495,7 @@ final class CompanionModel: ObservableObject {
             p.shake = 0
         }
         if let r = stateReset, t > r { stateReset = nil; set(.rest, text: "") }
+        if state == .reading, confirm == nil, !stopVisible, t - lastTouch > Self.staleReading { set(.rest, text: "") }
         if let c = confirm, c.remaining(at: t) <= 0 { answerConfirm(false) }  // running out means no
         if let h = holdUntil, t >= h { holdUntil = nil; velocity = .zero }
         if let r = ripple, t - r.time > 0.6 { ripple = nil }

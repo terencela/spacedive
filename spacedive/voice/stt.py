@@ -55,16 +55,17 @@ def is_ghost(text: str) -> bool:
     return len(k.split()) <= 12 and any(p in k for p in _GHOST_PARTS)
 
 
-def _whisper_language() -> str:
+def _whisper_language(model=None) -> str:  # noqa: ANN001
     """The `language` sent with each request. English-only models (*.en.bin) always get "en". Multilingual models
     get the language the user set (SPACEDIVE_LISTEN_LOCALE / SPACEDIVE_LANG), else "auto": Whisper hears which
-    language it is, so German, French or Italian commands work without a setting."""
-    if ".en." in config.WHISPER_MODEL.name:
+    language it is, so German, French or Italian commands work without a setting. `model`: the file the server
+    runs (default config.WHISPER_MODEL)."""
+    if ".en." in (model or config.WHISPER_MODEL).name:
         return "en"
     from spacedive import lang
 
     if (os.environ.get("SPACEDIVE_LISTEN_LOCALE") or "").strip() or lang._configured_raw():
-        return lang.listen_code()
+        return lang.norm(lang.listen_tag()) or "auto"  # "auto" / "detect" as the listening language: Whisper hears it
     return "auto"
 
 
@@ -79,7 +80,8 @@ def _wav_bytes(pcm: np.ndarray, rate: int = config.SAMPLE_RATE) -> bytes:
 
 
 class WhisperServer:
-    def __init__(self, port: int = config.WHISPER_PORT) -> None:
+    def __init__(self, port: int = config.WHISPER_PORT, model=None) -> None:  # noqa: ANN001
+        self.model = model or config.WHISPER_MODEL  # the ggml file it loads (spacedive/speech_model.py picks one)
         self.port = port
         self.url = f"http://127.0.0.1:{port}"
         self.proc: subprocess.Popen | None = None
@@ -98,11 +100,11 @@ class WhisperServer:
         exe = shutil.which("whisper-server")
         if not exe:
             raise SystemExit("whisper-server not found: brew install whisper-cpp")
-        if not config.WHISPER_MODEL.exists():
-            raise SystemExit(f"Whisper model missing: {config.WHISPER_MODEL}\n"
+        if not self.model.exists():
+            raise SystemExit(f"Whisper model missing: {self.model}\n"
                              "  curl -L -o models/ggml-base.en.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin")
         self.proc = subprocess.Popen(
-            [exe, "-m", str(config.WHISPER_MODEL), "--host", "127.0.0.1", "--port", str(self.port),
+            [exe, "-m", str(self.model), "--host", "127.0.0.1", "--port", str(self.port),
              "-t", str(config.WHISPER_THREADS), "-l", "auto", "-nt"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
@@ -128,10 +130,9 @@ class WhisperServer:
     def transcribe(self, pcm: np.ndarray) -> str:
         files = {"file": ("audio.wav", _wav_bytes(pcm), "audio/wav")}
         data = {"response_format": "json", "temperature": "0.0", "no_timestamps": "true",
-                "language": _whisper_language()}
+                "language": _whisper_language(self.model)}
         r = self.http.post(self.url + "/inference", files=files, data=data)
         r.raise_for_status()
-        text = (r.json().get("text") or "").strip()
-        if is_ghost(text):
-            return ""
-        return text
+        from spacedive.voice.clip import clean  # noise tags ("(coughing)", "[BLANK_AUDIO]", "♪") and made-up lines go
+
+        return clean(r.json().get("text") or "")
