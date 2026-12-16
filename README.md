@@ -12,7 +12,7 @@
   <a href="https://github.com/terencela/spacedive/releases/latest"><img src="https://img.shields.io/github/v/release/terencela/spacedive?label=release&color=6B5CFF" alt="Latest release"></a>
 </p>
 
-<p align="center"><b>The open-source alternative to OpenAI Skydive.</b><br>Skydive jumps from 4,000 m. We jump from 39,000.</p>
+<p align="center"><b>Say the task. Your Mac does it.</b><br>Skydive jumps from 4,000 m. We jump from 39,000, the edge of space.</p>
 
 <p align="center">
   <picture>
@@ -39,7 +39,7 @@ OpenAI showed Skydive doing seven things. Spacedive does each of them, on any Ma
 | Voice and text | ✓ | Hold ⌃Space and talk, or press ⇧⌘Space and type |
 | Real-time collaboration | ✓ | [Live mode](#live-mode): talk freely while it watches the window and acts as you go |
 | Teaches you software | ✓ | [Guide mode](#modes): ask "how do I …?" and it points, circles and explains, clicking nothing |
-| Fast | ✓ | Instant commands skip the model, and it takes the app's own commands before a click ([why](#why-it-feels-fast)) |
+| Fast | ✓ | Instant commands skip the model, and it takes the app's own commands before a click ([why](#speed)) |
 
 ## Install
 
@@ -73,7 +73,7 @@ Then hold **⌃Space**, say what you want, let go.
 
 **No key? It starts anyway.** Instant commands ("scroll down", "next tab", "open Safari") need no model. Signed in to the Codex CLI with your ChatGPT plan? Spacedive uses that plan, with no key. Add an OpenRouter or Gemini key later in Settings, or run every model on your Mac.
 
-## How it works
+## From voice to click
 
 <p align="center">
   <picture>
@@ -95,7 +95,7 @@ flowchart LR
     U[You: ⌃Space, Esc<br/>or the mouse] -.->|stop or take over| A
 ```
 
-## Features
+## What it can do
 
 <p align="center">
   <picture>
@@ -142,15 +142,15 @@ Speak the way you talk. It understands you and answers in your language.
 
 ## Live mode
 
-Live mode keeps one realtime model listening while you talk. You do not hold a key per request: you talk, change your mind halfway through a sentence, and it watches the front window and acts as you go, out loud.
+Start Live once and just keep talking. No key to hold for each request: change your mind mid-sentence, add a step, and it follows the front window and acts while you speak, answering out loud.
 
 ```sh
 spacedive live
 ```
 
-The same rules hold as everywhere else: risky steps ask first, ⌃Space or Esc stops it, and moving the mouse hands control back to you. While Live is on, your voice and the front window stream to the Live model; it stops the moment you end it.
+Nothing gets looser in Live: risky steps still pause for your OK, ⌃Space or Esc ends it, and touching the mouse puts you back in control. Your voice and the front window go to the model only while Live runs.
 
-## The macOS app
+## In the menu bar
 
 <p align="center">
   <picture>
@@ -189,22 +189,22 @@ Spacedive lives in the menu bar. The first launch is a short descent from 39,000
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/modes-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="assets/modes-light.png">
-    <img src="assets/modes-light.png" alt="Six ways to run Spacedive. Drive uses your mouse and keys. Background works inside the app while your pointer stays put. Dry run shows where it would click and clicks nothing. Guide points and explains while you click. Live listens while you talk. Local runs every model on your Mac.">
+    <img src="assets/modes-light.png" alt="Six ways to run Spacedive: with your pointer, without it, as a rehearsal, as a guide, live while you talk, or fully on your Mac.">
   </picture>
 </p>
 
-| Mode | What it does | Your pointer | When you move the mouse |
-|---|---|---|---|
-| Drive (default) | Uses the real mouse and keyboard, like you would | moves | you take over: it stops and lets go of every key |
-| Background | Works inside the app through Accessibility; another app can stay in front | stays put | nothing: keep working |
-| Dry run | Plans each step on your real screen and shows where it would act; posts nothing | stays put | it stops |
-| Guide | Answers "how do I …?" by pointing, circling and explaining; refuses to click or type | stays put | nothing: you follow along |
-| Live | One realtime model listens and acts while you talk | moves in Drive, stays in Background | it stops |
-| Local | Every model on your Mac (Ollama or any OpenAI-compatible server on this Mac); nothing leaves it | as the mode you run | as the mode you run |
+| | How it works | Your mouse |
+|---|---|---|
+| **Hands on** (default) | Moves the pointer and types, the way a person at your desk would | Grab it and the task stops, every held key released |
+| **Hands off** | Talks to the app's own controls, so another window can stay in front | Yours the whole time |
+| **Rehearse** | Marks every spot it would touch on your real screen, then changes nothing | Moving it ends the rehearsal |
+| **Guide** | You ask "how do I …?", it circles the right control and explains; you do the clicking | Yours |
+| **Live** | Keeps listening and acts while you talk | Like Hands on or Hands off, whichever is set |
+| **Local** | Any of the above with a model on your own Mac (Ollama or a compatible server), so nothing goes out | Same as the mode you run |
 
 Pick a mode in Settings › General, or per run: `spacedive --mode background`, `spacedive --dry-run "open Notes"`, `spacedive --local`.
 
-In every mode, **⌃Space or Esc** stops a running task. Steps you cannot undo wait for you: a countdown pill with Cancel and Now. Running out is no; it never goes ahead by itself.
+**⌃Space or Esc** ends a task in any mode. Before anything permanent, like sending or deleting, it pauses for review: Cancel, or Now to go ahead. If you don't answer, the answer is no.
 
 <p align="center">
   <picture>
@@ -214,7 +214,7 @@ In every mode, **⌃Space or Esc** stops a running task. Steps you cannot undo w
   </picture>
 </p>
 
-The arrow shows what Spacedive is doing at a glance:
+Watch the arrow and you know where it is:
 
 <p align="center">
   <picture>
@@ -224,7 +224,7 @@ The arrow shows what Spacedive is doing at a glance:
   </picture>
 </p>
 
-## Use any model
+## Your model, your choice
 
 | Model | What you need |
 |---|---|
@@ -236,7 +236,7 @@ The arrow shows what Spacedive is doing at a glance:
 
 Keys go into your macOS Keychain and are sent only to their own service. Pick or change the model in Settings › Models.
 
-## Why it feels fast
+## Speed
 
 - **Text, not video.** It reads the names of buttons and fields instead of streaming the screen, so each look is small and quick.
 - **The most direct way in.** An app's own command or a menu item does in one step what would take several clicks.
@@ -244,7 +244,7 @@ Keys go into your macOS Keychain and are sent only to their own service. Pick or
 - **Instant commands.** Scrolling, tabs, zoom, keys and opening apps never wait for a model.
 - **A picture only when it must.** Most apps are read as text; a screenshot is the fallback, not the habit.
 
-## Compared
+## Next to the others
 
 <p align="center">
   <picture>
@@ -266,7 +266,7 @@ Spacedive is not affiliated with OpenAI. Skydive details from OpenAI's announcem
 
 ## Instant commands
 
-These run in about a millisecond with no model and no key, through the same safety rules and mode as everything else.
+Short, common commands skip the model entirely. They feel instant, cost nothing, and still pass the same checks as everything else.
 
 | Say | Does |
 |---|---|
@@ -278,32 +278,32 @@ These run in about a millisecond with no model and no key, through the same safe
 | click, double click, right click | at your pointer when you let go of ⌃Space |
 | type hello | types the text |
 | open Safari, open Downloads | opens an app or a folder |
-| again, a little more | repeats the last scroll, or half of it |
+| again, more, less | repeats the last scroll, bigger or smaller |
 
 ## You stay in charge
 
-- **⌃Space or Esc stops it.** Any time, in every mode. Held keys and buttons are let go.
-- **Move the mouse and you take over.** In Drive, your hand on the mouse ends the task.
-- **Asks before what you cannot undo.** Sending, deleting, paying and posting wait for your yes. Silence is no.
+- **⌃Space or Esc ends it.** At any moment. Nothing stays pressed afterwards.
+- **Move the mouse and you take over.** Your hand wins, always.
+- **Pauses for review before anything permanent.** Sending a message, deleting files, paying, posting: your call. No answer means no.
 - **Some things it never does.** Running scripts fetched from the web, turning off Gatekeeper or SIP, erasing disks, deleting your home folder: refused, never asked.
-- **Passwords stay out.** Password field values are blanked before anything reads the screen.
+- **Password fields are never read.** Their contents are blanked before the model sees the screen.
 - **Keys stay in your Keychain.** Each key is sent only to its own service. No telemetry.
 
 Report security issues privately: see [SECURITY.md](SECURITY.md).
 
 ## FAQ
 
-**Do I need an API key?** No. It starts without one: instant commands work, and your ChatGPT plan works with no key. For everything else, one OpenRouter or Gemini key, or a model on your Mac.
+**Do I need a key?** Not to start: instant commands work, and your ChatGPT plan works with no key. For everything else, one OpenRouter or Gemini key, or a model on your Mac.
 
 **Which apps does it work in?** Any Mac app and any website. It reads the app's buttons and fields as text, so apps with real controls work best; canvas apps fall back to a picture.
 
 **Does it understand my language?** Speak the way you talk. It understands you and answers in your language.
 
-**Will it take over my mouse?** In Drive, yes, the way you would use it. Background and Guide leave your pointer alone, and Dry run posts nothing.
+**Does it use my mouse?** In Hands on, yes. Hands off and Guide leave it to you, and Rehearse changes nothing.
 
 **Is it Skydive?** No. Spacedive is its own open-source project and is not affiliated with OpenAI.
 
-**Something is not working.** Run `spacedive doctor --fix`. It lists what is missing in plain words and opens the right System Settings page.
+**Something's off.** `spacedive doctor --fix` tells you what's missing and takes you straight to the setting that fixes it.
 
 ## Roadmap
 
@@ -314,13 +314,13 @@ Report security issues privately: see [SECURITY.md](SECURITY.md).
 
 ## Contributing
 
-Pull requests are welcome. The tests run offline, with no network and no real input:
+Pull requests welcome. The test suite never touches the network or your real mouse and keyboard:
 
 ```sh
 uv run pytest -q
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and the rules that keep it safe to run on people's Macs.
+Setup and house rules are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
