@@ -31,7 +31,8 @@ Exact beats clicking: when the command is about an app listed under "script" (na
 {front}Commands about something shown in the app in front (a button, list, item, card, menu, slider, field, picture or text
 on the page or in the window) are "desktop", also when a browser is in front: "browser" is for going to another website or
 searching the web, "apple" only when Notes, Reminders or Calendar is named or in front, "script" for a browser only for its
-tabs, windows and addresses, never for what is on the page.
+tabs, windows and addresses, never for what is on the page. A question that only asks where something is, how to do
+something or what something does ("where is the share button?", "wo ist der Teilen-Knopf?") is "ask", never "desktop".
 Answer JSON only: {{"route": "<one of: {names}>", "lang": "<ISO 639-1 code of the command's language>"}}"""
 
 
