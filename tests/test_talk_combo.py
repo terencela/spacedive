@@ -73,7 +73,7 @@ def test_never_the_text_box_shortcut():
 def test_labels(monkeypatch):
     monkeypatch.setenv("SPACEDIVE_TALK_COMBO", "ctrl_space")
     monkeypatch.delenv("SPACEDIVE_TALK_KEY", raising=False)
-    assert h.talk_label() == "§ or ⌃Space"
+    assert h.talk_label() == "⌃Space"
     monkeypatch.setenv("SPACEDIVE_TALK_COMBO", "off")
     assert h.talk_label() == "§"
 

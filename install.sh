@@ -184,7 +184,7 @@ Start here:
   1. Double-click Spacedive in $(dirname "$APP")  (or run: spacedive)
        First time: it asks for anything missing (key, Accessibility, Input Monitoring, microphone),
        each with a button that opens the right page of System Settings.
-  2. When it says "Ready": hold the key left of 1 (\` or §), say "open Safari", let go.
+  2. When it says "Ready": hold ⌃Space, say "open Safari", let go.
 
 Check:           spacedive status     (5 lines: running, key, permissions, login, version)
 Self test:       spacedive try        (30 s, touches nothing on screen)

@@ -240,7 +240,7 @@ def talk_keys(main: TalkKey | None = None, combo: str | None = None) -> list[Tal
 
 
 def talk_label(keys: list[TalkKey] | None = None) -> str:
-    """"§ or ⌃Space" for prompts and notifications."""
+    """"⌃Space" for prompts and notifications (the chord when there is one)."""
     keys = keys if keys is not None else talk_keys()
     names = []
     for k in keys:
@@ -248,7 +248,8 @@ def talk_label(keys: list[TalkKey] | None = None) -> str:
             names.append(chord_label(SPACE_KEYCODE, k.mods))
         else:
             names.append({"section": "§", "right_option": "Right ⌥", "fn": "fn", "f5": "F5"}.get(k.name, "the talk key"))
-    return " or ".join(names)
+    chords = [n for n in names if n.startswith("⌃")]
+    return " or ".join(chords or names)  # the chord is the one key we show; a plain key only when it is the sole one
 
 # Modifier keycodes that must always pass through (never consume).
 _LEFT_OPTION = 58
