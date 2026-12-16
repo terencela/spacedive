@@ -1,4 +1,4 @@
-"""LIVE: the old path (Jev intent call) against the instant path, on the same words. Skipped without a key.
+"""LIVE: the old path (Spacedive intent call) against the instant path, on the same words. Skipped without a key.
 
 Run with OPENROUTER_API_KEY set: uv run pytest -q tests/test_fast_live.py -s   (two tiny calls, well under $0.01)
 """

@@ -4,7 +4,7 @@ set a slider, and key chords named in the request ("press command K").
 Measured on a real screen (mouse gym, 15 Dec): the AX click loop could only AXPress controls, so a double-click,
 a context menu, a hover menu, a clickable <div>, a range slider, a word selection and "command K" all failed.
 OpenAI's computer-use agents have these as primitive actions (click button=left/right, double_click, move, drag,
-keypress). Here they are offered to Jev only when the request asks for them (code reads the goal), so the usual
+keypress). Here they are offered to Spacedive only when the request asks for them (code reads the goal), so the usual
 decision stays as small as before.
 
 * ``wanted(goal)``        → the pointer operations to offer for this goal.

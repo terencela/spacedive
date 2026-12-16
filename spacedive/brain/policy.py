@@ -1,4 +1,4 @@
-"""Jev chooses an operation and its target; a small OpenAI-compatible model writes field values.
+"""Spacedive chooses an operation and its target; a small OpenAI-compatible model writes field values.
 
 Desktop decision cycle. One TypeSafe request per decision cycle carries:
 
@@ -243,7 +243,7 @@ _LEAD_VERB = re.compile(
 
 
 def text_candidates(goal: str) -> dict[str, str]:
-    """Spans cut from the goal by code. Jev selects one; nothing is generated.
+    """Spans cut from the goal by code. Spacedive selects one; nothing is generated.
 
     Besides the single-command cuts (quoted text, 'type X', 'search for X'), every sentence of a
     multi-sentence goal is a candidate, with and without its leading verb, so a paragraph goal
@@ -654,7 +654,7 @@ reformatted, like 14:00 from 'at 2 pm')."""
 
 def pick_text(goal: str, action: dict[str, Any], state: dict[str, Any], history: list[dict[str, Any]],
               seen: dict[str, str] | None = None, *, post: Any = None) -> tuple[str | None, dict[str, Any]]:
-    """Once the field is known: one Jev choice of the span for THIS field (None = compose). Nothing is generated."""
+    """Once the field is known: one Spacedive choice of the span for THIS field (None = compose). Nothing is generated."""
     candidates = text_candidates(goal)
     criteria: dict[str, Any] = dict(candidates)
     if compose_available():
@@ -722,7 +722,7 @@ def field_text(context: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     else:
         key = text_key()
         if not key:
-            raise ValueError("TYPE_TEXT needs TEXT_MODEL_API_KEY (or a Jev-selected candidate); nothing is guessed by the executor.")
+            raise ValueError("TYPE_TEXT needs TEXT_MODEL_API_KEY (or a Spacedive-selected candidate); nothing is guessed by the executor.")
         base = os.environ.get("TEXT_MODEL_BASE_URL", "https://openrouter.ai/api/v1").rstrip("/")
         from spacedive.brain import llm, providers
 

@@ -1,6 +1,6 @@
-"""General-agent eval, routes off: the real observe → Jev → act loop on fixture apps in a headless browser.
+"""General-agent eval, routes off: the real observe → Spacedive → act loop on fixture apps in a headless browser.
 
-    SPACEDIVE_HOME=~/Documents/JEV uv run python scripts/eval_general.py --name before [--only mail] [-j 4]
+    SPACEDIVE_HOME=~/Documents/Spacedive uv run python scripts/eval_general.py --name before [--only mail] [-j 4]
 
 Writes runs/eval/<name>.json and prints the pass rate by category. Nothing touches the real screen or mouse.
 """
@@ -105,7 +105,7 @@ def report(results: list[dict], wall: float = 0.0) -> None:
     usd = sum(r.get("usd") or 0 for r in results)
     print(f"{'total':<22} {ok}/{n} = {ok / max(1, n):.0%}")
     if steps:
-        print(f"p50 step {statistics.median(steps):.0f} ms (Jev decision p50 {statistics.median(jev) if jev else 0:.0f} ms), "
+        print(f"p50 step {statistics.median(steps):.0f} ms (Spacedive decision p50 {statistics.median(jev) if jev else 0:.0f} ms), "
               f"cost ${usd:.4f} total, ${usd / max(1, n):.5f}/task, false DONE {sum(bool(r.get('false_done')) for r in results)}, wall {wall:.0f}s")
 
 

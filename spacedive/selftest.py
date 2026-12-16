@@ -5,7 +5,7 @@
 
 Nothing is clicked, typed or opened: the click decision is made on a recorded Mail window (text only), the voice is
 rendered into a file (not played), and the microphone state is only read. Costs a fraction of a cent (3 router calls,
-1 Jev decision).
+1 Spacedive decision).
 """
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from typing import Any, Callable
 
 ROUTER_LIMIT_S = 1.0     # the router should answer within this ("slow" above it, a failure above ROUTER_FAIL_S)
 ROUTER_FAIL_S = 3.0
-DECISION_LIMIT_S = 1.5   # one Jev click decision
+DECISION_LIMIT_S = 1.5   # one Spacedive click decision
 STEP_TIMEOUT_S = 8.0     # a step that hangs longer counts as failed; the test goes on
 
 ROUTES = {
@@ -144,7 +144,7 @@ def step_decision(choose=None) -> Result:
     choose = choose or (lambda: policy.choose(screen, GOAL, [], text_model=False, vision=False, batch=False))
     d, err, ms = _timed(choose)
     if err or not isinstance(d, dict):
-        return Result("click decision", "fail", ms, f"Jev did not answer: {err or 'no decision'}", "Run: spacedive key")
+        return Result("click decision", "fail", ms, f"The model did not answer: {err or 'no decision'}", "Run: spacedive key")
     labels = {a["id"]: a.get("label", "") for a in screen["actions"]}
     what = d.get("operation", "?")
     target = labels.get(d.get("choice", ""), d.get("choice", ""))

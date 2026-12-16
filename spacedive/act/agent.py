@@ -1,6 +1,6 @@
 """The complete desktop agent loop. Typed choices, observable state, bounded execution.
 
-Loop: observe → one Jev request (operation + speculative targets)
+Loop: observe → one Spacedive request (operation + speculative targets)
 → consume the matching target → execute against a code-owned AX node → log → observe.
 
     uv run spacedive-agent --goal "open notes and write buy milk"
@@ -31,12 +31,12 @@ LOOP_KINDS = ("click", "menu", "fill", "right_click", "double_click")  # used tw
 SAME_ACTION_FAILURES = 3  # the same choice rejected this many times on an unchanged screen stops the run
 BLOCKED_MIN_CONFIDENCE = 0.3  # a hesitant BLOCKED waits first (at most BLOCKED_GRACE times)
 BLOCKED_GRACE = 2
-VISION_MAX = 6  # screenshot lookups per run (AUTODO_VISION); each costs one Jev 1.14 image request
+VISION_MAX = 6  # screenshot lookups per run (AUTODO_VISION); each costs one Spacedive 1.14 image request
 FEEDBACK_KEEP = 6  # last lines of feedback the decision sees (failed steps, unexpected changes, the done check)
 REPLAN = "Something on the screen moved without us. Look at the new picture and plan from there."
 
 def _second_look_ok() -> bool:
-    """A second, image-chat look when Jev's box finds nothing: an OpenRouter key, a Gemini key or the ChatGPT plan
+    """A second, image-chat look when Spacedive's box finds nothing: an OpenRouter key, a Gemini key or the ChatGPT plan
     (spacedive/brain/providers.py); SPACEDIVE_SECOND_LOOK=0 turns it off."""
     import os
 
@@ -138,7 +138,7 @@ class Agent:
         self.text_model = text_model
         from spacedive.brain import vision
 
-        self.locate = vision.locate  # AUTODO_VISION: screenshot → Jev 1.14 box when the AX tree lacks the target
+        self.locate = vision.locate  # AUTODO_VISION: screenshot → Spacedive 1.14 box when the AX tree lacks the target
         self.vision_tries = 0
         self.vision_seen: set[str] = set()
         self.cancel = threading.Event()
@@ -271,7 +271,7 @@ class Agent:
                 state["decision"] = {**state["decision"], "choice": "DONE", "operation": "DONE", "target": None,
                                      "early_done": done_p, "probabilities": {"DONE": done_p}}
             if done_p is None and self._plan_unsure(state["decision"], state["screen"]):
-                # Jev is unsure of this step: one planner call; its first step replaces the unsure choice.
+                # Spacedive is unsure of this step: one planner call; its first step replaces the unsure choice.
                 state["decisions"].append({**{k: v for k, v in state["decision"].items() if k != "request"},
                                            "fingerprint": state["screen"]["fingerprint"], "elapsed_ms": self._elapsed(),
                                            "replaced_by_plan": True})
@@ -352,7 +352,7 @@ class Agent:
                 verb = "Double-click" if kind == "double_click" else "Right-click"
                 action = {**action, "kind": kind, "label": f"{verb} {action['label']}"}
             if _is_canvas(action, screen) and self._vision_fallback_ok(screen):
-                # Jev picked a canvas/game/video surface as a whole: clicking its middle is a guess. Look instead.
+                # Spacedive picked a canvas/game/video surface as a whole: clicking its middle is a guess. Look instead.
                 decision = {**decision, "choice": LOOK, "operation": LOOK, "target": None,
                             "probabilities": {LOOK: decision["probabilities"].get(selected, 0.0)}}
                 return self._look_and_click(decision, screen)
@@ -369,7 +369,7 @@ class Agent:
                 seen = self._seen_elsewhere(screen)
                 context = field_context(state["goal"], action, screen, state["history"], seen)
                 if decision.get("text_asked") and not (self.pending_text and self.pending_text[0] == context):
-                    # The span was chosen before the field was known: choose again for THIS field (one Jev choice).
+                    # The span was chosen before the field was known: choose again for THIS field (one Spacedive choice).
                     try:
                         from spacedive.brain.policy import pick_text
 
@@ -382,7 +382,7 @@ class Agent:
                     _, text, helper = self.pending_text
                 elif decision.get("selected_text") is not None and not (
                         whole_command(decision["selected_text"], self.state.get("base_goal") or state["goal"]) and can_write()):
-                    # Jev picked an exact span of the goal ("Andrew", "Skydive"). Only the whole command itself is
+                    # Spacedive picked an exact span of the goal ("Andrew", "Skydive"). Only the whole command itself is
                     # never typed: then the value is written from the screen (the list from the recipe) below.
                     text, helper = decision["selected_text"], {"model": "jev:select", "latency_ms": 0}
                 else:
@@ -636,7 +636,7 @@ class Agent:
         return self.cancel.is_set() or control.cancelled()
 
     def _run_batch(self, decision: dict[str, Any], before: dict[str, Any], first: dict[str, Any], first_text: str | None) -> int:
-        """Run the follow-ups Jev planned with the decision (one more field, then a key), re-checking before each.
+        """Run the follow-ups Spacedive planned with the decision (one more field, then a key), re-checking before each.
 
         Stops at the first mismatch: another app or window, the typed value did not land, the follow-up target is
         gone, the user stopped the task or moved the mouse (takeover sets cancel). Returns how many ran."""
@@ -682,7 +682,7 @@ class Agent:
     # -------------------------------------------------------------- multi-step plans (spacedive/brain/planner.py)
 
     def _plan_long(self) -> bool:
-        """A long task: a goal that reads as more than ~4 steps is planned before the first Jev call; a task still going
+        """A long task: a goal that reads as more than ~4 steps is planned before the first Spacedive call; a task still going
         after 4 steps is planned once at that point."""
         from spacedive.brain import planner
 
@@ -698,7 +698,7 @@ class Agent:
         return True
 
     def _plan_unsure(self, decision: dict[str, Any] | None, screen: dict[str, Any]) -> bool:
-        """Jev's next step is unsure (low probability), or a hesitant BLOCKED: worth one planner call (never for DONE,
+        """Spacedive's next step is unsure (low probability), or a hesitant BLOCKED: worth one planner call (never for DONE,
         LOOK or a drag)."""
         from spacedive.brain import planner
 
@@ -742,7 +742,7 @@ class Agent:
         if getattr(self, "plan", None):
             left = len(self.plan["steps"])
             self.state.setdefault("plan_stops", []).append(why)
-            print(f"  ⇶ plan dropped ({why}); {left} step(s) left to the Jev loop", flush=True)
+            print(f"  ⇶ plan dropped ({why}); {left} step(s) left to the Spacedive loop", flush=True)
             self.plan = None
             self._notify_plan()
         self.plan = None
@@ -1141,7 +1141,7 @@ class Agent:
                 and getattr(self, "vision_tries", 0) < VISION_MAX and getattr(self, "locate", None) is not None)
 
     def _look_and_click(self, decision: dict[str, Any], screen: dict[str, Any]) -> dict[str, Any]:
-        """One screenshot → Jev 1.14 box → click its centre, if the screen is still the one decided on."""
+        """One screenshot → Spacedive 1.14 box → click its centre, if the screen is still the one decided on."""
         from spacedive.brain import vision
 
         state = self.state
@@ -1169,7 +1169,7 @@ class Agent:
         state["text_calls"].append({"model": "jev:vision", "latency_ms": found.get("latency_ms", 0), "usage": found.get("usage", {}),
                                     "field": "screenshot", "value": found.get("centre")})
         if not found.get("found") and locate is not multimodal.chat_locate and _second_look_ok():
-            # Jev's box found nothing: one image chat model (gpt-6-luna, ~1 s; engine benchmark 15/15) looks once more.
+            # Spacedive's box found nothing: one image chat model (gpt-6-luna, ~1 s; engine benchmark 15/15) looks once more.
             second = multimodal.chat_locate(state["goal"], shot, state["history"])
             state["text_calls"].append({"model": "chat:vision", "latency_ms": second.get("latency_ms", 0),
                                         "usage": second.get("usage", {}), "field": "screenshot", "value": second.get("centre")})
@@ -1177,7 +1177,7 @@ class Agent:
                 found = second
         state["elapsed_ms"] = self._elapsed()
         if not found.get("found") and not decision.get("after_blocked"):
-            # Jev chose to look, but nothing was found: choose again on this screen, without LOOK (the AX controls remain).
+            # Spacedive chose to look, but nothing was found: choose again on this screen, without LOOK (the AX controls remain).
             state["last_error"] = f"Not found on the screen: {found.get('reason', '')}".strip()
             state["status"] = "ready"
             self.last_decision = None
@@ -1196,7 +1196,7 @@ class Agent:
             if zoomed is not None:
                 zshot, zview = zoomed
                 # The chat vision model places the box centre more exactly on a zoomed crop (measured on a 16 px
-                # toolbar icon: centre 185 vs the icon's 184; Jev's box edge 193-195); Jev when chat vision is off.
+                # toolbar icon: centre 185 vs the icon's 184; Spacedive's box edge 193-195); Spacedive when chat vision is off.
                 zlocate = multimodal.chat_locate if _second_look_ok() else locate
                 try:
                     second = zlocate(state["goal"], zshot, state["history"])
@@ -1310,7 +1310,7 @@ class Agent:
 
 
 def innermost(target: dict[str, Any], screen: dict[str, Any]) -> dict[str, Any]:
-    """A container picked for a pointer gesture → the smallest element inside it with the same label. Real run: Jev
+    """A container picked for a pointer gesture → the smallest element inside it with the same label. Real run: Spacedive
     picked the page-wide group "Open me" (1420×336) instead of the 66×19 text "Open me"; its centre missed the box."""
     r, label = target.get("rect"), str(target.get("label") or "").strip()
     if not r or not label:
@@ -1364,7 +1364,7 @@ def shape_actions(screen: dict[str, Any], goal: str) -> dict[str, Any]:
     page_shown = any(a.get("web") for a in [*acts, *(screen.get("drag_nodes") or [])])
     if page_shown and not _BROWSER_WORDS.search(goal or ""):
         # A request about the page: the browser's own toolbar is not offered. Real run: with the page target out of
-        # reach, Jev pressed Safari's Page Menu → "Hide Distracting Items" / Highlights "Turn On", typed the goal into
+        # reach, Spacedive pressed Safari's Page Menu → "Hide Distracting Items" / Highlights "Turn On", typed the goal into
         # the address bar, and opened the sidebar.
         acts = [a for a in acts if a.get("kind") not in ("click", "fill") or a.get("web")]
         if screen.get("drag_nodes"):
@@ -1446,7 +1446,7 @@ def run_browser(args: argparse.Namespace) -> None:
                 for r in agent.message_sellers(args.message, args.max_messages):
                     print(f"  ✉ {r['status'].upper()} after {r['actions']} actions · {r['listing'][:60]}")
         c = run_costs(st["decisions"], st["text_calls"])
-        print(f"{st['elapsed_ms']:>6} ms  {len(st['history'])} actions  {st['status'].upper()}  ({c['jev']['requests']} Jev calls, "
+        print(f"{st['elapsed_ms']:>6} ms  {len(st['history'])} actions  {st['status'].upper()}  ({c['jev']['requests']} Spacedive calls, "
               f"{c['jev']['input_tokens']:,} input tokens, {usd(c['total_usd'])})  {st['page']['url'][:100]}")
 
 
@@ -1460,7 +1460,7 @@ def main() -> None:
     p.add_argument("--driver", choices=["browser", "desktop"], default=os.environ.get("TASK_DRIVER", "browser"),
                    help="browser: Chrome via CDP (default); desktop: Accessibility tree (experimental)")
     p.add_argument("--url", default=None, help="browser driver: page to start on (default TASK_START_URL or Google)")
-    p.add_argument("--recommend", action="store_true", help="browser driver: after the run, harvest the listings, let Jev pick one, open it")
+    p.add_argument("--recommend", action="store_true", help="browser driver: after the run, harvest the listings, let Spacedive pick one, open it")
     p.add_argument("--message", default=None, help="browser driver: after opening the recommended listing, send the seller this exact message")
     p.add_argument("--max-messages", type=int, default=1, help="message up to this many of the recommended sellers, best first")
     args = p.parse_args()
@@ -1505,7 +1505,7 @@ def main() -> None:
                     break
         st = agent.state
         c = run_costs(st["decisions"], st["text_calls"])
-        print(f"{st['elapsed_ms']:>6} ms  {len(st['history'])} actions  {st['status'].upper()}  ({len(st['decisions'])} Jev calls, "
+        print(f"{st['elapsed_ms']:>6} ms  {len(st['history'])} actions  {st['status'].upper()}  ({len(st['decisions'])} Spacedive calls, "
               f"{c['jev']['input_tokens']:,} input tokens, {usd(c['total_usd'])})")
 
 

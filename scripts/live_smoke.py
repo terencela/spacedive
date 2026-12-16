@@ -6,7 +6,7 @@ event on Tuesday to Wednesday. Prints time from end of speech to first tool call
 
   uv run python scripts/live_smoke.py [--provider gemini|openai] [--runs 1]
 
-Needs GEMINI_API_KEY or OPENAI_API_KEY (env, ~/Documents/JEV/.env, or Keychain). Without one it exits 0 with SKIP.
+Needs GEMINI_API_KEY or OPENAI_API_KEY (env, ~/Documents/Spacedive/.env, or Keychain). Without one it exits 0 with SKIP.
 Cost per run: about 3 s of audio in, 1-3 frames, a few seconds of audio out (Gemini free tier: $0; paid: < $0.01).
 """
 from __future__ import annotations
@@ -125,13 +125,13 @@ def main() -> int:
     p.add_argument("--provider", choices=["gemini", "openai"])
     p.add_argument("--runs", type=int, default=1)
     args = p.parse_args()
-    _load_env(Path.home() / "Documents" / "JEV" / ".env")
+    _load_env(Path.home() / "Documents" / "Spacedive" / ".env")
     from spacedive.live import keys
 
     try:
         provider, key = keys.pick(args.provider)
     except keys.MissingKey:
-        print("SKIP: no GEMINI_API_KEY / OPENAI_API_KEY (env, ~/Documents/JEV/.env, Keychain spacedive/gemini|openai)")
+        print("SKIP: no GEMINI_API_KEY / OPENAI_API_KEY (env, ~/Documents/Spacedive/.env, Keychain spacedive/gemini|openai)")
         return 0
     results = []
     for i in range(args.runs):

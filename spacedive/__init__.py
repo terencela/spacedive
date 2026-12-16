@@ -1,4 +1,4 @@
-"""Spacedive: talk to your Mac. The Jev model routes intent, code executes.
+"""Spacedive: talk to your Mac. The Spacedive model routes intent, code executes.
 
 Settings use SPACEDIVE_* environment variables; AUTODO_* still work, SPACEDIVE_* wins.
 """

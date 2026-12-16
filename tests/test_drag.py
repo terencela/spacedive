@@ -402,7 +402,7 @@ def test_calendar_script_compiles(said, tmp_path):
 
 
 def test_drag_hint_gives_the_model_the_date_and_the_header(monkeypatch):
-    """Live check 15 Dec: without the date Jev dropped "tomorrow" on today's header; with this hint it chose Wed 16."""
+    """Live check 15 Dec: without the date Spacedive dropped "tomorrow" on today's header; with this hint it chose Wed 16."""
     monkeypatch.setattr(drag, "_today", lambda: TODAY)
     elements, targets, _ = policy.action_space(calendar_week()["actions"])
     space = policy.drag_space(calendar_week(), elements, targets)

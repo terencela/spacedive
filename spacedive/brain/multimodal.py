@@ -6,10 +6,10 @@ Order of preference (fastest and most private first):
 2. **On-device vision**: the front window's pixels (captured at talk-key down, re-captured only after
    an action) → Apple Vision text + local geometry (``spacedive/see/ondevice.py``) → extra elements with boxes
    ("whale" clip, "Thu 17 · 10:00" cell, a tile). They join the AX elements in ONE list for the same fast
-   text decision (Jev / local); a chosen vision element is clicked at its box centre. Nothing is uploaded.
+   text decision (Spacedive / local); a chosen vision element is clicked at its box centre. Nothing is uploaded.
 3. **Cloud image fallback** (``LOOK_AND_CLICK``): only when the decision says BLOCKED / LOOK, i.e. the
    target is neither in the AX tree nor readable on-device (pure graphics). Sends the front window only
-   (not the screen), downscaled to ≤1280 px JPEG q70, to Jev 1.14 boxes; local mode uses
+   (not the screen), downscaled to ≤1280 px JPEG q70, to Spacedive 1.14 boxes; local mode uses
    SPACEDIVE_LOCAL_VISION_MODEL instead, or nothing.
 
 ``SPACEDIVE_VISION``: ``auto`` (default) reads pixels only when the AX tree is poor (few actionable
@@ -205,7 +205,7 @@ def zoom_shot(screen: dict[str, Any], x: float, y: float, side: float = ZOOM_SID
         return None
     b = frame.bounds
     side_w, side_h = min(side, b["w"]), min(side, b["h"])
-    if side_w < 300 or side_h < 300:  # Jev takes images of at least 280 px a side
+    if side_w < 300 or side_h < 300:  # Spacedive takes images of at least 280 px a side
         return None
     # Shift (never shrink) the square to stay inside the window.
     left = min(max(b["x"], x - side_w / 2), b["x"] + b["w"] - side_w)
@@ -217,7 +217,7 @@ def zoom_shot(screen: dict[str, Any], x: float, y: float, side: float = ZOOM_SID
 
 
 def fallback_mode() -> str:
-    """'jev' (cloud Jev 1.14 boxes), 'chat' (a local vision chat model) or 'off'."""
+    """'jev' (cloud Spacedive 1.14 boxes), 'chat' (a local vision chat model) or 'off'."""
     if mode() == "off":
         return "off"
     if local.enabled():

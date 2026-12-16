@@ -4,11 +4,11 @@
     uv run python scripts/bench_latency.py -n 5 --only router,step
 
 Cases (p50 / p95 over n warm runs; the first, cold call is reported separately):
-  intent   Brain.evaluate (the per-utterance Jev fan-out)          jev-1.13 vs jev-1.14
-  router   route one command                                       fast text model(s) vs a Jev choice
+  intent   Brain.evaluate (the per-utterance Spacedive fan-out)          jev-1.13 vs jev-1.14
+  router   route one command                                       fast text model(s) vs a Spacedive choice
   step     one desktop decision on a fake Mail compose screen      jev-1.13 vs jev-1.14, batch heads on/off
   ask      explain/ask call with controls + screenshot             fast vision model(s)
-  vision   screenshot → Jev 1.14 box (AUTODO_VISION fallback)       + whether the box hit the drawn target
+  vision   screenshot → Spacedive 1.14 box (AUTODO_VISION fallback)       + whether the box hit the drawn target
   eager    final transcript → first decision ready                 sequential (old) vs prepared on the partial (new)
   local    local only (SPACEDIVE_LOCAL=1, Ollama running): router JSON, router as a typed choice, one desktop decision
            SPACEDIVE_LOCAL=1 uv run python scripts/bench_latency.py --only local -n 5
@@ -50,7 +50,7 @@ os.environ.setdefault("SPACEDIVE_BUDDY_OFF", "1")
 from spacedive import config  # noqa: E402  (after .env)
 from spacedive.brain import llm, policy, vision  # noqa: E402
 
-JEV = ["typesafe/jev-1.13", "typesafe/jev-1.14"]
+Spacedive = ["typesafe/jev-1.13", "typesafe/jev-1.14"]
 FAST = [("google/gemini-3.8-flash", None), ("openai/gpt-6-luna", {"effort": "none"})]
 
 ROUTES = {
@@ -212,7 +212,7 @@ def case_intent(n: int) -> None:
     from spacedive.brain.brain import Brain
 
     utts = ["open chrome and go to youtube", "reply to the last email from Sam saying yes", "scroll down a bit", "type buy milk and hit enter"]
-    for m in JEV:
+    for m in Spacedive:
         b = Brain(model=m)
         bench("intent", m, lambda i, b=b: b.evaluate(utts[i % len(utts)], front="Finder"), n)
 
@@ -227,7 +227,7 @@ def case_router(n: int) -> None:
         chat = fast_chat(model, reasoning)
         label = f"llm {model}" + (" reasoning=none" if reasoning else "")
         bench("router", label, lambda i, chat=chat: router.decide(ROUTER_CASES[i % len(ROUTER_CASES)][0], ROUTES, chat=chat), n, check)
-    for m in JEV:
+    for m in Spacedive:
         os.environ["TYPESAFE_MODEL"] = m
         bench("router", f"jev choice {m}", lambda i: router.decide_jev(ROUTER_CASES[i % len(ROUTER_CASES)][0], ROUTES), n, check)
     os.environ.pop("TYPESAFE_MODEL", None)
@@ -236,7 +236,7 @@ def case_router(n: int) -> None:
 def case_step(n: int) -> None:
     screen = fake_mail_screen()
     goal = "write Sam Miller an email with the subject Lunch and send it"
-    for m in JEV:
+    for m in Spacedive:
         os.environ["TYPESAFE_MODEL"] = m
         for batch in (False, True):
             bench("step", f"{m} batch={'on' if batch else 'off'}",

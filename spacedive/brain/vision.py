@@ -1,12 +1,12 @@
 """Vision fallback: find a control the Accessibility tree does not show, on one screenshot.
 
 Used when the AX tree is poor (Electron canvases, games, web canvases like BimCraft): one
-screenshot goes to Jev 1.14 with two typed questions in one request:
+screenshot goes to Spacedive 1.14 with two typed questions in one request:
 
 * ``visible`` (noul)  Is the thing to click next actually on the screenshot?
 * ``target``  (box)   Where is it? Edges as fractions of the image, from the top-left.
 
-Jev still generates nothing: the answer is a probability and four numbers. The caller clicks the
+Spacedive still generates nothing: the answer is a probability and four numbers. The caller clicks the
 centre of the box, after its own freshness checks. ``AUTODO_VISION=auto|on|off`` (default auto):
 auto offers vision only when the screen exposes few controls, or after the policy says BLOCKED.
 
@@ -32,7 +32,7 @@ MIN_VISIBLE = float(os.environ.get("AUTODO_VISION_MIN_VISIBLE", "0.6"))
 MIN_BOX_CONFIDENCE = float(os.environ.get("AUTODO_VISION_MIN_CONFIDENCE", "0.5"))
 MAX_BOX_FRACTION = 0.25        # a "control" covering more than a quarter of the screen is not a target
 FEW_CONTROLS = int(os.environ.get("AUTODO_VISION_FEW_CONTROLS", "6"))
-MAX_SIDE = 1568                # Jev image limit: 280..1568 px per side
+MAX_SIDE = 1568                # Spacedive image limit: 280..1568 px per side
 MIN_SHOT_B64 = 2000            # a blank capture (no Screen Recording permission) is tiny
 
 VISIBLE_RULES = """`screenshot` shows the user's whole screen right now. `goal` is the user's task and `recent_actions`
@@ -103,7 +103,7 @@ def parse_box(answers: dict[str, Any]) -> tuple[dict[str, float] | None, float, 
 def locate(goal: str, shot_b64: str, history: list[dict[str, Any]] | None = None, *,
            post: Callable[[str, str, dict[str, Any], dict[str, str]], dict[str, Any]] | None = None,
            image_type: str = "jpeg") -> dict[str, Any]:
-    """Ask Jev 1.14 where to click. Returns {found, box, centre (fractions), confidence, visible, latency_ms, usage}."""
+    """Ask Spacedive 1.14 where to click. Returns {found, box, centre (fractions), confidence, visible, latency_ms, usage}."""
     out: dict[str, Any] = {"found": False, "box": None, "centre": None, "confidence": 0.0, "visible": 0.0, "latency_ms": 0, "usage": {}}
     if len(shot_b64) < MIN_SHOT_B64:
         out["reason"] = "no screenshot (Screen Recording permission?)"

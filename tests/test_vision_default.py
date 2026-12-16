@@ -96,7 +96,7 @@ def test_no_capture_means_ax_only_and_same_object():
 
 def test_local_mode_keeps_on_device_vision_and_uses_the_local_model_as_fallback(monkeypatch):
     monkeypatch.setenv("SPACEDIVE_LOCAL", "1")
-    monkeypatch.setenv("AUTODO_VISION", "off")       # what local.apply_env sets: no hosted Jev boxes
+    monkeypatch.setenv("AUTODO_VISION", "off")       # what local.apply_env sets: no hosted Spacedive boxes
     assert multimodal.mode() == "auto" and multimodal.fallback_mode() == "off"
     monkeypatch.setenv("SPACEDIVE_LOCAL_VISION_MODEL", "gemma4")
     assert multimodal.fallback_mode() == "chat" and vision.offered(0)

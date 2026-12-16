@@ -1,10 +1,10 @@
 """Eager start: do the read-only work while the user is still speaking.
 
-On a stable partial transcript (the PartialController's debounce fired and Jev says it is a screen
+On a stable partial transcript (the PartialController's debounce fired and Spacedive says it is a screen
 task that is still waiting for the final), a background thread:
 
 1. routes the command (router.decide: one fast-model call),
-2. if the route is the desktop loop: observes the front app (Accessibility, read-only) and asks Jev
+2. if the route is the desktop loop: observes the front app (Accessibility, read-only) and asks Spacedive
    for the first decision on that screen (one model call, nothing executed).
 
 On the final transcript the work is reused only if the final text is the same as the prepared partial

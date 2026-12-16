@@ -1,8 +1,8 @@
 """Multi-step planning for long tasks: one planner call returns the next 2-6 steps as element ids.
 
-When a task needs more than about four steps, or Jev is unsure of its next choice, one call to a planner model
+When a task needs more than about four steps, or Spacedive is unsure of its next choice, one call to a planner model
 (``google/gemini-3.5-flash`` on OpenRouter by default; the free Gemini key or the ChatGPT plan without one, see
-spacedive/brain/providers.py) gets the goal, what was done, and the screen as a numbered element table (the same indices Jev
+spacedive/brain/providers.py) gets the goal, what was done, and the screen as a numbered element table (the same indices Spacedive
 sees). It answers with plain lines:
 
     press #12
@@ -13,12 +13,12 @@ sees). It answers with plain lines:
 
 The agent (spacedive/act/agent.py) runs these one after another, and each step only after a fresh look: the window must
 be the one the plan was made on and the element must still be there with the same label. Every step goes through the
-approval broker and the buddy flight like a Jev step. On the first mismatch the rest of the plan is dropped and the
-per-step Jev loop goes on. The planner never decides DONE: the Jev loop and the done check do.
+approval broker and the buddy flight like a Spacedive step. On the first mismatch the rest of the plan is dropped and the
+per-step Spacedive loop goes on. The planner never decides DONE: the Spacedive loop and the done check do.
 
     SPACEDIVE_PLAN          auto (default) | always | off
     SPACEDIVE_PLAN_MODEL    google/gemini-3.5-flash
-    SPACEDIVE_PLAN_UNSURE   0.5   Jev's top probability below this asks the planner
+    SPACEDIVE_PLAN_UNSURE   0.5   Spacedive's top probability below this asks the planner
     SPACEDIVE_PLAN_LONG     5     estimated steps from this many on plan at the start
     SPACEDIVE_PLAN_CALLS    3     planner calls per task at most
 """

@@ -2,7 +2,7 @@
 
 Default actions: click, type, key, scroll, done.
 AX snapshot via Desktop.observe — no vision model.
-Jev (typesafe/jev-1.13) picks one closed action. Luna only for write_prose when asked.
+Spacedive (typesafe/jev-1.13) picks one closed action. Luna only for write_prose when asked.
 
 Office tools (read_spreadsheet / write_spreadsheet / show_deck) are gated: they refuse
 Never open Notes / TextEdit / System Settings from this catalog.

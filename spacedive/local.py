@@ -3,7 +3,7 @@
 * Text and JSON model calls go to a local OpenAI-compatible server (default Ollama, http://127.0.0.1:11434/v1),
   model SPACEDIVE_LOCAL_MODEL (default gemma4, Ollama's gemma4:e4b, ~7 GB). Override the server with
   SPACEDIVE_LOCAL_BASE_URL (it must be on this Mac: 127.0.0.1, ::1 or localhost).
-* Click decisions: the hosted Jev model is replaced by `systemone()`, which asks the local model the same typed
+* Click decisions: the hosted Spacedive model is replaced by `systemone()`, which asks the local model the same typed
   questions with the answers constrained to the offered ids (JSON schema). An answer that does not validate stops the
   task; nothing is guessed.
 * Questions about the screen use SPACEDIVE_LOCAL_VISION_MODEL for the screenshot, or the Accessibility text alone.
@@ -25,7 +25,7 @@ from urllib.parse import urlsplit
 
 DEFAULT_BASE = "http://127.0.0.1:11434/v1"
 DEFAULT_MODEL = "gemma4"  # Ollama library: gemma4:latest = e4b, ~6.6 GB, text + image (checked 14 Dec 2026)
-SYSTEMONE = "/systemone"   # the hosted Jev endpoint's path; in local mode TYPESAFE_URL = <local base>/systemone
+SYSTEMONE = "/systemone"   # the hosted Spacedive endpoint's path; in local mode TYPESAFE_URL = <local base>/systemone
 MAX_STATE_TEXT = 6000      # long screen text is cut so the prompt fits a small model's context
 TRUE = ("1", "true", "yes", "on")
 
@@ -133,7 +133,7 @@ def apply_env() -> None:
     os.environ["SPACEDIVE_MODEL"] = text_model()
     # Hosted voices become `say`; auto stays auto so an installed Kokoro or Piper still speaks (tts.chain skips hosted ones).
     os.environ["TTS_ENGINE"] = "say" if _env("TTS_ENGINE").lower() in ("elevenlabs", "openrouter") else (_env("TTS_ENGINE") or "auto")
-    os.environ["AUTODO_VISION"] = os.environ["SPACEDIVE_VISION"] = "off"  # the Jev box model is hosted only
+    os.environ["AUTODO_VISION"] = os.environ["SPACEDIVE_VISION"] = "off"  # the Spacedive box model is hosted only
     os.environ["AUTODO_BATCH"] = os.environ["SPACEDIVE_BATCH"] = "off"    # follow-ups need calibrated probabilities
     # A proxy from the environment must not carry local model traffic off the Mac.
     for name in ("NO_PROXY", "no_proxy"):
@@ -141,7 +141,7 @@ def apply_env() -> None:
 
 
 def install() -> None:
-    """Route every httpx and urllib request through `guard()`; answer the Jev endpoint locally. Idempotent."""
+    """Route every httpx and urllib request through `guard()`; answer the Spacedive endpoint locally. Idempotent."""
     global _installed
     if _installed:
         return
@@ -237,7 +237,7 @@ def chat(messages: list[dict[str, Any]], *, model: str | None = None, max_tokens
     return data["choices"][0]["message"]["content"] or "", data.get("usage", {})
 
 
-# ------------------------------------------------------------------ Jev's typed questions, answered locally
+# ------------------------------------------------------------------ Spacedive's typed questions, answered locally
 
 SYSTEM = """You answer typed questions about `state` for a Mac assistant that controls the computer.
 Each question has `criteria`: a map from an answer key to what it means. For a "choice" question, answer with exactly one

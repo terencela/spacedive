@@ -173,7 +173,7 @@ def test_look_and_click_clicks_the_box_centre(monkeypatch):
 
 
 def test_look_and_click_not_found_chooses_again_without_clicking(monkeypatch):
-    # Reel: Jev chose LOOK on a recipe page, the box was too large; the note field was still there in the AX tree.
+    # Reel: Spacedive chose LOOK on a recipe page, the box was too large; the note field was still there in the AX tree.
     monkeypatch.setenv("AUTODO_VISION", "auto")
     a = make_agent(screen(), [])
     a.locate.return_value = {"found": False, "reason": "not sure", "latency_ms": 200, "usage": {}}
@@ -370,7 +370,7 @@ def test_partials_prepare_but_never_act_before_the_final():
         ctrl.handle_transcript("reply to Sam saying yes", final=True)
         ctrl.wait_until_idle(2)
         assert executed == ["reply to Sam saying yes"]
-        assert brain.evaluate.call_count == 1  # the final reuses the partial's intent: no second Jev request
+        assert brain.evaluate.call_count == 1  # the final reuses the partial's intent: no second Spacedive request
     finally:
         ctrl.close()
 
@@ -392,7 +392,7 @@ def _with_canvas(st, w, h):
 
 
 def test_click_on_a_canvas_becomes_a_look(monkeypatch):
-    """Jev picks the whole canvas element: clicking its middle is a guess, so it looks instead (benchmark: 0/6 → 6/6)."""
+    """Spacedive picks the whole canvas element: clicking its middle is a guess, so it looks instead (benchmark: 0/6 → 6/6)."""
     monkeypatch.setenv("AUTODO_VISION", "auto")
     first = _with_canvas(screen(), 900, 400)  # 72 % of a 1000×500 view
     a = make_agent(first, [screen(title="Done")])
@@ -422,7 +422,7 @@ def test_canvas_rule_off_when_vision_is_off(monkeypatch):
 
 
 def test_jev_miss_gets_one_second_look(monkeypatch):
-    """Jev's box finds nothing → gpt-6-luna looks once (engine benchmark: 15/15 on the vision fixtures)."""
+    """Spacedive's box finds nothing → gpt-6-luna looks once (engine benchmark: 15/15 on the vision fixtures)."""
     from spacedive.brain import multimodal
 
     monkeypatch.setenv("AUTODO_VISION", "auto")

@@ -57,7 +57,7 @@ def _quote(text: str, n: int = 48) -> str:
 
 
 def done_label(action: dict[str, Any] | None, operation: str, text: str | None) -> str:
-    """A finished step as a sentence: "Clicked Send", "Typed “Jev” into Search", "Opened Notes"."""
+    """A finished step as a sentence: "Clicked Send", "Typed “Spacedive” into Search", "Opened Notes"."""
     op = (operation or "").upper()
     label = str((action or {}).get("label") or "").strip()
     if op == "TYPE_TEXT":
@@ -87,7 +87,7 @@ def done_label(action: dict[str, Any] | None, operation: str, text: str | None) 
 
 
 def plan_label(step: dict[str, Any]) -> str:
-    """A planned step as an instruction: "Click Search", "Type “Jev”"."""
+    """A planned step as an instruction: "Click Search", "Type “Spacedive”"."""
     op = str(step.get("op") or "").upper()
     label = str((step.get("action") or {}).get("label") or "").strip()
     if op == "TYPE_TEXT":

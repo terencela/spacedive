@@ -1,8 +1,8 @@
-"""Jev intent layer.
+"""Spacedive intent layer.
 
 One HTTP request per utterance: a speculative fan-out of every question the
-executor could need. Jev never generates text; every free-text value (text to
-type, search query, domain) is produced as *candidates* in code and Jev selects
+executor could need. Spacedive never generates text; every free-text value (text to
+type, search query, domain) is produced as *candidates* in code and Spacedive selects
 the right one (docs: "select instead of generate").
 """
 from __future__ import annotations
@@ -117,7 +117,7 @@ def _clean(s: str) -> str:
 
 
 def text_candidates(utterance: str) -> dict[str, str]:
-    """Candidate spans that might be the payload text. Jev picks; code never guesses."""
+    """Candidate spans that might be the payload text. Spacedive picks; code never guesses."""
     cands: list[str] = []
 
     def add(t: str) -> None:

@@ -52,7 +52,7 @@ def test_availability_reflects_keys(monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     ready = modes.availability()
     assert ready["stock"]["ready"] and ready["stock"]["warning"]
-    assert ready["jev"]["ready"] and ready["jev"]["text"] == "Jev selects text from the goal"
+    assert ready["jev"]["ready"] and ready["jev"]["text"] == "Spacedive selects text from the goal"
     assert not ready["agent"]["ready"]
     monkeypatch.setenv("ANTHROPIC_API_KEY", "a")
     monkeypatch.setattr(modes, "ESCALATE_ENV", None)

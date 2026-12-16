@@ -46,7 +46,7 @@ async function call(name, body = {}) {
   const d = data.decision || data.decisions?.at(-1);
   if (name === "tick" || name === "predict" || name === "act") {
     if (d?.escalated) setPhase("llm", `${d.escalated.model.replace("claude-", "").replace("-4-5", "").replace("-5-1", "")} chose ${d.operation} · ${d.escalated.latency_ms} ms`);
-    else if (d) setPhase("jev", `Jev chose ${d.operation} · ${d.latency_ms} ms`);
+    else if (d) setPhase("jev", `Spacedive chose ${d.operation} · ${d.latency_ms} ms`);
   }
   render();
   if (data.notice) $("status").textContent = `↻ ${data.notice}`;
@@ -73,16 +73,16 @@ async function runJob(mode, label) {
     state = s;
     const d = s.decision || s.decisions?.at(-1);
     if (d?.escalated) setPhase("llm", `${d.escalated.model.replace("claude-", "").replace("-4-5", "").replace("-5-1", "")} chose ${d.operation} · ${d.escalated.latency_ms} ms`);
-    else if (d && s.job?.phase === "filters") setPhase("jev", `Jev chose ${d.operation} · ${d.latency_ms} ms`);
+    else if (d && s.job?.phase === "filters") setPhase("jev", `Spacedive chose ${d.operation} · ${d.latency_ms} ms`);
     if (s.job?.phase && s.job.phase !== lastPhase) {
       if (lastPhase) clockMark(lastPhase);
       lastPhase = s.job.phase;
-      if (s.job.phase === "pick") setPhase("exec", "reading listings · Jev picking");
+      if (s.job.phase === "pick") setPhase("exec", "reading listings · Spacedive picking");
       if (s.job.phase === "message") setPhase("exec", "messaging the seller");
     }
     render();
     const lastMove = (s.chess_moves || []).slice(-1)[0];
-    $("status").textContent = s.job?.running ? { filters: "Getting to the board…", pick: "Reading the listings and asking Jev to pick one…", message: "Messaging the seller…", chess: `Playing… ${lastMove ? (typeof lastMove === "string" ? lastMove : lastMove.label) : ""}` }[s.job.phase] || label : "";
+    $("status").textContent = s.job?.running ? { filters: "Getting to the board…", pick: "Reading the listings and asking Spacedive to pick one…", message: "Messaging the seller…", chess: `Playing… ${lastMove ? (typeof lastMove === "string" ? lastMove : lastMove.label) : ""}` }[s.job.phase] || label : "";
     if (s.job?.phase === "chess") setPhase("exec", `chess · ${(s.chess_moves || []).filter((m) => typeof m === "string" || m.who === "us").length} moves · Stockfish`);
     if (!s.job?.running) break;
   }
@@ -241,10 +241,10 @@ function renderTree() {
   $("tree-nav").innerHTML = `${idx + 1} / ${moves.length} <button type="button" id="tree-prev" ${idx === 0 ? "disabled" : ""}>‹</button><button type="button" id="tree-next" ${idx >= moves.length - 1 ? "disabled" : ""}>›</button>`;
   $("tree-prev").onclick = () => { treeIndex = idx - 1; renderTree(); };
   $("tree-next").onclick = () => { treeIndex = idx + 1 >= moves.length - 1 ? null : idx + 1; renderTree(); };
-  $("tree-q").textContent = `Jev was asked: ${d.question}` + (d.jev_confidence != null ? ` · confidence ${percent(d.jev_confidence)} · ${d.jev_ms} ms` : "");
+  $("tree-q").textContent = `Spacedive was asked: ${d.question}` + (d.jev_confidence != null ? ` · confidence ${percent(d.jev_confidence)} · ${d.jev_ms} ms` : "");
   $("tree-cands").innerHTML = d.candidates.map((c) => `<div class="cand ${c.san === d.chosen ? "chosen" : ""}"><span class="rank">stockfish #${c.rank} · ${escape(c.san)}</span><span class="san">${escape(c.plain ? c.plain.charAt(0).toUpperCase() + c.plain.slice(1) : c.san)}</span><span class="eval">${escape(c.eval)}</span><span class="line" title="${escape(c.line || "")}">${escape(c.plain_line || c.line || "")}</span>${c.p != null ? `<div class="jev">jev ${percent(c.p)}<i style="--p:${c.p * 100}%"></i></div>` : ""}</div>`).join("");
   const why = m.why || {};
-  $("tree-say").innerHTML = m.narration ? `${escape(m.narration)}<small>${why.chosen_fact ? `Jev chose the fact “${escape(why.chosen_fact)}” from ${Object.keys(why.facts || {}).length} true facts computed in code` : ""}</small>` : "";
+  $("tree-say").innerHTML = m.narration ? `${escape(m.narration)}<small>${why.chosen_fact ? `Spacedive chose the fact “${escape(why.chosen_fact)}” from ${Object.keys(why.facts || {}).length} true facts computed in code` : ""}</small>` : "";
 }
 function renderHero() {
   renderTree();
@@ -264,12 +264,12 @@ function renderHero() {
   card.classList.toggle("final", state.status === "done");
   card.classList.toggle("blocked", state.status === "blocked");
   const titles = {
-    done: ["Task complete", "Jev chose DONE · verify the screen"],
+    done: ["Task complete", "Spacedive chose DONE · verify the screen"],
     blocked: ["Stopped", "No supported operation could progress"],
     predicted: ["Choice ready", "Inspect the target, then execute"],
-    ready: ["Choose. Act. Repeat.", "One Jev request per step"],
+    ready: ["Choose. Act. Repeat.", "One Spacedive request per step"],
     preview: ["Previewing the monitor", "Start a task to begin"],
-    idle: ["Choose. Act. Repeat.", "One Jev request per step"],
+    idle: ["Choose. Act. Repeat.", "One Spacedive request per step"],
   };
   const [t, s] = titles[state.status] || titles.ready;
   $("hero-title").textContent = runStartedAt && !runStoppedAt ? (phase.includes("messag") ? "Messaging…" : phase.includes("pick") ? "Choosing a car…" : "Working…") : t;
@@ -292,7 +292,7 @@ function renderHero() {
   const c = state.costs;
   if (c) {
     $("cost-total").textContent = usd(c.total_usd);
-    $("cost-total").title = `${c.jev.requests} Jev requests at $${c.jev.price_per_mtok_in}/M input tokens (output free)` + (c.text.requests ? ` + ${c.text.requests} text-helper calls` : "");
+    $("cost-total").title = `${c.jev.requests} Spacedive requests at $${c.jev.price_per_mtok_in}/M input tokens (output free)` + (c.text.requests ? ` + ${c.text.requests} text-helper calls` : "");
     $("cost-jev").textContent = `${c.jev.input_tokens.toLocaleString()}`;
     $("cost-text").textContent = c.text.requests
       ? c.text.usd != null ? usd(c.text.usd) : `${(c.text.prompt_tokens + c.text.completion_tokens).toLocaleString()} tok · unpriced`
@@ -311,7 +311,7 @@ function render() {
     preview: "Monitor previewed · start a task",
     ready: "Screen observed · click Choose next or Run automatically",
     predicted: "Choice ready · Execute choice, or Run automatically",
-    done: "Jev reports complete · verify the screen",
+    done: "Spacedive reports complete · verify the screen",
     blocked: "Stopped · no supported next action",
   };
   $("status").textContent = labels[state.status] || state.status;
@@ -336,10 +336,10 @@ function render() {
   $("confidence").textContent = d?.target_confidence != null ? percent(d.target_confidence) : d ? percent(d.confidence) : "—";
   $("completion").textContent = d ? d.operation : "—";
   $("cost-step").textContent = d ? `${usd(jevUsd(d.usage, state.costs?.jev?.price_per_mtok_in))} · ${(d.usage?.input_tokens || 0).toLocaleString()} in / ${(d.usage?.output_tokens || 0).toLocaleString()} out` : "—";
-  $("ranking-note").textContent = d ? "Ranked by Jev" : "Unranked";
+  $("ranking-note").textContent = d ? "Ranked by Spacedive" : "Unranked";
   const op = Object.entries(d?.operation_probabilities || {}).sort((a, b) => b[1] - a[1]);
   $("operation-choices").innerHTML =
-    (d?.escalated ? `<span class="operation-choice llm">⚡ ${escape(d.escalated.model)} · ${escape(d.escalated.why)} · ${d.escalated.latency_ms} ms (Jev said ${escape(d.escalated.jev_choice)})</span>` : "") +
+    (d?.escalated ? `<span class="operation-choice llm">⚡ ${escape(d.escalated.model)} · ${escape(d.escalated.why)} · ${d.escalated.latency_ms} ms (Spacedive said ${escape(d.escalated.jev_choice)})</span>` : "") +
     op.map(([name, p]) => `<span class="operation-choice ${name === d.operation ? "best" : ""}">${escape(name)} <b>${percent(p)}</b></span>`).join("");
   const esc = state.escalations || [];
   $("hero-esc").hidden = !esc.length;
@@ -347,13 +347,13 @@ function render() {
     (e) => `<div><b class="${e.slot === "second opinion" || e.slot === "rule" ? "strong" : ""}">${escape(e.slot === "second opinion" ? "fable" : e.slot === "tie-break" ? "haiku" : e.slot)}</b><span>${escape(e.value)}</span><em>${e.latency_ms} ms</em></div>`);
   const rules = state.site_rules || [];
   $("hero-rules").hidden = !rules.length && state.trust_jev == null;
-  $("hero-rules").innerHTML = `<span>JEV RULES FOR THIS SITE${state.trust_jev != null ? ` · trust ${percent(state.trust_jev)}` : ""}</span>` + rules.map((r) => `<div>• ${escape(r)}</div>`).join("");
+  $("hero-rules").innerHTML = `<span>Spacedive RULES FOR THIS SITE${state.trust_jev != null ? ` · trust ${percent(state.trust_jev)}` : ""}</span>` + rules.map((r) => `<div>• ${escape(r)}</div>`).join("");
   const tv = $("text-value");
   if (d?.operation === "TYPE_TEXT" && (d.selected_text || state.text_calls?.length)) {
     const last = state.text_calls?.at(-1);
     tv.hidden = false;
     tv.innerHTML = d.selected_text
-      ? `<span>Text · selected by Jev</span><b>“${escape(d.selected_text)}”</b>`
+      ? `<span>Text · selected by Spacedive</span><b>“${escape(d.selected_text)}”</b>`
       : `<span>Text · ${escape(last?.model)} · ${last?.latency_ms} ms</span><b>“${escape(last?.value)}”</b>`;
   } else tv.hidden = true;
   const probability = (e) => d?.target_probabilities?.[e.index] ?? -1;
@@ -389,7 +389,7 @@ function render() {
   } else {
     $("history").innerHTML = '<p class="muted">Each executed action leaves an observed result.</p>';
   }
-  $("step-count").textContent = `${state.history?.length || 0} actions · ${((state.elapsed_ms || 0) / 1000).toFixed(2)} s · ${state.decisions?.length || 0} Jev calls · ${usd(state.costs?.total_usd)}`;
+  $("step-count").textContent = `${state.history?.length || 0} actions · ${((state.elapsed_ms || 0) / 1000).toFixed(2)} s · ${state.decisions?.length || 0} Spacedive calls · ${usd(state.costs?.total_usd)}`;
   $("model-state").textContent = JSON.stringify(
     d?.request || {
       goal: state.goal,
@@ -410,7 +410,7 @@ $("task-form").addEventListener("submit", (event) => {
   setPhase("", "");
   perform(async () => {
     await call("reset", { goal: $("goal").value, display: $("display").value, driver: $("driver").value, url: $("url").value });
-    $("status").textContent = "Jev is comparing the actions…";
+    $("status").textContent = "Spacedive is comparing the actions…";
     await call("predict");
   }, "Observing the monitor…");
 });
@@ -428,7 +428,7 @@ async function go() {
     if (chessy && !/chess\.com/i.test($("url").value)) $("url").value = "https://www.chess.com";
     await call("reset", { goal: $("goal").value, display: $("display").value, driver: $("driver").value, url: $("url").value });
     clockMark("ready");
-    await runJob(chessy ? "chess" : "full", chessy ? "Getting to the board, then Stockfish + Jev play…" : "Running the full flow…");
+    await runJob(chessy ? "chess" : "full", chessy ? "Getting to the board, then Stockfish + Spacedive play…" : "Running the full flow…");
   }, "Starting…");
 }
 $("go").addEventListener("click", go);
@@ -439,7 +439,7 @@ $("goal").addEventListener("keydown", (event) => {
   }
 });
 $("preview").addEventListener("click", () => perform(() => call("preview", { display: $("display").value }), "Reading the monitor…"));
-$("choose").addEventListener("click", () => perform(() => call("predict"), "Jev is comparing the actions…"));
+$("choose").addEventListener("click", () => perform(() => call("predict"), "Spacedive is comparing the actions…"));
 $("execute").addEventListener("click", () =>
   perform(() => call("act", { fingerprint: state.screen.fingerprint }), "Executing the choice…"),
 );
@@ -452,8 +452,8 @@ $("auto").addEventListener("click", () =>
 $("recommend").addEventListener("click", () =>
   perform(async () => {
     if (!runStartedAt || runStoppedAt) clockStart();
-    await runJob("recommend", "Reading the listings and asking Jev to pick one…");
-  }, "Reading the listings and asking Jev to pick one…"),
+    await runJob("recommend", "Reading the listings and asking Spacedive to pick one…");
+  }, "Reading the listings and asking Spacedive to pick one…"),
 );
 $("send").addEventListener("click", () =>
   perform(async () => {

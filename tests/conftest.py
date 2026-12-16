@@ -2,7 +2,7 @@ import os as _os0
 
 _os0.environ.setdefault("SPACEDIVE_NO_KEYCHAIN", "1")  # tests never touch the real Keychain
 _os0.environ["SPACEDIVE_NO_CAPTURE"] = "1"  # tests never capture the real screen: vision tests use fixtures
-_os0.environ["SPACEDIVE_SECOND_LOOK"] = "0"  # no surprise image-chat calls when a fake Jev box finds nothing
+_os0.environ["SPACEDIVE_SECOND_LOOK"] = "0"  # no surprise image-chat calls when a fake Spacedive box finds nothing
 _os0.environ["SPACEDIVE_VERIFY_DONE"] = "off"  # no surprise done-check model calls; verify tests turn it on themselves
 _os0.environ.setdefault("SPACEDIVE_TRANSLATE", "off")  # fixed texts are never sent to a model in tests (live tests opt in)
 _os0.environ.setdefault("SPACEDIVE_SETTINGS_FILE", "/nonexistent/spacedive-tests/.env")  # nor the real Settings file

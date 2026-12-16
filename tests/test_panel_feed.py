@@ -32,7 +32,7 @@ class Rec:
 
 @pytest.mark.parametrize("action, op, text, want", [
     ({"label": "Send"}, "CLICK", None, "Clicked Send"),
-    ({"label": "Search"}, "TYPE_TEXT", "Jev", "Typed “Jev” into Search"),
+    ({"label": "Search"}, "TYPE_TEXT", "Spacedive", "Typed “Spacedive” into Search"),
     ({"label": "Notes"}, "OPEN_APP", None, "Opened Notes"),
     ({"label": "return", "key": "return"}, "PRESS_KEY", None, "Pressed return"),
     ({"label": "the card"}, "DRAG", None, "Dragged the card"),
@@ -51,7 +51,7 @@ def test_long_typed_text_is_shortened():
 
 def test_plan_labels_are_instructions():
     assert feed.plan_label({"op": "CLICK", "action": {"label": "Search"}}) == "Click Search"
-    assert feed.plan_label({"op": "TYPE_TEXT", "text": "Jev", "action": {"label": "Name"}}) == "Type “Jev” into Name"
+    assert feed.plan_label({"op": "TYPE_TEXT", "text": "Spacedive", "action": {"label": "Name"}}) == "Type “Spacedive” into Name"
     assert feed.plan_label({"op": "DONE"}) == "Check it is done"
 
 
@@ -62,11 +62,11 @@ def test_a_task_runs_heard_then_steps_then_end(monkeypatch):
     monkeypatch.setenv("SPACEDIVE_RUN_MODE", "background")
     r = Rec()
     f = feed.TaskFeed(r)
-    tid = f.task_start("search for Jev")
+    tid = f.task_start("search for Spacedive")
     assert r.cmds() == ["task_start", "step_done", "step_start"]
     start = r.sent[0]
-    assert start["id"] == tid and start["title"] == "search for Jev" and start["mode"] == "background"
-    assert r.sent[1]["label"] == "Heard “search for Jev”"
+    assert start["id"] == tid and start["title"] == "search for Spacedive" and start["mode"] == "background"
+    assert r.sent[1]["label"] == "Heard “search for Spacedive”"
     assert r.sent[2] == {"cmd": "step_start", "id": tid, "label": "Reading the screen", "placeholder": True}
 
     f.step({"action": {"label": "the search field"}, "operation": "CLICK", "text": None, "step": 1})

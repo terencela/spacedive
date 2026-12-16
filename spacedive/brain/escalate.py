@@ -1,12 +1,12 @@
-"""Escalation to a fast Claude model, only where a Jev choice cannot be made from the screen.
+"""Escalation to a fast Claude model, only where a Spacedive choice cannot be made from the screen.
 
 Four narrow slots, all constrained by JSON schema so the answer is always one of the offered
 options (the executor still only ever runs an observed element or an offered key):
 
-* ``plan``         once per run: the goal becomes an ordered checklist Jev can follow step by step.
+* ``plan``         once per run: the goal becomes an ordered checklist Spacedive can follow step by step.
 * ``text_value``   TYPE_TEXT: the field value (the loop's own text-helper slot).
-* ``tie_break``    when Jev picks BLOCKED, or its top choice is weak: choose among Jev's top candidates.
-* ``verify_done``  when Jev picks DONE: page text + screenshot against the checklist; names what is unmet.
+* ``tie_break``    when Spacedive picks BLOCKED, or its top choice is weak: choose among Spacedive's top candidates.
+* ``verify_done``  when Spacedive picks DONE: page text + screenshot against the checklist; names what is unmet.
 
 Model: ESCALATE_MODEL (default claude-fable-5-1, the most capable Claude; claude-haiku-4-5 for speed). Needs ANTHROPIC_API_KEY.
 """
@@ -185,7 +185,7 @@ def tie_break(
     goal: str, page: dict[str, Any], candidates: dict[str, str], history: list[dict[str, Any]], site_rules: list[str] | None = None,
     force_strong: bool = False, incident: str | None = None,
 ) -> tuple[str, str, str | None, dict[str, Any]]:
-    """Fast tier first. It reports its own confidence; on doubt the strong tier decides, and also says how far Jev can be
+    """Fast tier first. It reports its own confidence; on doubt the strong tier decides, and also says how far Spacedive can be
     trusted here and may write one reusable rule for this site. Returns (choice, why, text, meta)."""
     site_rules = site_rules or []
     extra = {"incident": incident} if incident else {}

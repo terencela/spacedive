@@ -1,14 +1,14 @@
-"""Browser modes: one page, three ways to drive Chrome with Jev.
+"""Browser modes: one page, three ways to drive Chrome with Spacedive.
 
     uv run spacedive-modes            # then open http://127.0.0.1:8767
 
 ``stock``      the fastloop loop exactly as it shipped: the stock ``Agent`` on a plain CDP tab,
-               Jev chooses, the OpenAI-compatible text helper writes TYPE_TEXT values, 60-step budget,
+               Spacedive chooses, the OpenAI-compatible text helper writes TYPE_TEXT values, 60-step budget,
                no guards, no Claude. The Google Flights / fixture scenarios of its demo are kept.
 ``jev``        Spacedive's ``WebAgent`` with the Claude escalation switched off: a window confined to one
                monitor, code-owned guards (modal pruning, cycle withdrawal, hesitant BLOCKED, retries),
-               and TYPE_TEXT values selected by Jev from spans of the goal when no text model is set.
-``agent``      The full agent: ``WebAgent`` with the planner, Jev → Haiku → Fable tie-breaks, the DONE
+               and TYPE_TEXT values selected by Spacedive from spans of the goal when no text model is set.
+``agent``      The full agent: ``WebAgent`` with the planner, Spacedive → Haiku → Fable tie-breaks, the DONE
                verifier, learned site rules and per-site trust. Needs ``ANTHROPIC_API_KEY``.
 
 This server is separate from the inspector (``spacedive-inspect``): its own port, its own static page.
@@ -40,7 +40,7 @@ from spacedive.brain.costs import run_costs  # noqa: E402
 from spacedive.see.desktop import display_bounds  # noqa: E402
 from spacedive.modes.web import DEFAULT_URL, WebAgent  # noqa: E402
 
-# spacedive.modes.web's patches (text value resolution with Jev-select fallback, TASK_MAX_STEPS).
+# spacedive.modes.web's patches (text value resolution with Spacedive-select fallback, TASK_MAX_STEPS).
 VOICE = {"field_text": uf_agent.field_text, "max_steps": uf_agent.MAX_STEPS}
 
 ROOT = Path(__file__).parent
@@ -60,23 +60,23 @@ MODES: dict[str, dict[str, Any]] = {
     "stock": {
         "title": "Stock",
         "tagline": "the stock loop as it shipped",
-        "summary": "Stock Agent on a plain CDP tab. Jev picks the operation and target; a small text model writes TYPE_TEXT. "
+        "summary": "Stock Agent on a plain CDP tab. Spacedive picks the operation and target; a small text model writes TYPE_TEXT. "
                    "No guards, no Claude, 60-step budget.",
-        "pipeline": "DOM snapshot → Jev → CDP",
+        "pipeline": "DOM snapshot → Spacedive → CDP",
     },
     "jev": {
-        "title": "Jev + guards",
-        "tagline": "Jev alone, code-owned guards",
+        "title": "Spacedive + guards",
+        "tagline": "Spacedive alone, code-owned guards",
         "summary": "Spacedive's browser driver with Claude switched off: a window confined to one monitor, modal and cycle pruning, "
                    "hesitant BLOCKED, provider retries, TYPE_TEXT selected from the goal when no text model is set.",
-        "pipeline": "DOM snapshot → guards → Jev → CDP",
+        "pipeline": "DOM snapshot → guards → Spacedive → CDP",
     },
     "agent": {
         "title": "Agent",
-        "tagline": "Jev → Haiku → Fable",
+        "tagline": "Spacedive → Haiku → Fable",
         "summary": "The full agent: a Claude planner, tie-breaks on weak or BLOCKED choices, a DONE verifier, learned site rules "
-                   "and per-site trust in Jev. Needs ANTHROPIC_API_KEY.",
-        "pipeline": "plan → DOM snapshot → guards → Jev ⇄ Claude → CDP",
+                   "and per-site trust in Spacedive. Needs ANTHROPIC_API_KEY.",
+        "pipeline": "plan → DOM snapshot → guards → Spacedive ⇄ Claude → CDP",
     },
 }
 
@@ -112,7 +112,7 @@ def availability() -> dict[str, dict[str, Any]]:
                       "text": f"text helper · {text_model}" if text_key else "TYPE_TEXT needs TEXT_MODEL_API_KEY",
                       "warning": None if text_key else "Without TEXT_MODEL_API_KEY the stock agent refuses to type."},
         "jev": {"ready": bool(config.TYPESAFE_API_KEY),
-                "text": f"text helper · {text_model}" if text_key else "Jev selects text from the goal", "warning": None},
+                "text": f"text helper · {text_model}" if text_key else "Spacedive selects text from the goal", "warning": None},
         "agent": {"ready": bool(config.TYPESAFE_API_KEY) and claude,
                   "text": f"{escalate.FAST_MODEL} → {escalate.MODEL}" if claude else "needs ANTHROPIC_API_KEY",
                   "warning": None if claude else "Set ANTHROPIC_API_KEY (and ESCALATE≠0) to enable the agent mode."},
@@ -339,7 +339,7 @@ def main() -> None:
     atexit.register(close_agent)
     configure(MODE)
     server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
-    print(f"Jev browser modes: {ORIGIN}", flush=True)
+    print(f"Spacedive browser modes: {ORIGIN}", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

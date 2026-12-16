@@ -123,7 +123,7 @@ def fake_plan(lines):
 
 def test_long_task_is_planned_first_and_steps_run_without_jev(agent, monkeypatch):
     monkeypatch.setattr(planner, "plan", fake_plan('type #1 "anna@example.com"\ntype #2 "Hi"\npress #3'))
-    jev = Mock(side_effect=AssertionError("no Jev call while the plan holds"))
+    jev = Mock(side_effect=AssertionError("no Spacedive call while the plan holds"))
     monkeypatch.setattr(loop, "choose", jev)
     for _ in range(3):
         tick(agent)

@@ -1,4 +1,4 @@
-"""Done check: one Jev yes/no question, "has the expected effect happened?", about the screen after the last step.
+"""Done check: one Spacedive yes/no question, "has the expected effect happened?", about the screen after the last step.
 
 * **After DONE** (``Agent._verified``): first the app check (after OPEN_APP the app must be in front, else p = 0 and
   the run is told so), then ``done_probability``. Below ``THRESHOLD`` the run continues with the verdict as feedback

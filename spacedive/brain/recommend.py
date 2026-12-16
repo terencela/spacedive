@@ -1,7 +1,7 @@
-"""Recommend one listing. Code harvests the cards, Jev selects, code phrases the reason.
+"""Recommend one listing. Code harvests the cards, Spacedive selects, code phrases the reason.
 
 Nothing is generated: the candidates are real listings read out of the DOM (title, price,
-mileage, distance, link), the pick is a Jev choice over them, and the reason is a Jev choice
+mileage, distance, link), the pick is a Spacedive choice over them, and the reason is a Spacedive choice
 over reasons code has verified against the numbers (cheapest, lowest mileage, newest, closest).
 """
 from __future__ import annotations
@@ -133,7 +133,7 @@ def _summary(x: dict[str, Any]) -> str:
 
 
 def _facts(listings: list[dict[str, Any]], chosen: dict[str, Any], requested_year: int | None) -> dict[str, str]:
-    """Reasons that are true of the chosen listing, computed in code. Jev picks among these only."""
+    """Reasons that are true of the chosen listing, computed in code. Spacedive picks among these only."""
     ok = [x for x in listings if not x.get("damaged")]
     facts: dict[str, str] = {}
     priced = [x for x in ok if x.get("price") is not None]
@@ -240,7 +240,7 @@ def filter_constraints(goal: str, listings: list[dict[str, Any]]) -> list[dict[s
 
 
 def pick(goal: str, listings: list[dict[str, Any]]) -> dict[str, Any]:
-    """One Jev request: choose the listing. A second, tiny one: choose the true reason to give."""
+    """One Spacedive request: choose the listing. A second, tiny one: choose the true reason to give."""
     total = len(listings)
     listings = filter_constraints(goal, listings)
     if not listings:

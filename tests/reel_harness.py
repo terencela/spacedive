@@ -6,7 +6,7 @@
   input events inside the page: nothing reaches the real mouse, keyboard, screen or apps.
 * ``install_frames``  the on-device vision cache (spacedive/see/screen.CACHE) captures the page instead of the Mac window,
   so Apple Vision OCR, the 2048 reader and the cloud LOOK fallback see the fixture.
-* ``ModelCalls``      records every model request (OpenRouter / Jev) the task makes: count, latency, cost.
+* ``ModelCalls``      records every model request (OpenRouter / Spacedive) the task makes: count, latency, cost.
 """
 from __future__ import annotations
 

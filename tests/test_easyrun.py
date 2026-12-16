@@ -2,7 +2,7 @@
 start at login, `spacedive status` and `spacedive try`. Fakes for macOS and HTTP; a local HTTP server stands in for
 OpenRouter in the subprocess tests. Nothing touches the real HOME, Keychain, screen or System Settings.
 
-Live checks against the real OpenRouter (free key endpoints, plus 3 router calls and 1 Jev decision for `try`):
+Live checks against the real OpenRouter (free key endpoints, plus 3 router calls and 1 Spacedive decision for `try`):
     SPACEDIVE_LIVE=1 uv run pytest tests/test_easyrun.py -k live
 """
 from __future__ import annotations

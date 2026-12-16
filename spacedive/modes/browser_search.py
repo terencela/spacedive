@@ -30,7 +30,7 @@ def preferred_browser() -> str:
 
 
 def clean_query(query: str) -> str:
-    """Strip command words Jev may leave in the candidate (e.g. 'search Norbert Wiener')."""
+    """Strip command words Spacedive may leave in the candidate (e.g. 'search Norbert Wiener')."""
     q = " ".join((query or "").split()).strip()
     q = _CMD_PREFIX.sub("", q).strip(" .,!?")
     if q.lower().startswith("search "):

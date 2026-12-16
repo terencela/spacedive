@@ -1,6 +1,6 @@
 """Cost accounting for a run. Pure arithmetic over the usage objects the APIs return.
 
-Jev (TypeSafe System One) is charged per input token; output tokens are free
+Spacedive (TypeSafe System One) is charged per input token; output tokens are free
 (docs.typesafe.ai/models: $42 per billion = $0.042 per million input tokens for jev-1.13).
 The text helper is OpenAI-compatible; set its prices per million tokens in .env
 (TEXT_MODEL_PRICE_IN / TEXT_MODEL_PRICE_OUT) or its cost shows as tokens only.
@@ -43,7 +43,7 @@ def text_cost(usage: dict[str, Any] | None, model: str | None = None) -> float |
 
 
 def run_costs(decisions: list[dict[str, Any]], text_calls: list[dict[str, Any]]) -> dict[str, Any]:
-    # A text value selected by Jev ("jev:select") is a Jev request, billed like any other.
+    # A text value selected by Spacedive ("jev:select") is a Spacedive request, billed like any other.
     jev_calls = [*decisions, *(t for t in text_calls if str(t.get("model", "")).startswith("jev:"))]
     text_calls = [t for t in text_calls if not str(t.get("model", "")).startswith("jev:")]
     jev_in = sum(int((d.get("usage") or {}).get("input_tokens", 0)) for d in jev_calls)

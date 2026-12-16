@@ -60,13 +60,17 @@ echo "local" > "$NEW/Contents/Resources/VERSION"
 cp "$HERE/bootstrap.sh" "$NEW/Contents/Resources/bootstrap.sh"
 cp "$HERE/icon/Spacedive.icns" "$NEW/Contents/Resources/Spacedive.icns" 2>/dev/null || true
 echo "$BUILD_ID" > "$NEW/Contents/Resources/build-id"
+# The "signed-with" note goes in before signing: anything written into the bundle afterwards breaks its seal.
 SIGNED="adhoc"
-if [ "$STABLE" = 1 ] && "$HERE/sign-stable.sh" "$NEW" >/dev/null; then
-  SIGNED="stable:$("$HERE/local-identity.sh" 2>/dev/null || echo ?)"
-else
+if [ "$STABLE" = 1 ]; then
+  IDENT="$("$HERE/local-identity.sh" 2>/dev/null || echo ?)"
+  echo "stable:$IDENT" > "$NEW/Contents/Resources/signed-with"
+  "$HERE/sign-stable.sh" "$NEW" >/dev/null && SIGNED="stable:$IDENT"
+fi
+if [ "$SIGNED" = adhoc ]; then
+  echo adhoc > "$NEW/Contents/Resources/signed-with"
   codesign --force --sign - "$NEW" >/dev/null 2>&1
 fi
-echo "$SIGNED" > "$NEW/Contents/Resources/signed-with"
 OLD_SIGNED="$(cat "$APP/Contents/Resources/signed-with" 2>/dev/null || echo adhoc)"
 
 REBUILT=0

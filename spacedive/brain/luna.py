@@ -1,6 +1,6 @@
-"""Generation routing: Jev decides; Luna writes prose only when needed.
+"""Generation routing: Spacedive decides; Luna writes prose only when needed.
 
-Jev (typesafe/jev-1.13 via System One) owns closed choices: action, app, target,
+Spacedive (typesafe/jev-1.13 via System One) owns closed choices: action, app, target,
 confidence, and the noul ``requires_generation``.
 
 Luna is OpenAI GPT-5.6 Luna on OpenRouter — model id ``openai/gpt-5.6-luna``
@@ -8,7 +8,7 @@ Luna is OpenAI GPT-5.6 Luna on OpenRouter — model id ``openai/gpt-5.6-luna``
 model; Luna is a chat/completions model for free text.
 
 Call ``route_generation`` only when:
-  - Jev's ``requires_generation`` is yes, or
+  - Spacedive's ``requires_generation`` is yes, or
   - the action is inherently prose (slide body copy, summarize three problems,
     any text that is not a span already in the utterance or the spreadsheet).
 
@@ -36,7 +36,7 @@ def luna_model_id() -> str | None:
 
 
 def luna_api_key() -> str | None:
-    """Same OpenRouter key as Jev when present; do not print."""
+    """Same OpenRouter key as Spacedive when present; do not print."""
     return (
         os.environ.get("LUNA_API_KEY")
         or os.environ.get("TEXT_MODEL_API_KEY")

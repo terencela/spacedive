@@ -1,6 +1,6 @@
 """Mid-sentence execution: act on partial transcripts before the phrase ends.
 
-Feed growing transcripts, debounce, ask Jev, act early when `complete` is high
+Feed growing transcripts, debounce, ask Spacedive, act early when `complete` is high
 enough for a closed-set action (open_app / open_website / …). Free-text payloads
 (type_text, web_search, new_item titles) wait for a final or silence — except
 web_search may *early-open* the search engine (Google) the moment the phrase is
@@ -183,7 +183,7 @@ class PartialController:
         self.partials_act = act_on_partials() if partials_act is None else partials_act
         # Eager start (spacedive/prep.py): read-only preparation on a stable partial. Never executes anything.
         self.prepare = prepare
-        self._plans: dict[str, Plan] = {}  # Jev intent per exact transcript, reused when the final repeats a partial
+        self._plans: dict[str, Plan] = {}  # Spacedive intent per exact transcript, reused when the final repeats a partial
         self.execute = execute
         self.dry = dry
         self.debounce_ms = debounce_ms
@@ -221,7 +221,7 @@ class PartialController:
             self._plans.clear()
 
     def plan_for(self, text: str) -> Plan | None:
-        """The intent Jev already gave for exactly this transcript in this utterance (no second request)."""
+        """The intent Spacedive already gave for exactly this transcript in this utterance (no second request)."""
         return self._plans.get(" ".join(text.strip().split()))
 
     def _evaluate(self, text: str) -> Plan:
@@ -309,7 +309,7 @@ class PartialController:
             return
         try:
             # Local fast-path (Andy Gao): "Google search" opens Google before the query
-            # words arrive — do not wait for high Jev confidence on an incomplete phrase.
+            # words arrive — do not wait for high Spacedive confidence on an incomplete phrase.
             if (
                 not self.early_search_opened
                 and not is_final

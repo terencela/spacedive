@@ -1,9 +1,9 @@
-"""Loopback-only inspector for the Jev desktop agent.
+"""Loopback-only inspector for the Spacedive desktop agent.
 
     uv run spacedive-inspect            # then open http://127.0.0.1:8766
 
 Shows the monitor the agent is confined to with numbered element badges, the operation and
-target probabilities of every Jev request, the text-helper calls, and the decision trail.
+target probabilities of every Spacedive request, the text-helper calls, and the decision trail.
 Screenshots are taken for the page only; the policy never consumes them.
 """
 from __future__ import annotations
@@ -71,7 +71,7 @@ def _job(mode: str, message: str | None) -> None:
 
     JOB.update(running=True, mode=mode, phase="filters", error=None, started_at=time.time(), stop=False)
     if mode == "chess" and os.environ.get("CHESS_VOICE", "1") not in ("0", "false", "no"):
-        # Load the local voice model while Jev is still getting to the board, so the first narration is instant.
+        # Load the local voice model while Spacedive is still getting to the board, so the first narration is instant.
         threading.Thread(target=lambda: _speaker().say("Ready.", wait=True, kind="chatter"), daemon=True).start()
     try:
         agent = AGENT
@@ -87,7 +87,7 @@ def _job(mode: str, message: str | None) -> None:
                 if JOB["stop"] or agent.state["status"] in {"done", "blocked"}:
                     break
                 if board_live():
-                    agent.state["status"] = "done"  # a live board is the goal; do not wait for Jev to say so
+                    agent.state["status"] = "done"  # a live board is the goal; do not wait for Spacedive to say so
                     break
                 if time.time() - JOB["started_at"] > MAX_SECONDS:
                     agent.state["status"] = "blocked"

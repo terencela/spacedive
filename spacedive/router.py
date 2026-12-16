@@ -84,11 +84,11 @@ def available_routes() -> dict[str, str]:
     return out
 
 
-ROUTER = os.environ.get("AUTODO_ROUTER", "llm")  # llm: fast text model (JSON) | jev: one Jev choice (~0.2 s)
+ROUTER = os.environ.get("AUTODO_ROUTER", "llm")  # llm: fast text model (JSON) | jev: one Spacedive choice (~0.2 s)
 
 
 def decide_jev(utterance: str, available: dict[str, str], post=None) -> str:
-    """The same routing as a typed Jev choice: no generated text, ~0.2 s. AUTODO_ROUTER=jev."""
+    """The same routing as a typed Spacedive choice: no generated text, ~0.2 s. AUTODO_ROUTER=jev."""
     from spacedive import config
     from spacedive.brain.policy import post_json, validate_choice
 

@@ -2,7 +2,7 @@
 
     uv run python scripts/bench_fast.py                 # unit + stream + fake game (headless Chromium)
     uv run python scripts/bench_fast.py --stt           # + real speech: macOS `say` audio -> whisper.cpp partials -> keys
-    uv run python scripts/bench_fast.py --live          # + the old path for the same words (Jev intent call), costs < $0.01
+    uv run python scripts/bench_fast.py --live          # + the old path for the same words (Spacedive intent call), costs < $0.01
 
 Sections
   unit     final text -> first key down, through the real worker thread, fake sink        p50 / p95
@@ -217,7 +217,7 @@ def stt(step_ms: int) -> None:
     print(f"stt: say -> wav -> whisper.cpp on growing prefixes every {step_ms} ms = partials -> game mode keys")
     import httpx
 
-    model = next((p for p in [ROOT / "models" / "ggml-small-q5_1.bin", Path.home() / "Documents" / "JEV" / "models" / "ggml-small-q5_1.bin"]
+    model = next((p for p in [ROOT / "models" / "ggml-small-q5_1.bin", Path.home() / "Documents" / "Spacedive" / "models" / "ggml-small-q5_1.bin"]
                   if p.exists()), None)
     if model is None:
         print("    skipped: multilingual whisper model ggml-small-q5_1.bin not found")
@@ -225,7 +225,7 @@ def stt(step_ms: int) -> None:
     import shutil
 
     exe = next((str(p) for p in [Path(os.environ.get("WHISPER_SERVER", "/nonexistent")), ROOT / "bin" / "whisper-server",
-                                 Path.home() / "Documents" / "JEV" / "bin" / "whisper-server"] if p.is_file()), None) or shutil.which("whisper-server")
+                                 Path.home() / "Documents" / "Spacedive" / "bin" / "whisper-server"] if p.is_file()), None) or shutil.which("whisper-server")
     if exe is None:
         print("    skipped: whisper-server not found")
         return
@@ -292,8 +292,8 @@ def stt(step_ms: int) -> None:
 
 
 def live(n: int) -> None:
-    print("live: the old path, Brain.evaluate (Jev intent) on the same words")
-    for d in [ROOT, *ROOT.parents, Path.home() / "Documents" / "JEV"]:
+    print("live: the old path, Brain.evaluate (Spacedive intent) on the same words")
+    for d in [ROOT, *ROOT.parents, Path.home() / "Documents" / "Spacedive"]:
         env = d / ".env"
         if env.is_file():
             for line in env.read_text().splitlines():

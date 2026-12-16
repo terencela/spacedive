@@ -1,4 +1,4 @@
-"""Cheap Codex-style computer use: AX observe → Jev picks one act → observe again.
+"""Cheap Codex-style computer use: AX observe → Spacedive picks one act → observe again.
 
 No vision model. No app switching. Cap 4 steps. Luna only for write_prose when asked.
 """

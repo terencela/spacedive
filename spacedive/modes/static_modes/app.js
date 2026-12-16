@@ -9,20 +9,20 @@ const COPY = {
   stock: {
     eyebrow: "A BROWSER THAT CHOOSES",
     headline: "Every page is a set of possibilities.",
-    lede: "The stock loop as it shipped: Jev picks the next action, a small language model handles the words. Nothing else.",
+    lede: "The stock loop as it shipped: Spacedive picks the next action, a small language model handles the words. Nothing else.",
     note: "Operation and target are separate choices in one request.<br />Text is generated only for TYPE_TEXT.",
   },
   jev: {
-    eyebrow: "JEV WITH GUARDS",
+    eyebrow: "Spacedive WITH GUARDS",
     headline: "Same choices, safer executor.",
-    lede: "Jev alone, but the window is confined to one monitor and code withdraws covered, repeated or futile controls before Jev sees them.",
+    lede: "Spacedive alone, but the window is confined to one monitor and code withdraws covered, repeated or futile controls before Spacedive sees them.",
     note: "Claude is off in this mode.<br />TYPE_TEXT is selected from spans of the goal when no text model is set.",
   },
   agent: {
-    eyebrow: "JEV → HAIKU → FABLE",
-    headline: "Jev runs; Claude plans, breaks ties and verifies.",
+    eyebrow: "Spacedive → HAIKU → FABLE",
+    headline: "Spacedive runs; Claude plans, breaks ties and verifies.",
     lede: "A planner turns the goal into a checklist. Weak or BLOCKED choices go to Haiku, then Fable. DONE is verified against the page.",
-    note: "Escalations are listed on the right.<br />Jev still makes every routine decision.",
+    note: "Escalations are listed on the right.<br />Spacedive still makes every routine decision.",
   },
 };
 const GOALS = {
@@ -157,7 +157,7 @@ async function pollJob() {
     }
     const d = state.decision || state.decisions?.at(-1);
     if (d?.escalated) $("status").textContent = `${shortModel(d.escalated.model)} chose ${d.operation} · ${d.escalated.latency_ms} ms`;
-    else if (d) $("status").textContent = `Jev chose ${d.operation} · ${d.latency_ms} ms`;
+    else if (d) $("status").textContent = `Spacedive chose ${d.operation} · ${d.latency_ms} ms`;
     if (state.job?.error) throw Error(state.job.error);
     if (!state.job?.running) break;
   }
@@ -213,7 +213,7 @@ function render() {
   $("latency").textContent = d ? `${d.latency_ms} ms` : "—";
   $("confidence").textContent = d?.target_confidence != null ? percent(d.target_confidence) : d?.confidence != null ? percent(d.confidence) : "—";
   $("completion").textContent = d ? d.operation : "—";
-  $("ranking-note").textContent = d ? (d.escalated ? "Ranked by Jev · overridden" : "Ranked by Jev") : "Unranked";
+  $("ranking-note").textContent = d ? (d.escalated ? "Ranked by Spacedive · overridden" : "Ranked by Spacedive") : "Unranked";
   const op = Object.entries(d?.operation_probabilities || {}).sort((a, b) => b[1] - a[1]);
   $("operation-choices").innerHTML = op
     .map(([name, p]) => `<span class="operation-choice ${name === d.operation ? "best" : ""}">${escape(name)} <b>${percent(p)}</b></span>`)
@@ -285,7 +285,7 @@ $("task-form").addEventListener("submit", (event) => {
 $("continue").addEventListener("click", () =>
   perform(() => call("continue", { goal: $("continue-goal").value }), "Re-observing the page for the follow-up goal…"),
 );
-$("choose").addEventListener("click", () => perform(() => call("predict"), "Jev is comparing the actions…"));
+$("choose").addEventListener("click", () => perform(() => call("predict"), "Spacedive is comparing the actions…"));
 $("execute").addEventListener("click", () =>
   perform(() => call("act", { fingerprint: state.page.fingerprint }), "Executing the choice…"),
 );

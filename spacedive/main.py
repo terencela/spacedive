@@ -79,7 +79,7 @@ _DESKTOP = None
 WHERE_QUESTION = re.compile(r"^\s*(wo\s+(ist|sind|finde|stelle|kann)|where\s+(is|are|do|can)|how\s+do\s+i|wie\s+(mache|kann|stelle|finde))\b", re.I)
 
 
-# Default desktop: accessibility helper AX + Jev decision loop (see agent.py / macos_control.py).
+# Default desktop: accessibility helper AX + Spacedive decision loop (see agent.py / macos_control.py).
 # Set TASK_DRIVER=browser for Chrome CDP only.
 TASK_DRIVER = os.environ.get("TASK_DRIVER", "desktop")
 
@@ -104,7 +104,7 @@ def run_task(goal: str, speaker: Speaker | None = None, start_url: str | None = 
 
 def _run_task(goal: str, speaker: Speaker | None = None, start_url: str | None = None, recommend: bool = False,
               message: str | None = None) -> str:
-    """Multi-step goal: Jev decision loop + accessibility helper AX for desktop
+    """Multi-step goal: Spacedive decision loop + accessibility helper AX for desktop
     (default TASK_DRIVER=desktop). TASK_DRIVER=browser drives Chrome over CDP like the stock browser loop."""
     global _DESKTOP
     from spacedive.act.agent import describe_step
@@ -188,7 +188,7 @@ def _run_task(goal: str, speaker: Speaker | None = None, start_url: str | None =
                 print(f"  ! recommendation: {e}")
                 reply = "I found results but couldn't pick one."
         c = run_costs(st["decisions"], st["text_calls"])
-        print(f"  {st['elapsed_ms']} ms  {len(st['history'])} actions  {st['status']}  ({c['jev']['requests']} Jev calls, {usd(c['total_usd'])})")
+        print(f"  {st['elapsed_ms']} ms  {len(st['history'])} actions  {st['status']}  ({c['jev']['requests']} Spacedive calls, {usd(c['total_usd'])})")
         return reply
 
 
@@ -639,7 +639,7 @@ def strip_wake(text: str) -> tuple[bool, str]:
 
 def run_smart(s: Session) -> None:
     """Hands-free. Mic is always open; only utterances that name the assistant (or follow
-    a command within FOLLOWUP_SECONDS, or follow a Caps Lock tap) are sent to Jev."""
+    a command within FOLLOWUP_SECONDS, or follow a Caps Lock tap) are sent to Spacedive."""
     from spacedive.voice.hotkey import CapsLockListener, capslock_remapped, remap_capslock
 
     armed = {"until": 0.0}
@@ -659,7 +659,7 @@ def run_smart(s: Session) -> None:
     names = ", ".join(w.capitalize() for w in WAKE_WORDS[:2])
     print(f"🎙  Hands-free. Say \"{names.split(', ')[0]}, open chrome\"."
           + (" Or tap CAPS LOCK then speak." if caps else " (Caps Lock tap unavailable: no Accessibility/Input Monitoring.)")
-          + f"  (Jev {s.brain.model}, whisper base.en, voice {s.speaker.engine}:{s.speaker.voice})")
+          + f"  (Spacedive {s.brain.model}, whisper base.en, voice {s.speaker.engine}:{s.speaker.voice})")
     if FEEDBACK == "voice":
         s.speaker.say(flavor("Ready."), kind="chatter")
     else:
@@ -689,12 +689,12 @@ def run_smart(s: Session) -> None:
                 print(f"   ·  {text}   (ignored: no name, stt {stt_ms}ms)")
                 OVERLAY.set("idle", f"Ignored: {text}", revert_after=2.5)
                 continue
-            # No name: let Jev judge whether this is a command for the computer at all.
+            # No name: let Spacedive judge whether this is a command for the computer at all.
             gate = s.brain.evaluate(text)
             ok_cmd = (gate.args.get("addressed", 0) >= UNNAMED_MIN_ADDRESSED
                       and gate.confidence >= UNNAMED_MIN_CONFIDENCE)
             if ok_cmd and gate.action == "none":
-                print(f"   ·  {text}   (Jev: none, addressed={gate.args.get('addressed')} conf={gate.confidence:.2f}, stt {stt_ms}ms)")
+                print(f"   ·  {text}   (Spacedive: none, addressed={gate.args.get('addressed')} conf={gate.confidence:.2f}, stt {stt_ms}ms)")
                 continue
             if not ok_cmd:
                 print(f"   ·  {text}   (ignored: addressed={gate.args.get('addressed')} {gate.action} conf={gate.confidence:.2f}, stt {stt_ms}ms)")
@@ -780,7 +780,7 @@ def run_capslock(s: Session) -> None:
                 s.speaker.say("Permissions granted. Please restart me.", kind="ask")
                 sys.exit(3)
             perms = request_permissions()
-    print(f"⌨️  Hold CAPS LOCK and speak. Tap it to toggle hands-free. (Jev {s.brain.model}, whisper base.en, voice {s.speaker.engine}:{s.speaker.voice})")
+    print(f"⌨️  Hold CAPS LOCK and speak. Tap it to toggle hands-free. (Spacedive {s.brain.model}, whisper base.en, voice {s.speaker.engine}:{s.speaker.voice})")
     s.speaker.say(flavor("Ready."), kind="chatter")
     while True:
         pcm = done.get()
@@ -1084,7 +1084,7 @@ def run_option_space(s: Session) -> None:
     print(
         f"🎙  Hold {talk_label(tap.keys)} to talk (global tap — works with Finder frontmost). "
         f"Pill shows only while you hold; release (or click the pill) to finish. "
-        f"Idle = no pill. Option not captured. (Jev {s.brain.model}, quiet={s.args.quiet})",
+        f"Idle = no pill. Option not captured. (Spacedive {s.brain.model}, quiet={s.args.quiet})",
         flush=True,
     )
     OVERLAY.hide()
@@ -1106,7 +1106,7 @@ def run_always_on(s: Session) -> None:
     """Dev flag: open mic. Prefer run_option_space (F8 hold) for everyday use."""
     from spacedive.voice.partials import PartialController
 
-    print(f"🎙  Listening (Jev {s.brain.model}, whisper base.en, mid-sentence partials on). Say 'stop listening' to quit.")
+    print(f"🎙  Listening (Spacedive {s.brain.model}, whisper base.en, mid-sentence partials on). Say 'stop listening' to quit.")
     if not s.args.quiet:
         s.speaker.say(flavor("Ready."), kind="chatter")
     s.listener.pause(0.8)

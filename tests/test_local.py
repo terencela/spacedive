@@ -209,7 +209,7 @@ def test_local_click_decision_end_to_end(local_on):
     d = policy.choose(desktop_screen(), "make a new note", [])
     assert d["choice"] == "e3" and d["operation"] == "CLICK" and d["confidence"] == 0.9
     assert d["model"] == "local:gemma4"
-    (r,) = local_on["sent"]  # one request, to this Mac; the hosted Jev endpoint was never contacted
+    (r,) = local_on["sent"]  # one request, to this Mac; the hosted Spacedive endpoint was never contacted
     assert str(r.url) == "http://127.0.0.1:11434/v1/chat/completions"
     body = json.loads(r.content)
     schema = body["response_format"]["json_schema"]["schema"]

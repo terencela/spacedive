@@ -4,7 +4,7 @@ This module only adds what Spacedive needs around it:
 
 * ``ConfinedBrowser``   the loop's ``Browser``, but its tab opens in a new Chrome window placed
                         on the confined monitor (``AGENT_DISPLAY``) instead of the user's window.
-* ``select_field_text`` the TYPE_TEXT fallback when no text model is configured: one Jev request
+* ``select_field_text`` the TYPE_TEXT fallback when no text model is configured: one Spacedive request
                         selects the value from spans cut out of the goal. Nothing is generated.
 * ``WebAgent``          the loop's ``Agent`` with those two plugged in, a step callback, and a
                         ``screen`` view of its state so the inspector renders it like the desktop.
@@ -83,7 +83,7 @@ def save_trust(url: str, trust: float) -> None:
 
 
 def apply_rules(rules: list[str]) -> None:
-    """Learned site rules become part of Jev's own instructions (the loop reads NEXT_ACTION at request time)."""
+    """Learned site rules become part of Spacedive's own instructions (the loop reads NEXT_ACTION at request time)."""
     uf_model.NEXT_ACTION = BASE_NEXT_ACTION + ("\nRules learned for this site:\n" + "\n".join(f"- {r}" for r in rules) if rules else "")
 
 
@@ -365,7 +365,7 @@ class ConfinedBrowser(Browser):
 
 
 def select_field_text(context: dict[str, Any]) -> tuple[str, dict[str, Any]]:
-    """TYPE_TEXT without a text model: Jev selects one code-cut span of the goal."""
+    """TYPE_TEXT without a text model: Spacedive selects one code-cut span of the goal."""
     candidates = text_candidates(context["goal"])
     key = os.environ.get("TYPESAFE_API_KEY") or config.TYPESAFE_API_KEY
     if not key:
@@ -395,8 +395,8 @@ def resolve_field_text(context: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     if escalate.enabled():
         try:
             value, meta = escalate.text_value(context)
-        except Exception as error:  # noqa: BLE001  (overloaded / network): Jev still selects a span rather than stopping the run
-            print(f"  ! text model unavailable ({str(error)[:60]}); Jev selects from the goal", flush=True)
+        except Exception as error:  # noqa: BLE001  (overloaded / network): Spacedive still selects a span rather than stopping the run
+            print(f"  ! text model unavailable ({str(error)[:60]}); Spacedive selects from the goal", flush=True)
             return select_field_text(context)
         if value is None:
             raise ValueError("The text model found no value for this field in the goal; nothing typed.")
@@ -542,7 +542,7 @@ class WebAgent(uf_agent.Agent):
     TARGETS_PER_OPERATION = 4
 
     def _candidates(self, d: dict[str, Any]) -> dict[str, tuple[str, dict[str, Any]]]:
-        """Jev's top operations, each with its top few (already validated) targets → id: (description, patch)."""
+        """Spacedive's top operations, each with its top few (already validated) targets → id: (description, patch)."""
         _elements, targets, controls = action_space(self.state["page"]["actions"])
         out: dict[str, tuple[str, dict[str, Any]]] = {}
         ranked = sorted(d["operation_probabilities"].items(), key=lambda kv: -kv[1])
@@ -563,26 +563,26 @@ class WebAgent(uf_agent.Agent):
                     patch = {"choice": action["id"], "operation": operation, "target": index,
                              "probabilities": {a["id"]: answer["probabilities"][i] for i, a in targets[operation].items()},
                              "target_probabilities": answer["probabilities"], "target_confidence": answer["confidence"]}
-                    out[f"{operation}:{index}"] = (f"{label} (Jev {p:.0%} × target {tp:.0%})", patch)
+                    out[f"{operation}:{index}"] = (f"{label} (Spacedive {p:.0%} × target {tp:.0%})", patch)
                 continue
             elif operation in controls:
-                continue  # controls are added below regardless of Jev's ranking
+                continue  # controls are added below regardless of Spacedive's ranking
             elif operation in ("DONE", "BLOCKED"):
                 label = "DONE: every requirement is visibly satisfied" if operation == "DONE" else "BLOCKED: nothing offered can progress"
                 patch = {"choice": operation, "operation": operation, "target": None, "probabilities": {operation: p},
                          "target_probabilities": {}, "target_confidence": None}
             else:
                 continue
-            out[operation] = (f"{label} (Jev {p:.0%})", patch)
+            out[operation] = (f"{label} (Spacedive {p:.0%})", patch)
         for operation, control in controls.items():
             p = d["operation_probabilities"].get(operation, 0.0)
-            out[operation] = (f"{operation}: {control['label']} (Jev {p:.0%})",
+            out[operation] = (f"{operation}: {control['label']} (Spacedive {p:.0%})",
                               {"choice": control["id"], "operation": operation, "target": None,
                                "probabilities": {control["id"]: p}, "target_probabilities": {}, "target_confidence": None})
         return out
 
     def _tie_break(self) -> None:
-        """Escalate a weak or BLOCKED decision to the fast model; it picks among Jev's own candidates."""
+        """Escalate a weak or BLOCKED decision to the fast model; it picks among Spacedive's own candidates."""
         d = self.state.get("decision")
         if not d or not escalate.enabled():
             return
@@ -591,7 +591,7 @@ class WebAgent(uf_agent.Agent):
         trouble = trouble or self._failures[1] > 0
         incident, self._incident = self._incident, None
         if d["choice"] != "BLOCKED" and not weak and not trouble and not incident:
-            return  # Jev handles it alone
+            return  # Spacedive handles it alone
         candidates = self._candidates(d)
         if len(candidates) < 2:
             return
@@ -610,11 +610,11 @@ class WebAgent(uf_agent.Agent):
         if tier == "strong":
             trust = meta.get("trust_jev")
             if isinstance(trust, (int, float)):
-                # Fable's read on Jev: the more it trusts Jev here, the less often we interrupt it.
+                # Fable's read on Spacedive: the more it trusts Spacedive here, the less often we interrupt it.
                 self.TIE_BREAK_BELOW = round(max(0.35, min(0.75, 0.75 - 0.4 * float(trust))), 2)
                 self.state["trust_jev"] = float(trust)
                 save_trust(self.state["page"]["url"], float(trust))
-                print(f"  ◎ trust in Jev on this site: {float(trust):.2f} → escalate below {self.TIE_BREAK_BELOW}", flush=True)
+                print(f"  ◎ trust in Spacedive on this site: {float(trust):.2f} → escalate below {self.TIE_BREAK_BELOW}", flush=True)
             if meta.get("rule"):
                 # Used for the rest of this run; written to disk only if the run ends in a verified DONE.
                 self._pending_rules.append(meta["rule"])
@@ -1096,7 +1096,7 @@ class WebAgent(uf_agent.Agent):
         return results
 
     def recommend(self, pages: int | None = None, open_result: bool = True) -> dict[str, Any]:
-        """After the run: harvest listings, let Jev pick one, open it. Stored in state['recommendation']."""
+        """After the run: harvest listings, let Spacedive pick one, open it. Stored in state['recommendation']."""
         from spacedive.brain import recommend as rc
 
         started = time.perf_counter()

@@ -1527,7 +1527,7 @@ class Desktop:
     @staticmethod
     def screenshot(view: dict[str, float] | None = None, max_side: int | None = None) -> str:
         """JPEG screenshot of the view as base64. The click policy never consumes it; the vision
-        fallback (AUTODO_VISION) does, scaled down to `max_side` pixels (Jev takes at most 1568)."""
+        fallback (AUTODO_VISION) does, scaled down to `max_side` pixels (Spacedive takes at most 1568)."""
         import base64
         import tempfile
 
