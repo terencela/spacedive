@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.5.4 (2026-12-20)
 
 ### Safer
 - Password fields on web pages are hidden in every picture also when the browser reports the whole page as focused: the page's own focused field is checked, by its kind or its input type.
