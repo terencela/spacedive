@@ -165,12 +165,30 @@ def read_only_apps() -> list[str]:
     return out
 
 
-def is_read_only(app: str) -> str:
-    """The saved name when `app` is read-only, else ""."""
+# Apps that hold passwords or the login itself: always read-only, whatever the saved list says. Spacedive may look
+# at them and say what it sees, but never clicks or types there (the person does that part).
+ALWAYS_READ_ONLY = ("Keychain Access", "Passwords", "1Password", "Bitwarden", "KeePassXC", "Dashlane",
+                    "LastPass", "Enpass", "SecurityAgent", "loginwindow", "coreautha")
+
+
+def always_read_only(app: str) -> str:
+    """The protected name when `app` is a password or login app (also "1Password 7", "Bitwarden Beta"), else ""."""
     key = _app_key(app)
     if not key:
         return ""
-    return next((a for a in read_only_apps() if _app_key(a) == key), "")
+    for name in ALWAYS_READ_ONLY:
+        k = _app_key(name)
+        if key == k or key.startswith(k + " "):
+            return name
+    return ""
+
+
+def is_read_only(app: str) -> str:
+    """The saved name when `app` is read-only (a password or login app always is), else ""."""
+    key = _app_key(app)
+    if not key:
+        return ""
+    return always_read_only(app) or next((a for a in read_only_apps() if _app_key(a) == key), "")
 
 
 def read_only_line(app: str) -> str:

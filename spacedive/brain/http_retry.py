@@ -1,6 +1,6 @@
 """One retry rule for every model request: try again on a refused connection or a passing server hiccup.
 
-Retried: a connection refused/reset before the request went out, and HTTP 429/502/503/504/529. The wait is what the
+Retried: a connection refused/reset before the request went out, and HTTP 429/500/502/503/504/529. The wait is what the
 server asks for in Retry-After (seconds or an HTTP date) when it is at most MAX_WAIT_S, else 0.5 s, 1 s, ...
 A Retry-After longer than MAX_WAIT_S is not waited out: the answer goes back at once, so the user hears
 "try again in N s" (spacedive/apikey.explain) instead of a silent stall. A timeout is never retried (three of them would
@@ -14,7 +14,7 @@ from typing import Callable
 
 import httpx
 
-RETRY_STATUS = frozenset({429, 502, 503, 504, 529})
+RETRY_STATUS = frozenset({429, 500, 502, 503, 504, 529})
 MAX_WAIT_S = 4.0
 
 

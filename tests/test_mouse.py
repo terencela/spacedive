@@ -38,7 +38,7 @@ def test_speed_setting_changes_the_glide_time(monkeypatch):
     assert mouse.duration_s(*far, "fast") < mouse.duration_s(*far, "balanced") < mouse.duration_s(*far, "deliberate")
     assert mouse.glide_path((5.0, 5.0), (5.0, 5.0)) == []
     monkeypatch.setenv("SPACEDIVE_MOUSE_SPEED", "warp")
-    assert mouse.speed() == "balanced"
+    assert mouse.speed() == "fast"  # an unknown value falls back to the Settings default
 
 
 def test_click_mode_setting(monkeypatch):

@@ -147,8 +147,11 @@ def post_json(url: str, key: str, body: dict[str, Any], headers: dict[str, str] 
     llm.check_base(url)  # https, or a server on this Mac: the key never goes out in clear
     try:  # a refused connection or a 429/5xx hiccup is tried again (Retry-After honoured, at most 4 s); never a timeout
         response = http_retry.send(lambda: CLIENT.post(url, json=body, headers={"Authorization": f"Bearer {key}", **(headers or {})}))
-    except httpx.HTTPError:
-        raise RuntimeError("Model connection failed; no action executed.") from None
+    except httpx.HTTPError as e:
+        from spacedive.brain.blip import ModelConnectionError
+
+        raise ModelConnectionError("Model connection failed; no action executed.",
+                                   timeout=isinstance(e, httpx.TimeoutException)) from None
     if response.is_error:  # keeps the response, so the plain line can read the provider's own reason and wait time
         raise ModelHTTPError(f"Model provider returned HTTP {response.status_code}; no action executed.",
                              request=response.request, response=response)

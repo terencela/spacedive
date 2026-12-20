@@ -107,7 +107,11 @@ _TRAILING_FIELD = re.compile(
 _TRAILING_SUBMIT = re.compile(
     r"[\s,.]*(?:and|then)?\s*(?:hit|press|and)\s+(?:enter|return|send|submit)\s*[.!]?$", re.I
 )
-_SPLIT_COMPOUND = re.compile(r"\s*(?:,\s*)?\b(?:and then|then|and also|and)\b\s*", re.I)
+# Where two steps may be joined. "then" always starts a new step; "and" only when a command verb follows it, so
+# "add 2 and 2" and "search for salt and pepper" stay one step.
+_SPLIT_COMPOUND = re.compile(r"\s*,?\s*\b(?P<sep>and\s+then|and\s+also|then|und\s+dann|und\s+auch|dann|and|und)\b\s*",
+                             re.I)
+_SEQ_WORDS = {"then", "and then", "dann", "und dann"}
 
 
 def _clean(s: str) -> str:
@@ -475,8 +479,15 @@ class Brain:
 _SUBMIT_ONLY = re.compile(r"^(?:then\s+)?(?:hit|press|and)?\s*(?:enter|return|send|submit)(?:\s+it)?$", re.I)
 
 
-_STEP_VERB = re.compile(r"^(?:please\s+)?(?:search|look up|find|type|write|click|press|open|go|send|play|scroll|reply|"
-                        r"create|make|add|show|close|select|copy|paste|save|sort|fill|such|öffne|schreib|klick|geh)\b", re.I)
+_STEP_VERB = re.compile(
+    r"^(?:please\s+|bitte\s+)?(?:search|look\s+up|find|type|write|click|double[- ]click|right[- ]click|press|hit|open|"
+    r"go|navigate|visit|send|play|pause|scroll|reply|forward|create|make|add|show|close|quit|select|copy|paste|save|"
+    r"sort|fill|enter|submit|start|launch|switch|turn|set|mute|unmute|move|drag|delete|remove|rename|share|download|"
+    r"upload|take|tell|read|check|compose|draft|translate|summarize|summarise|zoom|minimize|maximize|insert|change|"
+    r"tap|choose|pick|put|bookmark|archive|reload|refresh|undo|redo|"
+    r"such|suche|öffne|öffnen|schreib|schreibe|klick|klicke|geh|gehe|tipp|tippe|drück|drücke|schick|schicke|"
+    r"sende|spiel|spiele|mach|mache|erstell|erstelle|zeig|zeige|schließ|schließe|kopier|kopiere|füg|füge|"
+    r"speicher|speichere|lösch|lösche|scroll|scrolle|starte|wähl|wähle|antworte|leg|lege)\b", re.I)
 
 
 def looks_compound(utterance: str) -> bool:
@@ -496,11 +507,28 @@ def site_in(utterance: str) -> str | None:
     return None
 
 
+def _step_parts(utterance: str) -> list[str]:
+    """Cut only where a new command clearly starts: after "then", or after "and" when a command verb follows.
+    Every other "and" stays inside its step, with every word kept ("open Calculator and add 2 and 2" ->
+    ["open Calculator", "add 2 and 2"])."""
+    parts: list[str] = []
+    start = 0
+    for m in _SPLIT_COMPOUND.finditer(utterance):
+        head, rest = utterance[start:m.start()], utterance[m.end():]
+        if not head.strip(" ,.") or not rest.strip(" ,.!?"):
+            continue
+        sep = re.sub(r"\s+", " ", m.group("sep").lower())
+        if (sep in _SEQ_WORDS and not re.match(r"\s*[\d.,+*/=-]", rest)) or _STEP_VERB.match(rest):
+            parts.append(head)
+            start = m.end()
+    parts.append(utterance[start:])
+    return [p.strip(" ,.") for p in parts if p.strip(" ,.")] or [utterance]
+
+
 def split_compound(utterance: str) -> list[str]:
-    """Split 'A and then B' into parts. A trailing 'hit enter' is not its own step:
-    the type_text plan already carries submit=True."""
-    parts = [p.strip(" ,.") for p in _SPLIT_COMPOUND.split(utterance)]
-    parts = [p for p in parts if len(p) > 1]
+    """Split 'A and then B' into parts, only where a new command starts (`_step_parts`). A trailing 'hit enter'
+    is not its own step: the type_text plan already carries submit=True."""
+    parts = _step_parts(utterance)
     if len(parts) > 1 and _SUBMIT_ONLY.match(parts[-1]):
         parts = parts[:-1]
         if len(parts) == 1:

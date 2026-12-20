@@ -10,7 +10,9 @@ Tasks while connected:
 - receive: audio → player as it streams; `interrupted` (server heard the user) → player.clear(); tool calls → queue.
 The tool queue and its worker live for the whole run, across reconnects: one worker runs calls in order (thread, so
 the approval broker can block) and answers each by id. A result that finishes while the socket is down is sent once
-the next session is set up. Each call id runs once (spacedive/act/once.py): a call the server delivers again runs nothing;
+the next session is set up. A "no" to a step, a stop, or the user talking over a running step drops every call that
+was already waiting behind it (planned before the answer): each gets "skipped" and nothing runs; calls the model sends
+after that run as usual. Each call id runs once (spacedive/act/once.py): a call the server delivers again runs nothing;
 it gets the first real answer (waiting up to 10 s while that call still runs), never an "ok" without a result.
 Reconnects: on goAway at once; on a dropped socket with backoff 0.5 / 1 / 2 s, at most 6 tries in a row, both only
 with a resumption handle (Gemini). Without one, the close is recorded ("connection closed (code)") and the run ends.
@@ -68,6 +70,9 @@ class LiveSession:
         self._send_lock = asyncio.Lock()
         self._cancelled: set[str] = set()
         self._interrupted_calls: set[str] = set()  # stopped by the user talking over them
+        self.refusals = 0  # bumped by a "no", a stop or a talk-over: calls queued before it do not run
+        self._queued_at: dict[int, int] = {}  # id(call) → self.refusals when the call was queued
+        self._stop_seen = False  # the app's Stop was already counted
         from spacedive.act.once import Ledger
 
         self.ran = Ledger()  # tool call ids already run, kept across reconnects
@@ -369,10 +374,30 @@ class LiveSession:
                 forced = False
 
     def _barge_in(self) -> None:
-        """The user talked over the reply: a tool still typing or dragging stops where it is."""
+        """The user talked over the reply: a tool still typing or dragging stops where it is, and the calls queued
+        behind it do not run (they were planned before the user spoke)."""
         if self._running:
             self._interrupted_calls.add(self._running)
             self.toolbox_cancel()
+            self.refusals += 1
+
+    def _stop_key_check(self) -> None:
+        """The app's Stop (Stop button, Esc twice: spacedive/control.CANCEL) was pressed since the last call: what waits
+        in the queue was planned before it and does not run. Counted once per press."""
+        try:
+            from spacedive import control
+
+            on = control.CANCEL.is_set()
+        except Exception:  # noqa: BLE001
+            return
+        if on and not self._stop_seen:
+            self.drop_queued()
+        self._stop_seen = on
+
+    def drop_queued(self) -> None:
+        """A "no" or a stop from outside the tool worker (the stop key, a spoken "cancel"): every call waiting now
+        is answered "skipped" and does not run."""
+        self.refusals += 1
 
     async def _recv(self, ws: Any) -> None:
         queue = self._queue
@@ -399,6 +424,7 @@ class LiveSession:
                             self.on_event({"type": "tool_repeat", "call": c})
                             asyncio.create_task(self._answer_repeat(c))
                         else:
+                            self._queued_at[id(c)] = self.refusals
                             queue.put_nowait(c)
                 elif kind == "tool_cancel":
                     self._cancelled.update(str(i) for i in ev["ids"])
@@ -432,8 +458,12 @@ class LiveSession:
                 self.on_event({"type": "tool_repeat", "call": call})
                 await self._answer_repeat(call)
                 continue
+            self._stop_key_check()
+            behind_no = self._queued_at.pop(id(call), self.refusals) != self.refusals
             if cid in self._cancelled:
                 result: dict[str, Any] = {"ok": False, "cancelled": True}
+            elif behind_no:
+                result = {"ok": False, "skipped": True, "message": SKIPPED_AFTER_NO}
             else:
                 stop = getattr(self.toolbox, "cancel", None)
                 if stop is not None:
@@ -446,6 +476,8 @@ class LiveSession:
                 if cid and cid in self._interrupted_calls and cid not in self._cancelled:
                     result = {**result, "ok": False, "stopped": True,
                               "message": "the user talked over it, so it stopped part way"}
+                if not behind_no and _refused(result) and not self._interrupted_calls.intersection({cid} - {""}):
+                    self.refusals += 1  # the user said no or stopped: what was planned with this step is dropped
             if cid:
                 self.ran.keep(cid, result)
             self.results.append({"call": call, "result": result})
@@ -456,6 +488,14 @@ class LiveSession:
             self._frame_now.set()
             if self.stop_when and self.stop_when(self):
                 self.stop()
+
+
+SKIPPED_AFTER_NO = "not run: the user said no to (or stopped) an earlier step, so the steps planned with it were dropped"
+
+
+def _refused(result: dict[str, Any]) -> bool:
+    """The step did not go ahead because of the user: a "no" to its question, or a stop while it ran."""
+    return bool(result.get("declined") or result.get("stopped") or result.get("paused"))
 
 
 _NO_PICTURE = ("no picture of the front window for 3 s: Screen Recording is off for the app running Spacedive, "

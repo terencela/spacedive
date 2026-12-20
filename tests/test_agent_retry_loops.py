@@ -66,8 +66,7 @@ def test_three_unreadable_answers_stop_with_reason(monkeypatch):
 
 def test_other_errors_are_not_retried(monkeypatch):
     a = _agent()
-    for err in (RuntimeError("Model connection failed; no action executed."),
-                local.LocalDecisionError("Local mode cannot answer a 'x' question (y); nothing was executed."),
+    for err in (local.LocalDecisionError("Local mode cannot answer a 'x' question (y); nothing was executed."),
                 ValueError("Reached the model-call budget")):
         calls = _choose_seq(monkeypatch, [err, DONE])
         with pytest.raises(type(err)):

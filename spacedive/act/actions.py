@@ -314,12 +314,19 @@ def browser_for_links() -> str | None:
     return "Safari"
 
 
-def open_url(url: str) -> None:
+def open_url(url: str) -> bool:
+    """Open a web page in the person's browser. An address that downloads or opens an installer or a script
+    (spacedive/broker.opens_program: ".dmg", ".pkg", ".command" …) asks first; a no opens nothing (False)."""
+    from spacedive import broker
+
+    if broker.opens_program(url) and not broker.get().check("open_url", f"Open {url[:100]}", detail=url):
+        return False
     if not url.startswith(("http://", "https://")):
         url = "https://" + url
     app = browser_for_links()
     cmd = ["/usr/bin/open", "-a", app, url] if app else ["/usr/bin/open", url]
     subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return True
 
 
 # ---------------------------------------------------------------- sites / search

@@ -74,7 +74,7 @@ REFUSE = re.compile(
     rf"{_FETCH}(?:(?!{_FETCH})[^\n])*?(?:{_PIPE}|>\()\s*{_TARGET}"
     # … or an interpreter whose program is the download: `python3 <(curl …)`, `node -e "$(curl …)"` (not
     # `python3 parse.py <(curl …)`, where the download is only data)
-    rf"|(?<!-)\b{_RUNNERS}(?:\s++-[\w-]++)*+\s++[\"']?{_OPEN}[^)`\n]*?{_FETCH}"
+    rf"|(?<!-)\b{_RUNNERS}(?:\s++-[\w-]*+)*+\s++(?:<{{1,3}}\s*+)?[\"']?{_OPEN}[^)`\n]*?{_FETCH}"
     rf"|{_CMD}(?:sudo|doas)\b"  # the administrator
     r"|\bxattr\s+[^\n]*-[a-z]*[dc][a-z]*\b[^\n]*quarantine"  # take the download flag off
     r"|\bxattr\s+(?:-[a-z]*\s+)*-[a-z]*c[a-z]*\s"
@@ -96,8 +96,9 @@ _QUOTED_WORD = re.compile(r"(?P<q>['\"])(?P<word>[\w./-]*)(?P=q)")
 
 
 # Bash's $'…' with plain characters and \xHH or \NNN escapes: $'\x73h' and $'\163h' both say sh.
-_DOLLAR_QUOTE = re.compile(r"\$'(?P<body>(?:\\(?:x[0-9A-Fa-f]{1,2}+|[0-7]{1,3}+)|[\w./-])*+)'")
-_ESCAPE_CODE = re.compile(r"\\x([0-9a-fA-F]{1,2})|\\([0-7]{1,3})")
+_DOLLAR_QUOTE = re.compile(
+    r"\$'(?P<body>(?:\\(?:x[0-9A-Fa-f]{1,2}+|[0-7]{1,3}+|u[0-9A-Fa-f]{1,4}+|U[0-9A-Fa-f]{1,8}+|[abefnrtv\\'\"?])|[\w./-])*+)'")
+_ESCAPE_CODE = re.compile(r"\\x([0-9a-fA-F]{1,2})|\\([0-7]{1,3})|\\[uU]([0-9a-fA-F]{1,8})|\\([abefnrtv\\'\"?])")
 
 
 def _dollar_quote_word(m: "re.Match[str]") -> str:
@@ -109,7 +110,13 @@ def _dollar_quote_word(m: "re.Match[str]") -> str:
     for e in _ESCAPE_CODE.finditer(body):
         out.append(body[pos:e.start()])
         pos = e.end()
-        code = int(e.group(1), 16) if e.group(1) is not None else int(e.group(2), 8) & 0xFF
+        if e.group(4) is not None:  # \n, \t … : never part of a word
+            out.append("_")
+            continue
+        if e.group(3) is not None:  # \u0073 and \U00000073 (bash reads them as the character)
+            code = int(e.group(3), 16)
+        else:
+            code = int(e.group(1), 16) if e.group(1) is not None else int(e.group(2), 8) & 0xFF
         if code == 0:
             return "".join(out)
         ch = chr(code)
@@ -121,12 +128,12 @@ def _dollar_quote_word(m: "re.Match[str]") -> str:
 def shell_plain(text: str) -> str:
     r"""The command as the shell will run it, for the refusal check only: ${IFS} is a space, a backslash before a
     line break joins the lines, quotes inside or around a bare word vanish (ba''sh, b"a"sh, 'sh', $'curl'), and
-    a backslash before a letter is dropped (s\udo)."""
+    a backslash before a letter, digit, ".", "/" or "-" is dropped (s\udo, \-rf)."""
     out = re.sub(r"\$\{IFS\}|\$IFS\b", " ", text or "")
     out = re.sub(r"\\\r?\n", " ", out)
     out = _DOLLAR_QUOTE.sub(_dollar_quote_word, out)
     out = _QUOTED_WORD.sub(lambda m: m.group("word"), out)
-    return re.sub(r"\\(?=[A-Za-z0-9])", "", out)
+    return re.sub(r"\\(?=[A-Za-z0-9./-])", "", out)  # rm \-rf \/ is rm -rf /
 
 
 # … or handed to a shell, eval or source through $(…), <(…), zsh's =(…) or backquotes (`_fetched_into_shell`).
@@ -272,12 +279,40 @@ LINE_BREAKS = frozenset(map(chr, (0x0A, 0x0D, 0x03, 0x0B, 0x0C, 0x1C, 0x1D, 0x1E
 CHAT_MAIL = frozenset({"messages", "mail", "slack", "whatsapp", "telegram", "discord", "signal", "microsoft teams",
                        "teams", "microsoft outlook", "outlook", "spark", "airmail", "superhuman", "messenger", "wechat",
                        "line", "skype", "element", "threema", "mimestream", "canary mail"})
+# Apps where Return in a text area starts a new line: documents, notes, sheets and code editors. A chat or prompt
+# box inside one of them (an editor's AI chat, a comment thread) still asks.
+EDITOR_APPS = frozenset({"notes", "textedit", "pages", "numbers", "keynote", "microsoft word", "word",
+                         "microsoft excel", "excel", "microsoft powerpoint", "powerpoint", "obsidian", "bear", "notion",
+                         "craft", "ulysses", "ia writer", "typora", "bbedit", "nova", "xcode", "visual studio code",
+                         "code", "cursor", "windsurf", "zed", "sublime text", "intellij idea", "pycharm", "webstorm",
+                         "goland", "clion", "rider", "rubymine", "phpstorm", "android studio", "script editor",
+                         "stickies", "logseq", "drafts", "scrivener", "libreoffice"})
+# Web pages that are documents, by their window title or address: Return there makes a new line.
+_DOC_PAGES = re.compile(r"\b(?:google\s+(?:docs|sheets|slides)|docs\.google\.com|notion\.so|overleaf|"
+                        r"office\.com/.*(?:word|excel)|onedrive\.live\.com|dropbox\s+paper|quip)\b", re.I)
+# Web chats and mail by their window title or address: with nothing known about the focus, Return there may send.
+_CHAT_PAGES = re.compile(
+    r"\b(?:chatgpt|chat\.openai\.com|claude(?:\.ai)?|gemini|perplexity|copilot|grok|mistral|le\s+chat|deepseek|"
+    r"whatsapp|web\.whatsapp\.com|telegram|messenger|discord|slack|microsoft\s+teams|teams\.microsoft\.com|gmail|"
+    r"mail\.google\.com|outlook|proton\s*mail|messaging\s*\|\s*linkedin|linkedin\.com/messaging|"
+    r"instagram\.com/direct|x\.com/messages|signal|threema|wire|element)\b", re.I)
+# A focused field whose name reads like a chat, comment or compose box (EN, DE, FR, IT, ES, PT): Return sends it.
+_CHAT_FIELD = re.compile(
+    r"\b(?:message|messages|chat|reply|comment|compose|prompt|ask|post|tweet|send|write|talk|"
+    r"nachricht|antwort|antworten|kommentar|verfassen|frag|fragen|schreib|schreiben|senden|"
+    r"écrire|répondre|commentaire|messaggio|rispondi|commento|scrivi|mensaje|responder|comentario|escribe|"
+    r"mensagem|comentário|escreva)(?:s|e|en|n|ing)?\b", re.I)
+# A console inside an app (an editor's terminal, a debug console): Return runs the line.
+_CONSOLE_FIELD = re.compile(r"\b(?:terminal|console|shell|bash|zsh|powershell|ssh|tty)\b", re.I)
 _MODS = {"⌘": "cmd", "cmd": "cmd", "command": "cmd", "befehl": "cmd", "meta": "cmd", "super": "cmd", "win": "cmd",
          "⌃": "ctrl", "ctrl": "ctrl", "control": "ctrl", "ctl": "ctrl", "strg": "ctrl",
          "⌥": "alt", "alt": "alt", "option": "alt", "opt": "alt", "wahl": "alt",
          "⇧": "shift", "shift": "shift", "umschalt": "shift", "fn": "fn"}
 _KEY_NAMES = {"return": "return", "enter": "return", "↩": "return", "⏎": "return", "⌅": "return", "eingabe": "return",
               "eingabetaste": "return", "code:36": "return", "code:76": "return", "kp_enter": "return",
+              "ret": "return", "kpenter": "return", "numpadenter": "return", "numpad_enter": "return",
+              "keypad_enter": "return", "keypadenter": "return", "carriage_return": "return", "cr": "return",
+              "newline": "return", "linefeed": "return", "line_feed": "return",
               "space": "space", "spacebar": "space", "leertaste": "space", "␣": "space", "code:49": "space",
               "delete": "delete", "backspace": "delete", "⌫": "delete", "code:51": "delete", "rückschritt": "delete",
               "forward_delete": "delete", "forwarddelete": "delete", "fwd_delete": "delete", "⌦": "delete",
@@ -435,6 +470,83 @@ def _multi_line(focus: dict) -> bool:
 def _one_line(focus: dict) -> bool:
     what = " ".join(str(focus.get(k) or "") for k in ("role", "kind", "subrole", "type")).lower()
     return any(w in what for w in ("search", "textfield", "text field", "combobox", "combo box", "url", "address"))
+
+
+def _what(focus: dict) -> str:
+    return " ".join(str(focus.get(k) or "") for k in ("role", "kind", "subrole", "type")).lower()
+
+
+def send_box(focus: dict | None, app: str = "", where: str = "") -> str:
+    """Why Return in this focused field may send or submit, or "". Any app, not only the known chat and mail apps:
+    ChatGPT or WhatsApp in a browser, a comment box, a compose field, a desktop chat we don't list.
+
+    - Browser chrome (the address bar), a search field and a one-line field named like a search: Return searches.
+    - A field named like a chat, a reply, a comment or a compose box: asks, one-line or not.
+    - A text area or rich-text box (contenteditable) outside a document or code editor: asks; in an editor app or
+      on a web document (Google Docs, Notion) Return makes a new line.
+    - A one-line field on a page whose title or address is a web chat or web mail: asks.
+    - A console inside an app: asks (Return runs the line)."""
+    if not isinstance(focus, dict) or not focus:
+        return ""
+    what = _what(focus)
+    if not re.search(r"text|combo|edit|field|input|compose|contenteditable", what):
+        return ""  # a button, checkbox or link: its name decides (`_focus_risk`)
+    if focus.get("chrome"):
+        return ""  # the browser's own address or search bar
+    names = " ".join(_focus_names(focus))
+    a = _app_name(app)
+    chatty = bool(_CHAT_FIELD.search(names))
+    if "search" in what or (_one_line(focus) and not chatty and re.search(
+            r"search|suche|such|find|filter|address|adresse|url|location|go to|recherche|cerca|buscar", names, re.I)):
+        return ""
+    label = (str(focus.get("label") or focus.get("name") or "") or "this box")[:40]
+    if _CONSOLE_FIELD.search(names):
+        return f"Return in {label} runs the line"
+    doc = a in EDITOR_APPS or bool(where and _DOC_PAGES.search(where))
+    if chatty:
+        return f"Return in {label} sends it"
+    area = re.search(r"text\s*area|textarea|contenteditable|compose|rich", what) or focus.get("multiline")
+    if area and not doc:
+        return f"Return in {label} may send it"
+    if where and _CHAT_PAGES.search(where) and not doc:
+        return f"Return in {label} on a chat or mail page may send it"
+    return ""
+
+
+# Files that run or install something when opened: disk images and installers, apps, shell and AppleScript files,
+# Automator workflows, Terminal settings files, Java archives, configuration profiles, system add-ons.
+_PROGRAM_FILE = re.compile(r"\.(?:dmg|pkg|mpkg|app|command|tool|sh|zsh|bash|csh|scpt|scptd|applescript|workflow|"
+                           r"action|terminal|jar|mobileconfig|prefpane|kext|osax|qlgenerator|saver|plugin|run|"
+                           r"exe|msi|bat|cmd|ps1|deb|rpm|appimage)$", re.I)
+# Addresses that run code or reach a file or a network share instead of a web page.
+_RISKY_SCHEMES = frozenset({"file", "javascript", "vbscript", "data", "smb", "afp", "nfs", "ftp", "x-apple-helpbook",
+                            "applescript", "osascript", "terminal", "ssh", "telnet", "vnc"})
+
+
+def opens_program(target: str) -> str:
+    """Why opening this address or file runs or installs something, or "": an installer or script file (also at the
+    end of a web address's path, which downloads it), a file, script or network-share address."""
+    from urllib.parse import unquote, urlsplit
+
+    t = (target or "").strip().strip("\"'")
+    if not t:
+        return ""
+    if t.startswith(("//", "\\\\")):
+        return "it opens a network share"
+    m = re.match(r"^([a-z][a-z0-9+.-]*):", t, re.I)
+    scheme = m.group(1).lower() if m else ""
+    if scheme in _RISKY_SCHEMES:
+        return f"a {scheme}: address opens a file or runs code, not a web page"
+    if scheme in ("http", "https"):
+        path = urlsplit(t).path
+    elif t.startswith(("/", "~", ".")):
+        path = t  # a file on this Mac
+    else:
+        path = urlsplit("https://" + t).path  # "example.com/x.dmg"; a bare "notion.app" is a web address
+    path = unquote(path).rstrip("/")
+    if _PROGRAM_FILE.search(path):
+        return "it downloads or opens a program, an installer or a script"
+    return ""
 
 
 def breaks_line(text: str) -> bool:
@@ -796,7 +908,8 @@ class Broker:
 
     def check(self, kind: str, label: str, *, app: str = "", detail: str = "", route: str = "",
               always_ask: bool = False, key: str = "", keys: tuple | None = None, focus: dict | None = None,
-              names: tuple | list = (), dialog: str = "", goal: str | None = None, blind: bool = False) -> bool:
+              names: tuple | list = (), dialog: str = "", goal: str | None = None, blind: bool = False,
+              where: str = "") -> bool:
         """always_ask: ask even in the "risky" policy (e.g. relaunching an app); "Always allow" still counts.
         key: what "Always allow" / "Not now" remember when `label` is translated. Callers pass the German label,
         so the memory is the same in both languages and approvals saved before still apply.
@@ -806,7 +919,7 @@ class Broker:
         Space. names: the target's other names (title, help, placeholder, identifier). dialog: the text of the
         dialog the target sits in. goal: the task in the person's words (default: the running task's goal).
         blind: the target was found by pixels (a screenshot or the pointer), so its name is unknown: a risky goal
-        makes the click risky.
+        makes the click risky. where: the window's title or address (a web chat or a web document, for Return).
         What makes a step risky: `Broker.risk`."""
         req = Request(kind=kind, label=label, app=app, detail=detail, route=route, key=key)
         from spacedive import safety
@@ -823,7 +936,7 @@ class Broker:
         closes = "" if kind in FREE_KINDS else closing(kind, label, detail, str(name or ""), combo)
         why = "" if kind in FREE_KINDS else self.risk(kind, label, detail=detail, key=key, app=app, keys=keys,
                                                      focus=focus, names=names, dialog=dialog, goal=goal,
-                                                     blind=blind)
+                                                     blind=blind, where=where)
         must = closes or why or ("the organisation asks every time" if org_asks else "")
         draft = kind not in FREE_KINDS and not danger and safety_draft_only(goal) and sends(kind, label, keys, names)
         if draft:
@@ -880,7 +993,7 @@ class Broker:
 
     def risk(self, kind: str, label: str, *, detail: str = "", key: str = "", app: str = "", keys: tuple | None = None,
              focus: dict | None = None, names: tuple | list = (), dialog: str = "", goal: str | None = None,
-             blind: bool = False) -> str:
+             blind: bool = False, where: str = "") -> str:
         """Why this step is risky (under the "risky" policy it asks), or "".
 
         - a risk word (send, delete, pay, sign in …, spacedive/broker/words.py) in the label, the typed text, the target's
@@ -889,6 +1002,10 @@ class Broker:
         - keys: ⌘Return and ⇧⌘D send, ⌘⌫ deletes; Return and Space press what has focus (`_focus_risk`);
           Backspace, arrows, Tab and Escape are never risky because of their help text."""
         kind = (kind or "").lower()
+        if kind in ("open", "open_url", "open_file"):
+            why = opens_program(detail or label)
+            if why:
+                return why
         changes = setting_change(kind, label, app, names, dialog)
         if changes:
             return changes
@@ -902,7 +1019,7 @@ class Broker:
         if kind == "key":
             got = pressed(label, keys)
             if got is not None:
-                return self._key_risk(got, label, app, focus, goal)
+                return self._key_risk(got, label, app, focus, goal, where)
         if kind in ("type", "fill") and _app_name(app) in TERMINALS:
             # A command: with Return it runs. Only commands that read run without a question.
             return "" if read_only_command(detail) else "a command typed into the terminal"
@@ -920,7 +1037,8 @@ class Broker:
                 return f"the target was found by pixels and the task says {risk_word(g)}"
         return ""
 
-    def _key_risk(self, got: tuple[set[str], str], label: str, app: str, focus: dict | None, goal: str | None) -> str:
+    def _key_risk(self, got: tuple[set[str], str], label: str, app: str, focus: dict | None, goal: str | None,
+                  where: str = "") -> str:
         mods, k = got
         held = mods & _HOLD
         if ("cmd" in mods and k == "return") or ({"cmd", "shift"} <= mods and k == "d"):
@@ -933,17 +1051,18 @@ class Broker:
             seen = self._command_ok.get(_app_name(app), 0.0)
             return "" if time.monotonic() - seen < COMMAND_FRESH_S else "Return runs the command in the terminal"
         if k in ("return", "space") and not held:
-            return self._focus_risk(k, own, app, focus, goal)
+            return self._focus_risk(k, own, app, focus, goal, where)
         if k in QUIET_KEYS and not held:
             w = risk_word(_without_key(own, k))  # "Press Delete to delete the message" still asks
             return f"it says {w}" if w else ""
         w = risk_word(label)
         return f"it says {w}" if w else ""
 
-    def _focus_risk(self, k: str, own: str, app: str, focus: dict | None, goal: str | None) -> str:
+    def _focus_risk(self, k: str, own: str, app: str, focus: dict | None, goal: str | None, where: str = "") -> str:
         """Return and Space press whatever has focus. Known focus: a risky name asks, and so does Return in a
-        message box of a chat or mail app; a search or one-line field runs. Unknown focus: asks only when the
-        step's own words or the task are risky, or for Return in a chat or mail app."""
+        message box of a chat or mail app, or in any send-like box elsewhere (`send_box`: a web chat, a compose or
+        comment field, a text area outside a document app); a search or one-line field runs. Unknown focus: asks
+        only when the step's own words or the task are risky, or for Return in a chat or mail app or on a web chat."""
         a = _app_name(app)
         w = risk_word(_without_key(own, k))
         if isinstance(focus, dict) and focus:
@@ -952,6 +1071,10 @@ class Broker:
                     return f"the focused element says {risk_word(n)}"
             if k == "return" and a in CHAT_MAIL and _multi_line(focus) and not _one_line(focus):
                 return f"Return in a message box in {app} sends it"
+            if k == "return":
+                box = send_box(focus, app, where)
+                if box:
+                    return box
             return f"it says {w}" if w else ""
         if w:
             return f"it says {w}"
@@ -960,6 +1083,8 @@ class Broker:
             return f"what has focus is unknown and the task says {risk_word(g)}"
         if k == "return" and a in CHAT_MAIL:
             return f"Return in {app} may send"
+        if k == "return" and where and _CHAT_PAGES.search(where) and not _DOC_PAGES.search(where):
+            return "Return on a chat or mail page may send"
         return ""
 
     def _orders_ok(self, req: Request) -> bool:

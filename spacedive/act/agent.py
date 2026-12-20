@@ -18,6 +18,8 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
+import httpx
+
 from spacedive import broker, lang
 from spacedive.act import once, reach
 from spacedive.brain.costs import run_costs, usd
@@ -58,6 +60,36 @@ def unreadable_reply(e: BaseException) -> bool:
         return False  # "local mode cannot answer this" stays a stop
     return isinstance(e, json.JSONDecodeError) or (isinstance(e, (ValueError, RuntimeError))
                                                     and bool(_UNREADABLE.search(str(e))))
+
+
+# "click Downloads", "please press the Share button", "klick auf Senden": one whole request naming one control.
+_CLICK_ASK = re.compile(
+    r"^\s*(?:(?:please|bitte)\s+)?(?:(?:can|could|would|will)\s+you\s+)?(?:click|press|tap|hit|select|klick|klicke|"
+    r"drück|drücke|tippe)\s+(?:on\s+|auf\s+)?(?:the\s+|den\s+|die\s+|das\s+)?(?P<name>.+?)"
+    r"(?:\s+(?:button|tab|link|checkbox|menu|item|knopf|taste|schaltfläche|reiter))?(?:\s+(?:please|bitte))?\s*[.!?]?\s*$",
+    re.I)
+_CLICK_NOT = re.compile(r"\b(?:and|or|then|not|never|unless|if|except|instead|but|without|before|after|when|while|"
+                        r"first|second|third|last|next|every|all|und|oder|dann|nicht|zweite|letzte)\b", re.I)
+
+
+def exact_label(goal: str, actions: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The one clickable control whose name is exactly the control the goal names, or None (no such request, no such
+    control, or two or more of them: the model decides which)."""
+    m = _CLICK_ASK.match(goal or "")
+    if not m or len(goal) > 120 or "\n" in goal:
+        return None
+    name = " ".join(m.group("name").split()).strip("\"'“”„«»")
+    if not name or len(name.split()) > 6 or _CLICK_NOT.search(name):
+        return None
+
+    def norm(s: str) -> str:
+        return " ".join(str(s or "").split()).casefold()
+
+    want = norm(name)
+    hits = [a for a in actions if a.get("kind") == "click" and a.get("node") is not None
+            and not a.get("disabled") and a.get("enabled", True) is not False and norm(a.get("label")) == want]
+    nodes = {a.get("node") for a in hits}
+    return hits[0] if len(hits) == 1 and len(nodes) == 1 else None
 
 
 def seesaw(history: list[dict[str, Any]]) -> bool:
@@ -250,6 +282,7 @@ class Agent:
         self.drag_tried = False
         self.keys_tried = False  # a shortcut the user named ("with command K") is pressed first, once
         self.select_tried = False
+        self.click_tried = False  # "click Downloads" with one control of that name: clicked without a model call, once
         self.stale_streak = 0
         self.blocked_grace = 0
         self.last_decision: dict[str, Any] | None = None   # reused, free of charge, while the screen is unchanged
@@ -327,7 +360,8 @@ class Agent:
                 raise ValueError("This run has stopped. Start a fresh one.")
             if len(state["decisions"]) >= MAX_STEPS * 2:
                 raise ValueError("Reached the model-call budget")
-            direct = self._direct_select(state["screen"]) or self._direct_drag(state["screen"]) or self._direct_keys(state["screen"])
+            direct = (self._direct_select(state["screen"]) or self._direct_drag(state["screen"])
+                      or self._direct_keys(state["screen"]) or self._direct_click(state["screen"]))
             if direct is not None:
                 # "drag X to Y" / "move the crit to tomorrow": both ends found in the AX tree, no model call.
                 state["decision"] = direct
@@ -573,12 +607,15 @@ class Agent:
         row = next((r for r in rows if r.get("id") == action.get("id")), action)
         focus = next((r for r in rows if r.get("focused")), None) if action.get("kind") == "key" else None
         names = tuple(n for n in (row.get("names") or ()) if n)  # the control's other names (description, id)
+        if keys is None and action.get("kind") in ("click", "double_click") and str(row.get("subrole") or "") == "CloseButton":
+            keys = ("close_tab_or_window", None)  # the window's red button closes it like ⌘W: ask every time
         # Found only by pixels (no Accessibility node): a risky task asks before the click.
         blind = action.get("source") == "vision" or (action.get("kind") in ("click", "double_click", "right_click", "drag")
                                                      and "node" in action and action.get("node") is None)
         if broker.get().check(action["kind"], label, app=str(screen.get("app") or ""), detail=" ".join(x for x in (text, bulk) if x),
                               always_ask=bool(bulk), keys=keys, focus=focus, names=names,
-                              dialog=str(screen.get("dialog") or ""), goal=str(state.get("goal") or ""), blind=blind):
+                              dialog=str(screen.get("dialog") or ""), goal=str(state.get("goal") or ""), blind=blind,
+                              where=" ".join(str(screen.get(k) or "") for k in ("title", "url")) if keys else ""):
             return True
         state["status"] = "blocked"
         state["last_error"] = f"Not approved: {action.get('label') or selected}"
@@ -653,15 +690,20 @@ class Agent:
 
     def _choose(self, screen: dict[str, Any], extra: dict[str, Any]) -> dict[str, Any]:
         """The model's choice for this screen. Called before anything runs on it, so an answer that could not be read
-        is asked again (at most CHOICE_RETRIES times, with a note), then the task stops with a plain reason."""
+        is asked again (at most CHOICE_RETRIES times, with a note), then the task stops with a plain reason. A passing
+        server failure (429/5xx, a timeout, a dropped connection) is asked again too (`_blip_again`, bounded)."""
         from spacedive import local
 
-        for attempt in range(CHOICE_RETRIES + 1):
+        attempt = 0
+        self._blips = {"blip": 0, "timeout": 0}
+        while True:
             try:
                 with slow_notice():
                     out = choose(self._decision_view(screen), self.state["goal"], self.state["history"],
                                  text_model=self.text_model, **extra)
-            except (ValueError, RuntimeError) as e:
+            except (ValueError, RuntimeError, httpx.HTTPError) as e:
+                if not unreadable_reply(e) and self._blip_again(e):
+                    continue  # a busy or broken server for a moment: the same question once more (nothing ran yet)
                 if not unreadable_reply(e) or self._stopped():
                     raise
                 if attempt == CHOICE_RETRIES:
@@ -673,10 +715,30 @@ class Agent:
                     self.feedback = [*getattr(self, "feedback", []), CHOICE_RETRY_NOTE][-FEEDBACK_KEEP:]
                 if self.cancel.wait(CHOICE_RETRY_WAIT_S[min(attempt, len(CHOICE_RETRY_WAIT_S) - 1)]) or self._stopped():
                     raise
+                attempt += 1
                 continue
             self.feedback = [n for n in getattr(self, "feedback", []) if n != CHOICE_RETRY_NOTE]
             return out
-        raise TaskStopped(UNREADABLE_REASON)  # not reached
+
+    def _blip_again(self, e: BaseException) -> bool:
+        """After a passing model failure (HTTP 429/5xx, a timeout, a dropped connection: spacedive/brain/blip.py), wait
+        and ask again: at most blip.RETRIES times per decision, a timeout only blip.TIMEOUT_RETRIES times. Called
+        before anything runs on this screen, so no step is ever done twice. False: give up and raise."""
+        from spacedive.brain import blip
+
+        how = blip.kind(e)
+        if not how or self._stopped():
+            return False
+        tries = getattr(self, "_blips", None)
+        if tries is None:
+            tries = self._blips = {"blip": 0, "timeout": 0}
+        n = tries["blip"] + tries["timeout"]
+        if n >= blip.RETRIES or (how == "timeout" and tries["timeout"] >= blip.TIMEOUT_RETRIES):
+            return False
+        tries[how] += 1
+        wait = blip.WAIT_S[min(n, len(blip.WAIT_S) - 1)]
+        print(f"  ↻ the model service failed for a moment ({str(e)[:80]}): asking again in {wait:g} s", flush=True)
+        return not (self.cancel.wait(wait) or self._stopped())
 
     def _hold_pictures(self) -> None:
         """Before a picture of the screen is taken for the model: while a password field cannot be hidden, wait (at
@@ -1301,6 +1363,20 @@ class Agent:
         self._executed(action, op, decision, screen, None, None, operation=op)
         self._update_status()
         return self.snapshot()
+
+    def _direct_click(self, screen: dict[str, Any]) -> dict[str, Any] | None:
+        """Once per goal, as the first step: "click Downloads" / "tap the Share button" when exactly one control on
+        the screen carries that name → that control, no model call. Anything else (two controls of that name, a
+        partial name, a longer request) goes to the model. The click still passes the safety check."""
+        if getattr(self, "click_tried", True) or self.state["history"]:
+            return None
+        self.click_tried = True
+        row = exact_label(self.state.get("base_goal") or self.state["goal"], screen.get("actions") or [])
+        if row is None:
+            return None
+        return {"choice": row["id"], "operation": "CLICK", "target": row["id"], "confidence": 1.0,
+                "probabilities": {row["id"]: 1.0}, "operation_probabilities": {"CLICK": 1.0}, "latency_ms": 0,
+                "usage": {}, "selected_text": None, "batch": [], "drag": None, "model": "code:label"}
 
     def _direct_select(self, screen: dict[str, Any]) -> dict[str, Any] | None:
         """Once per goal: "select the word elephant", when that text is on the screen → a selection by the pointer, no model."""

@@ -28,8 +28,11 @@ def mode() -> str:
 
 
 def speed() -> str:
-    v = (os.environ.get("SPACEDIVE_MOUSE_SPEED") or "balanced").strip().lower()
-    return v if v in SPEEDS else "balanced"
+    from spacedive import settings
+
+    default = settings.FIELDS["mouse_speed"].default  # the same pace Settings and the overlay arrow show
+    v = (os.environ.get("SPACEDIVE_MOUSE_SPEED") or default).strip().lower()
+    return v if v in SPEEDS else default
 
 
 def duration_s(start: tuple[float, float], end: tuple[float, float], pace: str | None = None) -> float:

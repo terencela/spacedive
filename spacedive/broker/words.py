@@ -35,6 +35,8 @@ _EN = (
     r"delete|deletes|deleting|deletion|deletions|remove|removes|removing|removal|erase|erases|erasing|erasure|"
     r"wipe|wipes|wiping|trash|trashes|trashing|discard|discards|discarding|uninstall|uninstalls|uninstalling|"
     r"delete\s+forever|permanently\s+delete|"
+    # installing and powering off (an installer or a restart changes the whole Mac)
+    r"install|installs|installing|shut\s+down|shutdown|restart|restarts|restarting|reboot|"
     # paying and buying
     r"pay|pays|paying|payment|payments|purchase|purchases|purchasing|buy|buys|buying|checkout|check\s+out|"
     r"transfer|transfers|transferring|wires?|wire\s+transfer|order\s+now|"
@@ -52,7 +54,7 @@ _EN = (
 _DE = (
     r"senden|sende|sendet|absenden|abschicken|schicken|schicke|verschicken|versenden|versende|weiterleiten|"
     r"antworten|allen\s+antworten|einreichen|veröffentlichen|veröffentliche|posten|"
-    r"löschen|lösche|löscht|löschung|endgültig\s+löschen|entfernen|entferne|verwerfen|papierkorb|deinstallieren|"
+    r"löschen|lösche|löscht|löschung|endgültig\s+löschen|entfernen|entferne|verwerfen|papierkorb|deinstallieren|installieren|herunterfahren|neu\s+starten|neustarten|"
     r"bezahlen|bezahle|bezahlung|zahlung|zahlungen|jetzt\s+zahlen|kaufen|kaufe|kauft|kauf|bestellen|"
     r"zahlungspflichtig\s+bestellen|überweisen|überweise|überweisung|zur\s+kasse|"
     r"passwort|passwörter|kennwort|kennwörter|anmelden|anmeldung|einloggen|"

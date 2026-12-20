@@ -367,6 +367,12 @@ class ToolBox:
         if SECRET_FIELD.search(field):
             label += " (secret field)"
             ask = True
+        if submit and "(send)" not in label and " and send" not in label:
+            # Return after the text presses what has focus: a web chat, a compose box or a form sends or submits.
+            how, must = key_gate("enter", app, self._focused())
+            if must:
+                label += f" · {how.removeprefix('Press enter').strip() or '(presses Return)'}"
+                ask = True
         if not self._ok("type", label, detail=text, always_ask=ask):
             return {"ok": False, "declined": True, "message": "the user said no"}
         if a.get("element"):

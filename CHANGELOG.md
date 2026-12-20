@@ -1,5 +1,20 @@
 # Changes
 
+## Unreleased
+
+### Safer
+- Return in a chat, compose or comment box asks first in any app and on any site: ChatGPT, Claude or WhatsApp in a browser, a reply box on a web page, a desktop chat app. A search field, the address bar and a document's text still take Return without a question.
+- In Live mode, typing with Return at the end asks first in a web chat or form.
+- Opening a web address or file that downloads or runs an installer or a script (.dmg, .pkg, .command, a workflow …), or a file: or javascript: address, asks first.
+- Live mode: after you say no to a step, or stop it, the steps planned behind it don't run.
+
+### Steadier
+- One server hiccup (busy, 500, 502, 503 or a timeout) no longer ends the task: Spacedive asks the model again, at most twice, before the next step runs. A step is never done twice.
+- "Open Calculator and add 2 and 2" keeps every word: a request is split only where a new command starts.
+
+### Faster
+- "Click Downloads" with one control of that name on the screen is clicked at once, without waiting for the model.
+
 ## 0.5.1 (2026-12-16)
 
 ### Faster

@@ -184,6 +184,9 @@ _LEAD_INS = ("can you", "could you", "would you", "will you", "i want", "i want 
              "i'd like", "i'd like to", "i would like to", "let's", "lets", "go ahead and", "and then", "please",
              "kannst du", "könntest du", "koenntest du", "ich möchte", "ich moechte", "ich will", "ich brauche",
              "mach mal", "peux tu", "est ce que tu peux", "je veux", "puedes", "quiero", "puoi", "voglio")
+# Said at the end, these close a request: "close this tab please", "schliess den Tab bitte", "scroll down now".
+_CLOSERS = {"please", "bitte", "thanks", "danke", "now", "jetzt", "merci", "grazie", "gracias", "plz", "pls"}
+_ASKS = {"you", "du", "can", "could", "would", "will", "kannst", "könntest", "koenntest", "mal"}
 CARRY_S = 8.0  # an unfinished request waits this long for the rest
 
 
@@ -201,6 +204,8 @@ def judge(text: str) -> str:
     joined = " ".join(words)
     if joined in _FILLERS or all(w in _FILLERS for w in words):
         return "filler"
+    while len(words) > 1 and words[-1] in _CLOSERS and words[-2] not in _ASKS:
+        words = words[:-1]  # "close this tab please": a polite ending closes the request ("can you please" does not)
     if (words[-1] in _DANGLING and not _ends_phrasal(words)) or words[-1] in _DANGLING_MORE:
         return "incomplete"
     if joined in _LEAD_INS or any(joined.endswith(" " + x) for x in _LEAD_INS if len(x.split()) > 1):

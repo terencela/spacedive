@@ -248,3 +248,13 @@ def test_an_added_instruction_turns_nothing_down():
     assert amend.offer("also print it", a)
     amend.apply(a)
     assert not a.state.get("rejected")
+
+
+def test_a_polite_ending_closes_the_request():
+    from spacedive.voice import partials
+
+    for said in ("close this tab please", "schliess den Tab bitte", "scroll down now", "click Save please thanks"):
+        assert partials.judge(said) == "complete", said
+    for said in ("can you please", "kannst du bitte", "open the please"):
+        assert partials.judge(said) == "incomplete", said
+    assert partials.judge("please") == "filler" or partials.judge("please") == "incomplete"

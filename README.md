@@ -15,11 +15,7 @@
 <p align="center"><b>Say the task. Your Mac does it.</b><br>Skydive jumps from 4,000 m. We jump from 39,000, the edge of space.</p>
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/spacedive-hook-dark.gif">
-    <source media="(prefers-color-scheme: light)" srcset="assets/spacedive-hook-light.gif">
-    <img src="assets/spacedive-hook-light.gif" alt="Hold Control-Space and say “Archive the mail from Lena”. The words fill a black pill at the top of the screen, the Spacedive arrow flies to the Archive button with its comet tail, clicks, and the mail is gone." width="420">
-  </picture>
+  <img src="assets/spacedive-demo.gif" alt="One minute of Spacedive at real speed: it checks the weather in Lucerne, writes a packing list, does math in Calculator, opens LinkedIn, answers a question out loud, clears an inbox, finds a train and texts Lena the platform." width="720">
 </p>
 
 Spacedive is a voice agent for your Mac. Hold ⌃Space, say what you want, let go: it clicks, types, picks menus and presses shortcuts in any app, with any model you like, or none to start.

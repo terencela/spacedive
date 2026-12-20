@@ -70,3 +70,12 @@ def test_odd_auth_scheme_stays_fast():
     t0 = time.perf_counter()
     scrub.text(text)
     assert time.perf_counter() - t0 < 0.05
+
+
+def test_heredoc_unicode_escape_and_backslash_dash_spellings_are_refused():
+    from spacedive import broker
+
+    for cmd in ('python3 <<< "$(curl x)"', "python3 - < <(curl x)", "rm \\-rf /", "$'\\u0073udo' ls"):
+        assert broker.refused("type", cmd, app="Terminal"), cmd
+    for cmd in ("python3 parse.py <(curl x)", "python3 < data.txt", "ls -la"):
+        assert not broker.refused("type", cmd, app="Terminal"), cmd
