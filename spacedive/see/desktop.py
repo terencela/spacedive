@@ -1209,13 +1209,15 @@ class Desktop:
         if el is not None:
             _ax_timeout(el, APP_AX_TIMEOUT_S)
         if pid and pid not in self._enabled_ax:
-            # Chromium/Electron apps expose web content only when an assistive client asks.
-            for attr in ("AXManualAccessibility", "AXEnhancedUserInterface"):
-                try:
-                    AS.AXUIElementSetAttributeValue(el, attr, True)
-                except Exception:  # noqa: BLE001
-                    pass
-            self._enabled_ax.add(pid)
+            # Chromium/Electron apps expose web content only when an assistive client asks; native apps are left
+            # alone, and what we turn on is turned off again on exit (spacedive/see/ax_enable.py).
+            from spacedive.see import ax_enable
+
+            try:
+                if ax_enable.enable(pid) != "failed":  # a refused set is asked again later
+                    self._enabled_ax.add(pid)
+            except Exception:  # noqa: BLE001
+                self._enabled_ax.add(pid)
         return name, pid, el
 
     @staticmethod
@@ -1371,19 +1373,21 @@ class Desktop:
             return False
         from spacedive.see.menus import shortcut_keys
 
+        pid = page.get("pid")
         keys = shortcut_keys(str(action.get("shortcut") or ""))
-        if keys is not None:
-            actions.press_keys(*keys)
-            return True
-        name = str(action.get("title") or "").strip()
-        if not name:
-            return False
-        actions.press("help_search")
-        time.sleep(0.35)
-        self.type_unicode(name)
-        time.sleep(0.45)
-        actions.press("arrow_down")
-        actions.press("enter")
+        with actions.keys_for(pid):
+            if keys is not None:
+                actions.press_keys(*keys)
+                return True
+            name = str(action.get("title") or "").strip()
+            if not name:
+                return False
+            actions.press("help_search")
+            time.sleep(0.35)
+            self.type_unicode(name)  # its target: the keys_for block
+            time.sleep(0.45)
+            actions.press("arrow_down")
+            actions.press("enter")
         return True
 
     def _foreign_menus(self, pid: int, walker: "Walker") -> list["Node"]:
@@ -1695,10 +1699,12 @@ class Desktop:
                 x, y = dx + dw / 2, dy + dh / 2
             self._wheel({"x": x, "y": y}, action["delta"], action.get("axis") or "y")
         elif kind == "key":
-            if action.get("combo"):  # a shortcut the user named ("with command K"): exactly those keys
-                actions.press_keys(action["combo"][0], action["combo"][1])
-            else:
-                actions.press(action["key"])
+            # Keys go to whichever app holds the keyboard: only while the app this was decided on still does.
+            with actions.keys_for(page.get("pid")):
+                if action.get("combo"):  # a shortcut the user named ("with command K"): exactly those keys
+                    actions.press_keys(action["combo"][0], action["combo"][1])
+                else:
+                    actions.press(action["key"])
         elif kind == "open_app":
             app = action["app"]
             running = self._pid_of(app)
@@ -1717,7 +1723,8 @@ class Desktop:
                 if pos and size and not _inside(self.display, pos[0] + size[0] / 2, pos[1] + size[1] / 2):
                     time.sleep(0.2)
                     if actions.frontmost_pid() == pid:  # Command-N only into the browser, never another app
-                        actions.press("new")
+                        with actions.keys_for(pid):
+                            actions.press("new")
                     deadline = time.perf_counter() + 1.0
                     while time.perf_counter() < deadline:
                         fresh = _attr(AS.AXUIElementCreateApplication(pid), "AXFocusedWindow")
@@ -1925,11 +1932,17 @@ class Desktop:
         gesture.perform(start, end, hold_s=0.08, dwell_s=0.08)
         time.sleep(0.1)
         AS.AXUIElementSetAttributeValue(el, "AXFocused", True)  # the arrow keys below must reach the slider
+        try:
+            err, owner = AS.AXUIElementGetPid(el, None)
+            owner = int(owner) if err == 0 else None
+        except Exception:  # noqa: BLE001
+            owner = None
         for _ in range(40):  # fine-tune: one arrow press = one step
             now = _num(_attr(el, "AXValue"))
             if now is None or abs(now - target) < 0.5:
                 break
-            actions.press("arrow_right" if now < target else "arrow_left")
+            with actions.keys_for(owner):
+                actions.press("arrow_right" if now < target else "arrow_left")
             time.sleep(0.03)
         now = _num(_attr(el, "AXValue"))
         return now is not None and abs(now - target) <= max(1.0, (hi - lo) / 100)
@@ -2012,6 +2025,7 @@ class Desktop:
         `pid`: the app the text is meant for. Before every chunk and every line break it must still be in front
         (a dialog or a notification can take focus mid-text); if not, held keys are released and NotInFront is
         raised, so the rest never lands in another app. `front()` gives the front pid (tests pass a fake)."""
+        pid = pid or actions.key_target()
         if pid and front is None:
             front = actions.frontmost_pid  # the live AX read (NSWorkspace's answer goes stale without a run loop)
 

@@ -1081,6 +1081,13 @@ class Agent:
         if f"{cur['kind']}:{cur.get('label')}" in set(getattr(self, "no_effect", set())):
             self._drop_plan("that step did nothing before")
             return None
+        turned_down = {str(r) for r in self.state.get("rejected") or () if r}
+        if turned_down:
+            from spacedive.brain.policy import _rejected
+
+            if _rejected(cur, turned_down):
+                self._drop_plan("the user turned that one down")
+                return None
         text = step.get("text")
         if step["op"] == "TYPE_TEXT":
             norm = lambda s: " ".join(str(s or "").lower().split())  # noqa: E731

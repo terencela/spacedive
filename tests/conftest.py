@@ -9,6 +9,7 @@ _os0.environ.setdefault("SPACEDIVE_SETTINGS_FILE", "/nonexistent/spacedive-tests
 _os0.environ["SPACEDIVE_ZERO_KEY"] = "off"  # no Codex CLI run, no Gemini call by surprise; zero-key tests turn it on
 _os0.environ["SPACEDIVE_CODEX_BIN"] = "/nonexistent/spacedive-tests/codex"  # never the real Codex CLI
 _os0.environ.setdefault("SPACEDIVE_PLAN", "off")  # no surprise planner calls; plan tests turn it on
+_os0.environ["SPACEDIVE_AX_ENABLE"] = "off"  # no Accessibility flags set on the user's running browsers
 _os0.environ["SPACEDIVE_FRESH_PROBE"] = "off"  # setup never starts the real app to read permissions (tests pass fakes)
 
 import tempfile as _tempfile0

@@ -2,11 +2,14 @@
 from __future__ import annotations
 from spacedive.act.synth import post as synth_post  # tagged, held keys/buttons tracked (spacedive/act/synth.py)
 
+import contextlib
+import contextvars
 import os
 import shlex
 import subprocess
 import time
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote_plus
 
 # ---------------------------------------------------------------- apps
@@ -427,7 +430,45 @@ def _osascript(script: str, target_pid: int | None = None) -> str:
     return out.stdout.strip()
 
 
-def type_text(text: str) -> None:
+# ---------------------------------------------------------------- keys go only to the app they are meant for
+
+_KEY_TARGET: "contextvars.ContextVar[int | None]" = contextvars.ContextVar("spacedive_key_target", default=None)
+
+
+@contextlib.contextmanager
+def keys_for(pid: int | None):
+    """Every key sent inside this block (press, press_keys, type_text) is meant for app `pid`: it goes out only
+    while that app holds the keyboard (macOS hands keys to the focused app, whatever was decided)."""
+    token = _KEY_TARGET.set(int(pid) if pid else None)
+    try:
+        yield
+    finally:
+        _KEY_TARGET.reset(token)
+
+
+def key_target() -> int | None:
+    return _KEY_TARGET.get()
+
+
+def keys_reach(pid: int | None, front: Any = None, what: str = "Keys") -> None:
+    """Raise NotInFront (held keys released first) unless app `pid` holds the keyboard, after the same short grace
+    typing gets. No pid, our own process, or a front app that cannot be read: nothing to check."""
+    if not pid or pid == os.getpid():
+        return
+    from spacedive.act import typing as typing_mod
+
+    read = front or frontmost_pid
+    first = read()
+    if not first or first == pid or typing_mod.front_within(pid, front=read):
+        return
+    from spacedive.act import synth
+
+    synth.release_held()
+    raise typing_mod.not_in_front(pid, what=what)
+
+
+def type_text(text: str, pid: int | None = None, front: Any = None) -> None:
+    keys_reach(pid or key_target(), front, what="Typing")
     # System Events keystroke handles Unicode; escape for AppleScript string literal.
     esc = text.replace("\\", "\\\\").replace('"', '\\"')
     _osascript(f'tell application "System Events" to keystroke "{esc}"')
@@ -490,21 +531,25 @@ SHORTCUTS: dict[str, tuple[str, list[str]]] = {
 }
 
 
-def press(shortcut: str, times: int = 1) -> None:
+def press(shortcut: str, times: int = 1, pid: int | None = None, front: Any = None) -> None:
     if shortcut.startswith("chord:"):  # a key combination named in the request (spacedive/act/pointer.chords)
         from spacedive.act.pointer import chord_spec
 
         key, mods = chord_spec(shortcut)
     else:
         key, mods = SHORTCUTS[shortcut]
-    press_keys(key, mods, times)
+    press_keys(key, mods, times, pid=pid, front=front)
 
 
 PRESS_BATCH = 5  # repeats per System Events call
 
 
-def press_keys(key: str, mods: list[str] | tuple[str, ...], times: int = 1) -> None:
-    """One key (a character or "code:NN") with modifiers, e.g. a menu item's own shortcut or one the user named."""
+def press_keys(key: str, mods: list[str] | tuple[str, ...], times: int = 1, pid: int | None = None,
+               front: Any = None) -> None:
+    """One key (a character or "code:NN") with modifiers, e.g. a menu item's own shortcut or one the user named.
+    `pid` (or the `keys_for` block around the call): the app the keys are meant for; before each batch it must hold
+    the keyboard, else NotInFront and nothing more goes out."""
+    target = pid or key_target()
     using = ""
     if mods:
         using = " using {" + ", ".join(f"{m} down" for m in mods) + "}"
@@ -521,6 +566,7 @@ def press_keys(key: str, mods: list[str] | tuple[str, ...], times: int = 1) -> N
         n = min(PRESS_BATCH, left)
         if synth.stop_requested():
             raise synth.Stopped("stopped before these keys went out")
+        keys_reach(target, front)
         if key == "code:53" and not mods:  # Escape sent by System Events: not the user's Esc-Esc quit (spacedive/control)
             from spacedive import control
 

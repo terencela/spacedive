@@ -167,8 +167,11 @@ def read_only_apps() -> list[str]:
 
 # Apps that hold passwords or the login itself: always read-only, whatever the saved list says. Spacedive may look
 # at them and say what it sees, but never clicks or types there (the person does that part).
+# The system's own prompts are in the list too: a permission request ("… would like to access …"), the accessibility
+# warning, and "downloaded from the internet, open it?". Only the person answers those.
 ALWAYS_READ_ONLY = ("Keychain Access", "Passwords", "1Password", "Bitwarden", "KeePassXC", "Dashlane",
-                    "LastPass", "Enpass", "SecurityAgent", "loginwindow", "coreautha")
+                    "LastPass", "Enpass", "SecurityAgent", "loginwindow", "coreautha",
+                    "UserNotificationCenter", "universalAccessAuthWarn", "CoreServicesUIAgent")
 
 
 def always_read_only(app: str) -> str:
@@ -191,7 +194,14 @@ def is_read_only(app: str) -> str:
     return always_read_only(app) or next((a for a in read_only_apps() if _app_key(a) == key), "")
 
 
+SYSTEM_PROMPTS = ("SecurityAgent", "coreautha", "UserNotificationCenter", "universalAccessAuthWarn", "CoreServicesUIAgent")
+
+
 def read_only_line(app: str) -> str:
+    if app in SYSTEM_PROMPTS:
+        from spacedive import lang
+
+        return lang.t("Diese Systemabfrage beantwortest nur du.", "Only you can answer this system prompt.")
     return f"{app} is read-only for Spacedive."
 
 

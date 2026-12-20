@@ -1,7 +1,8 @@
 """Password fields are blacked out in every picture before it is encoded and sent.
 
 `secure_rects(pid)` lists the password fields of the app `pid` in screen points: the focused element when it is a
-password field, plus a short cached scan of the app's focused window. It returns None when a field cannot be
+password field (in a browser, the page's own focused element: see `focused_field`), plus a short cached scan of
+the app's focused window. It returns None when a field cannot be
 hidden: Accessibility is off, or the focused element is a password field whose frame cannot be read. Then no
 picture may leave: `guard` raises `Held`, the live stream skips the frame, the desktop agent waits (at most
 `HOLD_MAX_S`) and then stops with `HELD_REASON`.
@@ -92,6 +93,123 @@ def _is_secure(role: Any, subrole: Any) -> bool:
 
 
 FRAME = ["AXRole", "AXSubrole", "AXPosition", "AXSize"]
+WEB_AREA = "AXWebArea"
+# What browsers may say about an <input type=password> besides the subrole. Read in the same call; absent is fine.
+DOM_TYPE_ATTRS = ("AXDOMInputType", "AXInputType")
+SECURE_DESCRIPTIONS = ("secure text field", "password field", "sicheres textfeld", "passwortfeld")
+WEB_DEPTH = 4      # nested frames (iframes) asked in turn
+PARENT_STEPS = 3   # the focus may sit in a part of the field (its text run)
+AX_NO_VALUE = (-25212, -25205)  # kAXErrorNoValue, kAXErrorAttributeUnsupported: simply not there
+
+
+class ReadFailed(Exception):
+    """An Accessibility read failed (a timeout or an error, not merely "no value")."""
+
+
+class LiveAX:
+    """The few Accessibility reads the focus check needs, on real AXUIElements. Each read has the short timeout."""
+
+    def get(self, el: Any, name: str) -> Any:
+        import ApplicationServices as AS  # type: ignore
+
+        AS.AXUIElementSetMessagingTimeout(el, AX_TIMEOUT_S)
+        err, v = AS.AXUIElementCopyAttributeValue(el, name, None)
+        if err == 0:
+            return v
+        if err in AX_NO_VALUE:
+            return None
+        raise ReadFailed(name)
+
+    def kind(self, el: Any) -> dict[str, Any]:
+        vals = [v if isinstance(v, str) else None  # a missing attribute comes back as an error value
+                for v in _attrs(el, ["AXRole", "AXSubrole", "AXRoleDescription", *DOM_TYPE_ATTRS])]
+        role, sub, desc, *dom = vals
+        return {"role": role, "subrole": sub, "description": desc, "dom_type": next((d for d in dom if d), None)}
+
+    def frame(self, el: Any) -> Rect | None:
+        _r, _s, pos, size = _attrs(el, FRAME)
+        return rect_of(_value(pos, "point"), _value(size, "size"))
+
+    def child_count(self, el: Any) -> int:
+        import ApplicationServices as AS  # type: ignore
+
+        err, n = AS.AXUIElementGetAttributeValueCount(el, "AXChildren", None)
+        if err == 0:
+            return int(n or 0)
+        if err in AX_NO_VALUE:
+            return 0
+        raise ReadFailed("AXChildren")
+
+    def same(self, a: Any, b: Any) -> bool:
+        return a == b
+
+
+def is_password(k: dict[str, Any]) -> bool:
+    """A password field by its role or subrole, the page's input type, or how the browser describes it."""
+    if _is_secure(k.get("role"), k.get("subrole")):
+        return True
+    if str(k.get("dom_type") or "").strip().lower() == "password":
+        return True
+    return str(k.get("description") or "").strip().lower() in SECURE_DESCRIPTIONS
+
+
+def secure_input_on() -> bool:
+    """Some process is taking a password right now (macOS Secure Input; browsers turn it on in a password field).
+    Read only, no prompt."""
+    try:
+        import ctypes
+
+        carbon = ctypes.CDLL("/System/Library/Frameworks/Carbon.framework/Carbon")
+        carbon.IsSecureEventInputEnabled.restype = ctypes.c_bool
+        return bool(carbon.IsSecureEventInputEnabled())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def focused_field(el: Any, ax: Any, secure_input: Callable[[], bool] = secure_input_on,
+                  hidden_page: Callable[[], Any] | None = None) -> tuple[bool, Rect | None]:
+    """(a password field has the keyboard focus, its frame or None) for the app's focused element `el`.
+
+    A browser may name the whole page (AXWebArea) as focused. Then the page is asked for its own focused element,
+    frame by frame (at most WEB_DEPTH), and that element or one of its PARENT_STEPS parents counts when it is a
+    password field. Fails closed: a read that fails on the way counts as a password field whose place is unknown
+    (no picture leaves). A page that shows nothing to Accessibility counts so only while Secure Input is on."""
+    try:
+        k = ax.kind(el)
+        if is_password(k):
+            return True, ax.frame(el)
+        if str(k.get("role") or "") != WEB_AREA:
+            return False, None
+        area = el
+        for _ in range(WEB_DEPTH):
+            if ax.child_count(area) == 0:  # the page's content is not exposed (yet): ask the app to build it
+                if hidden_page is not None:
+                    try:
+                        hidden_page()
+                    except Exception:  # noqa: BLE001
+                        pass
+                return (True, None) if secure_input() else (False, None)
+            inner = ax.get(area, "AXFocusedUIElement")
+            if inner is None or ax.same(inner, area):
+                return False, None  # the page itself has the focus, no field
+            ik = ax.kind(inner)
+            if str(ik.get("role") or "") == WEB_AREA:
+                area = inner  # a frame's page: ask it in turn
+                continue
+            cur, cur_k = inner, ik
+            for _ in range(PARENT_STEPS + 1):
+                if is_password(cur_k):
+                    return True, ax.frame(cur)
+                up = ax.get(cur, "AXParent")
+                if up is None:
+                    break
+                cur, cur_k = up, ax.kind(up)
+                if str(cur_k.get("role") or "") == WEB_AREA:
+                    break
+            return False, None
+        return True, None  # frames nested deeper than we ask: cannot tell
+    except ReadFailed:
+        return True, None
 
 
 def _focused(pid: int) -> tuple[bool, Rect | None]:
@@ -100,14 +218,14 @@ def _focused(pid: int) -> tuple[bool, Rect | None]:
 
     app = AS.AXUIElementCreateApplication(pid)
     AS.AXUIElementSetMessagingTimeout(app, AX_TIMEOUT_S)
+    from spacedive.see import ax_enable
+
+    ax_enable.enable(pid)  # a Chromium browser or Electron app shows its page to Accessibility only when asked
     err, el = AS.AXUIElementCopyAttributeValue(app, "AXFocusedUIElement", None)
     if err != 0 or el is None:
         return False, None
     AS.AXUIElementSetMessagingTimeout(el, AX_TIMEOUT_S)
-    role, sub, pos, size = _attrs(el, FRAME)
-    if not _is_secure(role, sub):
-        return False, None
-    return True, rect_of(_value(pos, "point"), _value(size, "size"))
+    return focused_field(el, LiveAX(), hidden_page=lambda: ax_enable.enable(pid, force=True))
 
 
 def _scan(pid: int) -> list[Rect]:

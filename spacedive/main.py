@@ -287,12 +287,16 @@ def execute(plan: Plan, dry: bool = False, speaker: Speaker | None = None, comma
         if not actions.focus_app(a["in_app"], timeout=3.0):
             return f"I couldn't bring up {a['in_app']}."
         time.sleep(0.2)
+    # Keys go only to the app that holds the keyboard now, before an approval card is shown (spacedive/act/actions.keys_reach).
+    target = actions.frontmost_pid() if act in ("new_item", "type_text", "shortcut") else None
     if act == "new_item":
-        actions.press({"tab": "new_tab", "window": "new"}.get(a.get("kind", "item"), "new"))
+        with actions.keys_for(target):
+            actions.press({"tab": "new_tab", "window": "new"}.get(a.get("kind", "item"), "new"))
         title = a.get("title")
         if title:
             time.sleep(0.45)
-            actions.type_text(title)
+            with actions.keys_for(target):
+                actions.type_text(title)
             return f"New {title}."
         return "Done."
     if act == "open_app":
@@ -330,20 +334,23 @@ def execute(plan: Plan, dry: bool = False, speaker: Speaker | None = None, comma
         if not instant_allowed("type", a["text"]) or (a["submit"] and not instant_allowed(
                 "key", "Return", keys=("enter", None))):
             return lang.t("Nicht freigegeben.", "Not approved.")
-        actions.type_text(a["text"])
-        if a["submit"]:
-            actions.press("enter")
+        with actions.keys_for(target):
+            actions.type_text(a["text"])
+            if a["submit"]:
+                actions.press("enter")
         return "Done."
     if act == "shortcut" and a.get("combo"):  # "press command K": exactly the keys the user named, in the front app
         if not instant_allowed("key", a.get("label") or "+".join([*a["combo"][1], a["combo"][0]]),
                                keys=(a.get("label") or "chord", (a["combo"][0], list(a["combo"][1])))):
             return lang.t("Nicht freigegeben.", "Not approved.")
-        actions.press_keys(a["combo"][0], a["combo"][1])
+        with actions.keys_for(target):
+            actions.press_keys(a["combo"][0], a["combo"][1])
         return a.get("label") or "Done."
     if act == "shortcut":
         if not instant_allowed("key", a["shortcut"].replace("_", " "), keys=(a["shortcut"], None)):
             return lang.t("Nicht freigegeben.", "Not approved.")
-        actions.press(a["shortcut"])
+        with actions.keys_for(target):
+            actions.press(a["shortcut"])
         if a["shortcut"].startswith("chord:"):
             return lang.t("Gedrückt.", "Pressed.")
         return a["shortcut"].replace("_", " ").capitalize() + "."

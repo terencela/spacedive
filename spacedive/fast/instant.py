@@ -506,6 +506,15 @@ _GATE_KIND = {"scroll": "scroll", "repeat": "scroll", "press": "key", "click": "
               "open_app": "open_app", "open_folder": "open_app"}
 
 
+def _front_pid() -> int | None:
+    try:
+        from spacedive.act import actions
+
+        return actions.frontmost_pid() or None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _front_app() -> str:
     try:
         from spacedive.act import actions
@@ -553,6 +562,7 @@ class Runner:
             if inst.kind in ("scroll", "repeat"):
                 self.last_scroll = (self.clock(), inst.lines, inst.pages)
             return f"[dry] {label}"
+        target = _front_pid() if inst.kind in ("press", "type") else None  # keys only to this app (asked first)
         if not self.gate(_GATE_KIND[inst.kind], label, self.front()):
             return f"Not approved: {label}"
         background = mode == "background"
@@ -565,13 +575,19 @@ class Runner:
             h.scroll(inst.lines)
             self.last_scroll = (self.clock(), inst.lines, 0.0)
         elif k == "press":
-            h.press(inst.key, inst.mods)
+            from spacedive.act import actions
+
+            with actions.keys_for(target):
+                h.press(inst.key, inst.mods)
         elif k == "click":
             if h.pointer() is None:
                 return "Point at what to click, then say “click”."
             h.click(inst.button, inst.count)
         elif k == "type":
-            h.type(inst.text)
+            from spacedive.act import actions
+
+            with actions.keys_for(target):
+                h.type(inst.text)
         elif k == "open_app":
             h.open_app(inst.text, background)
         elif k == "open_folder":

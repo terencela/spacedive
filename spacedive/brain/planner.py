@@ -87,10 +87,12 @@ def estimate_steps(goal: str) -> int:
 def table(screen: dict[str, Any], avoid: set[str] | None = None) -> tuple[list[str], dict[str, dict[str, Any]]]:
     """Lines "#N role "label" = value" for the planner, and N → the screen's action (click or fill).
     Keys and apps are listed too, as `key NAME` and `open APP`."""
-    from spacedive.brain.policy import action_space
+    from spacedive.brain.policy import _rejected, action_space
 
     avoid = avoid or set()
-    acts = [a for a in screen.get("actions") or [] if f"{a['kind']}:{a.get('label')}" not in avoid]
+    turned_down = {str(r) for r in screen.get("rejected") or () if r}  # "no, not that one": never planned again
+    acts = [a for a in screen.get("actions") or [] if f"{a['kind']}:{a.get('label')}" not in avoid
+            and not (turned_down and _rejected(a, turned_down))]
     elements, targets, _controls = action_space(acts)
     by_index: dict[str, dict[str, Any]] = {}
     for op in ("CLICK", "TYPE_TEXT"):

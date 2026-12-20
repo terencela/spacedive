@@ -23,6 +23,7 @@ def local_on(monkeypatch):
     os.environ["SPACEDIVE_LOCAL"] = "1"
     os.environ.pop("SPACEDIVE_LOCAL_WEB", None)
     os.environ.pop("SPACEDIVE_LOCAL_VISION_MODEL", None)
+    os.environ["SPACEDIVE_LOCAL_API"] = "openai"  # an OpenAI-style server; Ollama's own API: tests/test_ollama_native.py
     local.activate()
     monkeypatch.setattr(config, "TYPESAFE_URL", local.systemone_url())
     monkeypatch.setattr(config, "TYPESAFE_API_KEY", "local")

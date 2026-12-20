@@ -931,6 +931,12 @@ class Broker:
             self._decided(req, False, stop)
             return False
         danger = refused(kind, label, detail, app)
+        if not danger and kind == "key":
+            from spacedive.broker.session_keys import line as session_line, session_chord
+
+            danger = session_chord(keys)  # lock, log out, force quit: never pressed by Spacedive
+            if danger:
+                safety.say(session_line(danger))
         org_asks = False
         name, combo = (tuple(keys) + ("", None))[:2] if keys else ("", None)
         closes = "" if kind in FREE_KINDS else closing(kind, label, detail, str(name or ""), combo)

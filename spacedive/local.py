@@ -2,7 +2,9 @@
 
 * Text and JSON model calls go to a local OpenAI-compatible server (default Ollama, http://127.0.0.1:11434/v1),
   model SPACEDIVE_LOCAL_MODEL (default gemma4, Ollama's gemma4:e4b, ~7 GB). Override the server with
-  SPACEDIVE_LOCAL_BASE_URL (it must be on this Mac: 127.0.0.1, ::1 or localhost).
+  SPACEDIVE_LOCAL_BASE_URL (it must be on this Mac: 127.0.0.1, ::1 or localhost). When the server is Ollama the calls
+  go to its own /api/chat (spacedive/brain/ollama.py), so num_ctx (sized to the prompt) and keep_alive take effect;
+  LM Studio and llama.cpp keep the OpenAI-style path.
 * Click decisions: the hosted Spacedive model is replaced by `systemone()`, which asks the local model the same typed
   questions with the answers constrained to the offered ids (JSON schema). An answer that does not validate stops the
   task; nothing is guessed.
@@ -241,6 +243,12 @@ def install() -> None:
         if request.url.path.endswith(SYSTEMONE):
             return _systemone_response(request)
         try:
+            if not kwargs.get("stream"):  # Ollama: its own /api/chat, so num_ctx and keep_alive take effect
+                from spacedive.brain import ollama
+
+                answer = ollama.bridge(request, lambda rq: _originals["sync"](self, rq, *args, **kwargs))
+                if answer is not None:
+                    return answer
             return _originals["sync"](self, request, *args, **kwargs)
         except httpx.ConnectError as e:  # same type, so every caller's handling still applies; a message that says what to do
             raise httpx.ConnectError(f"Local mode: nothing answers at {request.url.host}:{request.url.port}. Start Ollama "

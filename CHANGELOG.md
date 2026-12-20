@@ -1,5 +1,19 @@
 # Changes
 
+## Unreleased
+
+### Safer
+- Password fields on web pages are hidden in every picture also when the browser reports the whole page as focused: the page's own focused field is checked, by its kind or its input type.
+- Keys go only to the app they are meant for: a key press, a shortcut or typed text is held back when another app has the keyboard, and Spacedive says which app was not in front.
+- System prompts (a permission request, the accessibility warning, "downloaded from the internet, open it?", a password sheet) are never answered by Spacedive.
+- The keys that lock the screen, log out or force quit apps are never pressed by a task.
+
+### Steadier
+- "No, not that one" turns the last pick down for the rest of the task, also in a planned series of steps.
+- Chrome, Edge, Brave, Arc and Electron apps (Slack, Notion, VS Code …) are asked to show their content to Accessibility; native apps are left alone, and the setting is turned back off when Spacedive quits.
+- Local models on Ollama get a context sized to the prompt and stay loaded between commands (30 minutes); LM Studio and llama.cpp work as before.
+- French, Italian, Spanish and Portuguese: every message is translated.
+
 ## 0.5.3 (2026-12-20)
 
 ### Faster

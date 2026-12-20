@@ -164,9 +164,9 @@ def app_label(pid: int) -> str:
         return "the app"
 
 
-def not_in_front(pid: int, name: str | None = None) -> NotInFront:
+def not_in_front(pid: int, name: str | None = None, what: str = "Typing") -> NotInFront:
     who = name or app_label(pid)
-    return NotInFront(f"Typing stopped: {who[:1].upper() + who[1:]} is not in front, so the keys would land somewhere else.")
+    return NotInFront(f"{what} stopped: {who[:1].upper() + who[1:]} is not in front, so the keys would land somewhere else.")
 
 
 @dataclass

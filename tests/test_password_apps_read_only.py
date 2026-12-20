@@ -10,7 +10,7 @@ def test_password_apps_are_read_only_without_a_saved_list(monkeypatch):
     for app in ("1Password 7", "Keychain Access", "Passwords", "Bitwarden", "SecurityAgent", "loginwindow"):
         assert safety.is_read_only(app), app
         kind, line = safety.blocked("click", app)
-        assert kind == "read_only" and "read-only" in line
+        assert kind == "read_only" and ("read-only" in line or "system prompt" in line)
 
 
 def test_ordinary_apps_stay_free(monkeypatch):
