@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.5.3 (2026-12-20)
 
 ### Faster
 - A question's answer starts while you still hold the talk key, as soon as you pause, and the spoken reply plays while it downloads.
