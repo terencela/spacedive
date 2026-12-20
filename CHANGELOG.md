@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.5.2 (2026-12-20)
 
 ### Safer
 - Return in a chat, compose or comment box asks first in any app and on any site: ChatGPT, Claude or WhatsApp in a browser, a reply box on a web page, a desktop chat app. A search field, the address bar and a document's text still take Return without a question.
