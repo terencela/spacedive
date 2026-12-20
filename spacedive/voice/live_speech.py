@@ -236,7 +236,7 @@ class AppleLiveSpeech:
         self._ending = False  # the key is up: waiting (briefly) for Apple's last words
         # Whole-clip mode (spacedive/voice/clip.py): the words that start a task come from a model that hears the whole
         # hold; Apple's text is only the live line and the fallback. Apple Speech is optional then: without its
-        # permission only the microphone runs (no Speech prompt, like Freefall).
+        # permission only the microphone runs (no Speech prompt).
         self.clip = clip
         self._apple = True
         self._apple_final: str | None = None
@@ -262,7 +262,7 @@ class AppleLiveSpeech:
     def request_permissions(self) -> tuple[bool, str]:
         """Read status only. Never prompt for Speech. Never open System Settings.
 
-        Microphone not asked yet: macOS's own dialog the first time (the only prompt on the talk path, like Freefall).
+        Microphone not asked yet: macOS's own dialog the first time (the only prompt on the talk path).
         Speech Recognition is needed only without a clip model; with one, Apple's live text is used when it is
         already allowed and skipped otherwise (`self._apple`).
         """

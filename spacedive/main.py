@@ -1114,7 +1114,7 @@ def run_option_space(s: Session) -> None:
                     show_correction(text, taken)  # the bar now shows the new instruction; the task goes on
                 ctrl.reset_utterance()
                 return
-            if amend.is_stop(text):  # "stop", "abbrechen", "arrête" with nothing running: never a new task (Freefall)
+            if amend.is_stop(text):  # "stop", "abbrechen", "arrête" with nothing running: never a new task
                 print(f"🗣  {text}  ■ stop", flush=True)
                 from spacedive import control
 
