@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.5.7 (2026-12-21)
 
 ### New
 - No need to hold the talk key. Tap ⌃Space and speak: Spacedive notices when you have finished (a pause after "and…" or "um" keeps it listening), acts, and listens a few more seconds for a follow-up. Tap again to stop. Holding still works, and now you can give several requests in one hold: each runs as soon as you finish the sentence, the next waits for the one before, and "no, the other one" or "stop" changes the running task right away. Its own voice is never taken as a request.
