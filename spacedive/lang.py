@@ -148,7 +148,11 @@ def is_german(text: str) -> bool:
 
 
 def heard(text: str) -> str:
-    """Call with what the user just said or typed. Returns the language now in use."""
+    """Call with what the user just said or typed. Returns the language now in use.
+
+    Words with no clear signal ("Spotify", "open the thing") reset to English: a German turn before never sticks to
+    the next one. "ja" / "nein" and other short German answers are detected as German, so a German conversation
+    goes on in German. The language set in Settings (SPACEDIVE_LANG) still applies when nothing is clear."""
     code = detect(text)
     if code:
         if getattr(_local, "code", None):
@@ -156,6 +160,9 @@ def heard(text: str) -> str:
         else:
             with _lock:
                 _last["code"] = code
+    elif (text or "").strip() and not getattr(_local, "code", None):
+        with _lock:
+            _last["code"] = norm(configured()) or "en"
     with _lock:
         _last["signal"] = bool(code)
         _last["words"] = len(_WORD.findall(_URL.sub(" ", text or "")))
@@ -246,6 +253,15 @@ def _configured_raw() -> str | None:
 
 def configured() -> str | None:
     return norm(_configured_raw())
+
+
+def heard_clearly() -> str | None:
+    """The language of the words just heard, only when those words clearly showed it (else None)."""
+    code = getattr(_local, "code", None)
+    if code:
+        return norm(code)
+    with _lock:
+        return norm(_last["code"]) if _last.get("signal") and _last.get("code") else None
 
 
 def current() -> str:
@@ -449,6 +465,21 @@ def reply_lang(text: str) -> str:
         if n >= 2 and n - second >= 2:
             return best
     return current()
+
+
+def clear_lang(text: str) -> str | None:
+    """The text's own language when it clearly shows one (its script, or 2+ points and a lead of 2), else None."""
+    code = _script_lang(text or "")
+    if code:
+        return code
+    s = scores(text or "")
+    if s:
+        ranked = sorted(s.items(), key=lambda kv: kv[1], reverse=True)
+        best, n = ranked[0]
+        second = ranked[1][1] if len(ranked) > 1 else 0
+        if n >= 2 and n - second >= 2:
+            return best
+    return detect(text or "") or None
 
 
 def speak(speaker, text: str, **kw):  # noqa: ANN001

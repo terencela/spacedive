@@ -213,6 +213,7 @@ def test_deliver_does_not_speak_a_spoken_reply_twice(monkeypatch):
 
     main.deliver(object(), "What is Control Space?", quick.Spoken("Hold Control and Space."))
     assert spoke == [] and dings == []
+    main._DELIVERED[0] = ("", "", 0.0)  # a later turn with the same words (the same turn is never spoken twice)
     main.deliver(object(), "What is Control Space?", "Hold Control and Space.")
     assert spoke == ["Hold Control and Space."]
 

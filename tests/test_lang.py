@@ -67,8 +67,8 @@ def test_order_heard_then_env_then_mac_then_english(monkeypatch):
     assert lang.current() == "en"                         # SPACEDIVE_LANG beats macOS
     lang.heard("öffne Safari")
     assert lang.current() == "de"                         # what was just said beats both
-    lang.heard("Spotify")                                 # no signal: the last language stays
-    assert lang.current() == "de"
+    lang.heard("Spotify")                                 # no signal: the set language (here English), never the last one
+    assert lang.current() == "en"
     lang.heard("open the downloads folder")
     assert lang.current() == "en"
 

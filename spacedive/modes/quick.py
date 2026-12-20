@@ -342,7 +342,7 @@ def decide(utterance: str, *, speaker: Any = None, stream: Callable[[str, str], 
     spoken = False
     if speaker is not None and _speaks_answers(speaker):
         try:
-            spoken = bool(speaker.say_stream(rest(), lang=lang.current(), kind="answer"))
+            spoken = bool(speaker.say_stream(rest(), lang=lang.heard_clearly(), kind="answer"))  # the text decides
         except Exception as e:  # noqa: BLE001  (speech never takes the reply down)
             print(f"  ! quick reply not spoken: {e}", flush=True)
     if not done.is_set():

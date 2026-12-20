@@ -532,7 +532,8 @@ class PartialController:
                 "reply": reply,
                 "at": time.time(),
             })
-            print(f"  ◀ early {decision.plan.action}: {reply}")
+            if not is_final:  # the final's reply was already shown and spoken once by deliver(): never a second line
+                print(f"  ◀ early {decision.plan.action}: {reply}")
         finally:
             with self._lock:
                 grew = self.text != text and not self.acted_on

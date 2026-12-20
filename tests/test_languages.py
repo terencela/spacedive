@@ -138,7 +138,7 @@ def test_detection_is_fast():
 
 def test_heard_follows_any_language_and_keeps_it_without_signal():
     assert lang.heard("ouvre Safari et cherche la météo") == "fr"
-    assert lang.heard("Spotify") == "fr"
+    assert lang.heard("Spotify") == "en"  # no signal: English, the earlier language does not stick
     assert lang.heard("apri il calendario") == "it"
     assert lang.heard("Safariを開いて") == "ja"
     assert lang.heard("open the downloads folder") == "en"
@@ -498,12 +498,12 @@ def test_speak_passes_lang_when_the_speaker_takes_it(monkeypatch):
     ("öffne den Kalender", "open Le Monde", "en"),
     ("öffne den Kalender", "not now", "en"),                   # "not" was Turkish only
     ("öffne den Kalender", "save as PDF", "en"),               # "as" was Portuguese only
-    ("öffne den Kalender", "ruf Ben an", "de"),                # a name is not Turkish: no signal, German stays
-    ("öffne den Kalender", "Ende Mai", "de"),                  # "Mai" is not Vietnamese
-    ("öffne den Kalender", "call Finn", "de"),                 # "Finn" is not Norwegian
-    ("öffne den Kalender", "Wecker um 7", "de"),               # "um" is not Portuguese here
+    ("öffne den Kalender", "ruf Ben an", "en"),                # a name is not Turkish; no signal: English
+    ("öffne den Kalender", "Ende Mai", "en"),                  # "Mai" is not Vietnamese; no signal: English
+    ("öffne den Kalender", "call Finn", "en"),                 # "Finn" is not Norwegian; no signal: English
+    ("öffne den Kalender", "Wecker um 7", "en"),               # "um" is not Portuguese; no signal: English
     ("ouvre le calendrier", "hier", "fr"),                     # a tie that includes the language in use keeps it
-    ("apri il calendario", "no", "it"),                        # en/pt tie, Italian in use: stays Italian
+    ("apri il calendario", "no", "en"),                        # en/pt tie without Italian: English
 ])
 def test_ties_and_names_keep_german_and_english(prev, text, code):
     lang.heard(prev)
@@ -513,7 +513,7 @@ def test_ties_and_names_keep_german_and_english(prev, text, code):
 @pytest.mark.parametrize("text, hinted", [("Spotify", "en"), ("Pause", "en"), ("Netflix", "en"), ("Despacito", "es"),
                                           ("Spotify Tagesplan", "de"), ("Spotify Pause", "en")])
 def test_router_hint_never_flips_on_a_name_or_to_german_or_english(text, hinted):
-    for prev, code in (("öffne den Kalender", "de"), ("open the downloads folder", "en")):
+    for prev, code in (("öffne den Kalender", "en"), ("open the downloads folder", "en")):  # no signal: English
         lang.heard(prev)
         lang.heard(text)
         assert lang.hint(hinted) == code, (prev, text)

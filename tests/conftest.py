@@ -72,3 +72,14 @@ def _restore_environ():
     if dict(_os.environ) != saved:
         _os.environ.clear()
         _os.environ.update(saved)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_turn_guard():
+    """deliver() drops the same reply to the same words within seconds (one reply per turn): never across tests."""
+    import sys as _sys
+
+    m = _sys.modules.get("spacedive.main")
+    if m is not None and hasattr(m, "_DELIVERED"):
+        m._DELIVERED[0] = ("", "", 0.0)
+    yield

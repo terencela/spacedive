@@ -8,6 +8,8 @@
 
 ### Steadier
 - "Read this aloud" and "copy the answer" also work when you hold the talk key or type in the command box.
+- Answers are spoken once, in your ElevenLabs voice, and in the language of the answer: an English answer in a German session gets an English voice. The Mac voice only steps in when ElevenLabs really fails (and the log says why), never with a random system voice.
+- When what you say gives no clear language (a name like "Spotify"), Spacedive answers in English (or the language set in Settings), not in the language of your previous sentence.
 
 ## 0.5.5 (2026-12-20)
 

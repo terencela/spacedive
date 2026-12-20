@@ -446,6 +446,22 @@ def _failed(reply: str) -> bool:
                      "Nicht geöffnet.") or reply.startswith(("I couldn't", "Ich konnte"))
 
 
+_DELIVERED: list[tuple[str, str, float]] = [("", "", 0.0)]  # (words, reply, when) of the last reply delivered
+ONCE_WINDOW_S = 6.0
+
+
+def once_per_turn(utterance: str, reply: str, now: float | None = None) -> bool:
+    """True when this exact reply to these exact words was delivered a moment ago (a second path of the same turn):
+    one turn shows and speaks one reply. Records this one otherwise."""
+    now = time.monotonic() if now is None else now
+    key = (" ".join(str(utterance).lower().split()), " ".join(str(reply).split()))
+    words, said, at = _DELIVERED[0]
+    if key[0] and (words, said) == key and now - at < ONCE_WINDOW_S:
+        return True
+    _DELIVERED[0] = (key[0], key[1], now)
+    return False
+
+
 def deliver(speaker: Speaker | None, utterance: str, reply: str, dry: bool = False) -> None:
     """Every listening mode ends here: print, caption under the pointer, speak (spacedive.voice.talk decides), else chime."""
     for hook in list(REPLY_HOOKS):  # the MCP server returns the reply to the agent that asked
@@ -458,6 +474,9 @@ def deliver(speaker: Speaker | None, utterance: str, reply: str, dry: bool = Fal
             print(f"  ◀ {reply}")
         return
     already = bool(getattr(reply, "spoken", False))  # spoken while it was written (spacedive/modes/quick.py)
+    if not dry and once_per_turn(utterance, str(reply)):
+        print("  · same reply for the same words again: not repeated", flush=True)
+        return
     line = flavor(reply) if (not dry and FEEDBACK == "voice" and not already) else reply
     print(f"  ◀ {line}")
     if dry:

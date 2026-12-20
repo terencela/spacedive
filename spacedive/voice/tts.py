@@ -207,6 +207,28 @@ def language_of(text: str, lang: str | None = None) -> str:
     return "de" if is_german(text) else "en"
 
 
+def spoken_lang(text: str, hint: str | None = None) -> str:
+    """The language the voice uses for `text`. The text's own language when it clearly shows one; else the language
+    of the words just heard when those were clear; else English. A passed or session language (`hint`) never makes
+    an English reply German. `hint` only counts for a language other than German and English that the text does not
+    contradict (a French session's short "Ouvert.")."""
+    try:
+        from spacedive import lang as jlang
+
+        code = norm_lang(jlang.clear_lang(text)) or romance_of(text or "")
+        if code:
+            return code
+        if is_german(text or ""):
+            return "de"
+        code = norm_lang(jlang.heard_clearly())
+        if code:
+            return code
+    except Exception:  # noqa: BLE001
+        pass
+    code = norm_lang(hint)
+    return code if code and code not in ("de", "en") else "en"
+
+
 # ------------------------------------------------------------------ macOS say voices
 
 _NOVELTY = {"Albert", "Bad News", "Bahh", "Bells", "Boing", "Bubbles", "Cellos", "Wobble", "Fred", "Good News", "Jester",
@@ -587,6 +609,8 @@ class Clip:
 
 
 STREAM_RATE = 22050
+# `say` gets straight quotes: "Facebook’s" is read as a word, never as a stray symbol.
+_SAY_QUOTES = str.maketrans({"\u2019": "'", "\u2018": "'", "\u201c": '"', "\u201d": '"'})
 
 
 def stream_enabled() -> bool:
@@ -732,7 +756,7 @@ class Speaker:
         if not text or not self.enabled or not talk.allowed(kind):
             return 0.0
         start = self._gen  # an interrupt() while the first sentence is being made cancels this reply
-        code = language_of(text, lang)
+        code = spoken_lang(text, lang)  # the reply's own language picks the voice, never only the session's
         spoken = speech_text.clean(text, code)
         if not spoken:
             return 0.0
@@ -755,7 +779,7 @@ class Speaker:
             raw += d or ""
             if speech_text._split(raw.replace("```", "") if raw.count("```") % 2 == 0 else "")[0]:
                 break
-        st = speech_text.SentenceStream(language_of(raw, lang) if raw.strip() else (norm_lang(lang) or "en"))
+        st = speech_text.SentenceStream(spoken_lang(raw, lang) if raw.strip() else (norm_lang(lang) or "en"))
         first = st.feed(raw)
         while not first:  # the first sentence cleaned to nothing ("👍.", a code block): read on, never drop the rest
             d = next(it, None)
@@ -942,7 +966,10 @@ class Speaker:
             elif c.path is not None:
                 proc = subprocess.Popen(["afplay", str(c.path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             else:
-                proc = subprocess.Popen(["say", "-v", c.voice, "-r", str(self.rate), c.text],
+                # Never an empty voice name: that is the system voice, whatever its language. Straight quotes only.
+                voice = c.voice or say_voice_for_lang(spoken_lang(c.text)) or best_say_voice()
+                text = c.text.translate(_SAY_QUOTES)
+                proc = subprocess.Popen(["say", "-v", voice, "-r", str(self.rate), text],
                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             self.proc = proc
         self.last_engine = c.engine
@@ -975,9 +1002,13 @@ class Speaker:
             gen, old = self._gen, self.proc
         if old is not None and old.poll() is None:
             old.terminate()
-        if c.path is None and whole is not None:
+        if c.engine == "say" and c.live is None and c.path is None and whole is not None:
             c = Clip("say", None, c.voice, whole)  # `say` speaks as it goes: one process for the whole reply
             rest = []
+        if c.engine == "say" and any(e != "say" for e in self.engines):
+            why = ", ".join(f"{e} {'off' if e in self.failed else 'resting'}" for e in self.engines
+                            if e != "say" and self.resting(e)) or "no other voice for this language"
+            applog.warn("tts", f"the Mac voice speaks this reply ({why})")
         if not self._play(c, gen):
             return 0.0
         self.last_spoken = c.text
