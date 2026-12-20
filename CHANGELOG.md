@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### New
+- No need to hold the talk key. Tap ⌃Space and speak: Spacedive notices when you have finished (a pause after "and…" or "um" keeps it listening), acts, and listens a few more seconds for a follow-up. Tap again to stop. Holding still works, and now you can give several requests in one hold: each runs as soon as you finish the sentence, the next waits for the one before, and "no, the other one" or "stop" changes the running task right away. Its own voice is never taken as a request.
+
 ### Fixed
 - When you let go of the talk key, what you said is always used, also when it sounds unfinished ("open the"): Spacedive does what it can with it or asks. A lone "uh" gets a short "Yes?". Shortcuts for set phrases (remember, the camera, "how do I", games, a named field, word counts) now only run when the model agrees; otherwise your words go where the model sends them.
 

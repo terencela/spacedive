@@ -253,6 +253,7 @@ class AppleLiveSpeech:
         self._observer = None  # audio device change notification while listening
         self._picker = None  # spacedive.pointer.level.LoudestChannel for this hold
         self._fold: tuple[str, str] | None = None  # (committed before, words kept) when Apple started over
+        self.latched = False  # a tap started this listen: no key is held, and that is fine (spacedive/voice/stream.py)
 
     def permissions_ok(self) -> bool:
         mic = AVCaptureDevice.authorizationStatusForMediaType_(AVMediaTypeAudio)
@@ -605,6 +606,29 @@ class AppleLiveSpeech:
 
         return _handler
 
+    def cut(self):  # noqa: ANN201
+        """Continuous listening (spacedive/voice/stream.py): the words so far were one prompt. The live text starts over on
+        the same microphone; with a clip model, the audio since the last cut is returned for that prompt. Returns
+        (live text, (samples, rate) or None), or None when the listen is already ending (its final has the words)."""
+        with self._lock:
+            if not self._listening or self._ending or self._delivered:
+                return None
+            text = self._transcript
+            audio = None
+            if self.clip is not None:
+                try:
+                    audio = self.clip.cut()
+                except Exception:  # noqa: BLE001  (Apple's words are the prompt then)
+                    audio = None
+            self._committed = self._transcript = ""
+            self._seg_text, self._fold = "", None
+            if self._apple and self._request is not None:
+                try:
+                    self._begin_segment(self._gen)  # the old task's late words go to a stale handler
+                except Exception:  # noqa: BLE001
+                    pass
+        return text, audio
+
     def _join_unlocked(self, text: str) -> str:
         """This task's words after the ones kept from earlier tasks. When Apple starts its transcript over mid-task
         ("open the calendar for next week" → "and mail"), the earlier words are kept too; if it then comes back
@@ -655,7 +679,7 @@ class AppleLiveSpeech:
         def _expire() -> None:
             if self._gen != gen or not self._listening:
                 return
-            if self.hold_mode and self.key_held() is False:
+            if self.hold_mode and not self.latched and self.key_held() is False:
                 # The key went up and its release never reached us: what was heard since is not a command.
                 with self._lock:
                     if self._gen != gen or not self._listening:

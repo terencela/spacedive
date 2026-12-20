@@ -1171,6 +1171,9 @@ def run_option_space(s: Session) -> None:
         mine = fast.on_partial(text, dry=s.args.dry_run)  # instant keys (spacedive/fast): game mode fires here
         OVERLAY.set("listening", text)
         print(f"  … {text}")
+        if stream_on and not mine:  # each finished sentence runs on its own (spacedive/voice/stream.py)
+            prompts.words(text)
+            return
         if mine:
             if not fast.get().game:
                 ctrl.note_partial(text)  # never the model; only the act-while-held timer watches it
@@ -1352,6 +1355,135 @@ def run_option_space(s: Session) -> None:
         print("  ! " + applog.error("speech", message), flush=True)
         OVERLAY.set("error", message[:80], revert_after=2.5)
 
+    # -- one continuous listen (spacedive/voice/stream.py): each finished sentence runs at once while listening goes on;
+    # a tap (no hold) listens until you are done, a hold is push-to-talk. Later prompts wait for the running task,
+    # corrections go into it (spacedive/amend.py). SPACEDIVE_PROMPT_STREAM=off: one sentence per press, as before.
+    from spacedive.voice import stream as _stream
+
+    def run_prompt(text: str, token: Any) -> None:
+        stops, job = token if isinstance(token, tuple) else (session.get("stops", 0), None)
+        if session.get("stops", 0) != stops:
+            print(f"  · dropped after a stop: {text!r}", flush=True)
+            return
+        if job is not None:  # the clip model's words for this prompt's own audio; Apple's when it has none
+            heard = job.result(3.0)
+            if heard and heard.strip():
+                text = heard.strip()
+        session["heard_from"] = stops
+        session["armed_until"] = max(session["armed_until"], time.monotonic() + 30.0)
+        ctrl.reset_utterance()
+        plan = scored.get(text)
+        if plan is not None and not isinstance(plan, str):
+            ctrl._plans[" ".join(text.split())] = plan  # the intent already asked while listening: no second call
+        on_final(text)
+
+    def cut_prompt(_text: str) -> Any:
+        with lock:
+            eng = session.get("engine")
+        if eng is None or not hasattr(eng, "cut"):
+            return False
+        got = eng.cut()
+        if got is None:
+            return False  # key up meanwhile: the engine's own final carries these words
+        ref = getattr(eng, "_stream_ref", None)
+        if isinstance(ref, dict):
+            ref["cuts"] = ref.get("cuts", 0) + 1
+        job = None
+        audio = got[1]
+        if audio is not None and getattr(audio[0], "size", 0):
+            from spacedive.voice import clip as _cliplib
+
+            job = _cliplib._Job(lambda a, r: _cliplib.transcribe(a, r, timeout=4.0), audio[0], audio[1])
+        return (session.get("stops", 0), job)
+
+    def drop_echo() -> None:
+        with lock:
+            eng = session.get("engine")
+        if eng is not None and hasattr(eng, "cut"):
+            eng.cut()
+
+    def tap_ended() -> None:
+        """A tap listen went quiet: listening ends as if the key went up."""
+        end_listen(cancel=False)
+
+    scored: dict[str, Any] = {}  # live text → the intent model's plan (its "complete" answer ends the sentence)
+
+    def complete_score(text: str) -> float | None:
+        """How finished the live words are. Grammar first (a trailing "and", "um", "the": not yet), then the intent
+        model's own "complete" answer, asked once per text in the background (None until it answers)."""
+        from spacedive.voice.partials import judge
+
+        j = judge(text)
+        if j != "complete":
+            return -1.0 if j == "filler" else 0.0
+        got = scored.get(text)
+        if got is None:
+            scored[text] = "asking"
+            if len(scored) > 64:
+                for k in list(scored)[:32]:
+                    scored.pop(k, None)
+
+            def ask() -> None:
+                try:
+                    scored[text] = s.brain.evaluate(text)
+                except Exception:  # noqa: BLE001  (no model: the grammar said complete)
+                    scored[text] = "failed"
+
+            threading.Thread(target=ask, daemon=True, name="spacedive-complete").start()
+            return None
+        if got == "asking":
+            return None
+        if got == "failed":
+            return 0.9
+        try:
+            return float(got.answers.get("complete", {}).get("noul", 0.9) or 0.0)
+        except Exception:  # noqa: BLE001
+            return 0.9
+
+    prompts = _stream.PromptStream(run_prompt, complete=None if s.args.dry_run else complete_score, on_cut=cut_prompt, muted=lambda: bool(s.speaker.speaking()),
+                                   on_discard=drop_echo, on_end=tap_ended)
+    _control.on_stop.append(prompts.clear)  # a stop drops the prompts still waiting
+    stream_on = _stream.stream_on()
+
+    def engine_final(text: str, eng_ref: dict) -> None:
+        """The engine's last words (key up, or a tap listen ending). After prompts were cut, they are one more
+        prompt in the queue; else the usual final."""
+        if stream_on and eng_ref.get("cuts"):
+            if text and text.strip():
+                prompts.submit(text.strip(), (session.get("stops", 0), None))
+            else:
+                ctrl.reset_utterance()
+                _buddy_idle()
+                OVERLAY.hide()
+            return
+        on_final(text)
+
+    def end_listen(*, cancel: bool) -> None:
+        """A tap listen ends: a second tap (cancel: unfinished words dropped) or quiet."""
+        with lock:
+            if not session.get("latched"):
+                return
+            session["latched"] = False
+            session["holding"] = False
+            session["armed_until"] = time.monotonic() + 12.0
+            eng = session["engine"]
+            session["engine"] = None
+            session["last_engine"] = eng
+        prompts.stop(cancel=True)
+        _pill_hide()
+        _buddy_call("circle_end")
+        ding(SOUND_STOP)
+        if eng is None:
+            return
+        if cancel:
+            print("  · tap: stopped listening", flush=True)
+            eng.stop()
+            OVERLAY.hide()
+            _buddy_idle()
+            ctrl.reset_utterance()
+        else:
+            eng.finish_hold()
+
     # Esc twice within SPACEDIVE_QUIT_WINDOW (0.6 s) stops everything; Control-Option-Esc twice quits (spacedive/control.py
     # StopKey). A quick double press of the talk key never quits: it was too easy to hit by accident.
 
@@ -1363,6 +1495,12 @@ def run_option_space(s: Session) -> None:
         elif approver.answer_pending(True, at=at):
             print(f"  ✓ approved ({HOLD_LABEL})", flush=True)
             ding(SOUND_START)
+            return
+        if session.get("latched") and session.get("engine") is None:
+            session["latched"] = False  # the listen was taken over (a typed command): this press starts a new one
+        if session.get("latched") and not session.get("ask_press"):  # tapped on before: this tap ends it
+            end_listen(cancel=True)
+            session["tap_off"] = True  # its key up is not a new release
             return
         from spacedive import amend, control, safety
 
@@ -1397,14 +1535,22 @@ def run_option_space(s: Session) -> None:
             session["stopped_at"] = stopped_at
             session["via_click"] = via_click
             session["armed_until"] = time.monotonic() + 3600
+            session["pressed_at"] = time.monotonic()
             ctrl.reset_utterance()
             fast.begin_utterance()  # instant keys: fresh de-dup; game mode lends the microphone to the key
             ding(SOUND_START)
             OVERLAY.set("listening", "…")
             _buddy_call("circle_start")  # circle something with the pointer while you talk
-            eng = AppleLiveSpeech(on_partial, on_final, on_error, hold_mode=True, on_level=_buddy_level(),  # orb/waveform follow the mic
+            eng_ref: dict = {"cuts": 0}
+            level = _buddy_level()
+            eng = AppleLiveSpeech(on_partial, (lambda t, r=eng_ref: engine_final(t, r)) if stream_on else on_final,
+                                  on_error, hold_mode=True,
+                                  on_level=_stream.level_hook(level, prompts) if stream_on else level,  # orb/waveform
                                   clip=_clip_recorder())  # the whole hold → text at key up (spacedive/voice/clip.py)
+            eng._stream_ref = eng_ref
             session["engine"] = eng
+            if stream_on:
+                prompts.start("hold")
         try:
             eng.start()
             print(f"  · listening (Apple live text {'on' if eng._apple else 'off'}, "
@@ -1437,6 +1583,7 @@ def run_option_space(s: Session) -> None:
                 print(f"  {'✓ approved' if tap else '✗ declined, listening for what instead'} ({HOLD_LABEL})", flush=True)
                 if tap:
                     session["holding"] = False
+                    session["latched"] = False  # a tap listen ends with the answer too
                     session["via_click"] = False
                     session["armed_until"] = 0.0
                     eng = session["engine"]
@@ -1457,6 +1604,17 @@ def run_option_space(s: Session) -> None:
                 OVERLAY.hide()
                 _buddy_call("circle_end")
                 return
+            if session.pop("tap_off", False):
+                return
+            eng = session["engine"]
+            if (stream_on and _stream.tap_on() and not session.get("via_click") and eng is not None
+                    and hasattr(eng, "cut") and _stream.is_tap(time.monotonic() - session.get("pressed_at", 0.0))):
+                session["latched"] = True  # a tap: listening goes on until you are done (tap again to stop)
+                eng.latched = True
+                prompts.latch()
+                OVERLAY.set("listening", lang.t("Ich höre zu …", "Listening…"))
+                print("  · tap: listening until you are done (tap again to stop)", flush=True)
+                return
             from spacedive.voice import turn_timing
 
             turn_timing.key_up()
@@ -1470,6 +1628,7 @@ def run_option_space(s: Session) -> None:
             session["engine"] = None
             session["last_engine"] = eng  # its last_source says why a hold gave no words
             ding(SOUND_STOP)
+        prompts.stop(cancel=True)  # the engine's final carries the words still open
         # Hide immediately so the browser is clear; on_final may briefly flash heard text.
         _pill_hide()
         _buddy_call("circle_end")  # a closed loop comes back as the region for this task

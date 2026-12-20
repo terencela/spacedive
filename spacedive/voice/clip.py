@@ -455,6 +455,7 @@ class ClipRecorder:
         self.last_error = ""  # why the model gave no words this hold ("clip model HTTP 401", "offline" …)
         self.refused = 0  # 401/402/403 when the provider refused the key this hold, else 0
         self.started_at = time.monotonic()
+        self._seg0 = 0  # sample count at the last cut (continuous listening)
 
     # -- the microphone side (audio thread: never blocks)
 
@@ -497,6 +498,16 @@ class ClipRecorder:
                 print(f"  ! early words: {e}", flush=True)
         return text
 
+    def cut(self) -> tuple[np.ndarray, int]:
+        """Continuous listening: the audio since the last cut is one prompt (returned); recording goes on, and key up
+        only turns what comes after it into text."""
+        with self._lock:
+            clip, rate = self._clip_unlocked(), (self._rate or RATE)
+            self._chunks = []
+            self._seg0 = self._n
+            self._early, self._early_at = None, self._n  # an early answer covered the old words only
+        return clip, rate
+
     def digital_silence(self) -> bool:
         """The whole hold was exactly zero: the input is muted, unplugged or dead (not a quiet room)."""
         with self._lock:
@@ -504,7 +515,7 @@ class ClipRecorder:
 
     def seconds(self) -> float:
         with self._lock:
-            return self._n / self._rate if self._rate else 0.0
+            return (self._n - self._seg0) / self._rate if self._rate else 0.0
 
     def _clip_unlocked(self) -> np.ndarray:
         return np.concatenate(self._chunks) if self._chunks else np.zeros(0, np.float32)

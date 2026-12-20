@@ -180,7 +180,7 @@ Spacedive lives in the menu bar. The first launch is a short descent from 39,000
   </picture>
 </p>
 
-**Talk: hold ⌃Space** from any app, and let go when you are done. Or press ⇧⌘Space and type. Press ⌃Space again while it works to stop it.
+**Talk: tap ⌃Space** from any app and speak; it notices when you are done and acts, then listens a few seconds for a follow-up. Tap again to stop listening. Or hold ⌃Space and give one request after another: each runs as soon as you finish the sentence, and the next waits its turn. Or press ⇧⌘Space and type. Press ⌃Space while it works to stop it.
 
 **Permissions.** Onboarding opens each page for you and checks every switch the moment it turns on. It never asks twice.
 
