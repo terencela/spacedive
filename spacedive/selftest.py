@@ -31,7 +31,7 @@ ROUTES = {
     "ask": "A question about what is on the screen or how to do something in the app in front: explain and point, do not act.",
     "document": "A question about the document or file open in front (PDF, Word, text): summarise it, find something in it, explain it.",
     "apple": "Apple Notes, Reminders or Calendar: make a note, a reminder, a calendar event, or read them.",
-    "ignore": "Not a command for the computer: chatter, thinking aloud, a remark, a question that needs no action.",
+    "answer": "A clear question or remark for Spacedive that needs no look at the screen and changes nothing.",
     "browser": "Work on websites: open pages, search, read, click, fill forms.",
 }
 SENTENCES = [

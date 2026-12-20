@@ -17,11 +17,24 @@ from typing import Any
 from spacedive import packs
 from spacedive.brain import llm
 
-SYSTEM = """You route one spoken command (in any language) to the best of these routes:
+SYSTEM = """You route what the user just said to Spacedive, the assistant on their Mac. They hold the talk key while they
+speak, so every word is meant for you, and almost everything they say is something to do. The routes:
 {menu}
-Rules: pick the route whose tool does the job most directly. Only use "ignore" when it is clearly not a command. "desktop" is the fallback for anything on the Mac screen
-that no other route covers. A request about websites, searching the web or filling web forms is "browser". Drawing or
-changing a building model (walls, doors, windows, floors, rooms, levels) is "draw".
+How to choose:
+- The default is doing. Any wording that can be read as a wish to act is a route that acts: an order, a polite question
+  ("can you …", "could you please …", "kannst du …"), a wish ("I want this shorter"), slang, swearing, fillers, a half
+  sentence, a vague or creative ask ("make this nicer", "make a star", "draw a circle", "fix this"). Reactions on a page
+  (like, unlike, love, star, follow, pin, upvote) are actions on what is on the screen, not comparisons. A misheard word
+  ("unlock the first post" on a feed) means the action that fits the screen.
+- "answer", "ask" and "document" only for a clear question that wants to know something and changes nothing ("what is on
+  my screen?", "how much is 18% of 2340?", "what does this error mean?"). If doing it would serve the request better,
+  do it: "can you open Safari?" acts.
+- When unsure between answering and doing, do it: pick the acting route, "desktop" when nothing else fits. The screen
+  agent then looks at the screen and works out what is meant.
+- "cancel" only when the user calls off what they just said ("never mind", "forget it", "vergiss es").
+Pick the route whose tool does the job most directly. "desktop" is the fallback for anything on the Mac screen that no
+other route covers. A request about websites, searching the web or filling web forms is "browser". Drawing or changing a
+building model (walls, doors, windows, floors, rooms, levels) is "draw".
 Changing the workbook that is open in Excel on screen is "script" if Excel is listed there.
 "ask" and "document" only answer; they never write, type, click or change anything. Making a list, a note or a draft from
 what is on the screen ("make a shopping list from this recipe", "draft a reply") is "desktop". A question about a web page
@@ -29,12 +42,20 @@ or anything else on screen that is not a document file is "ask".
 Exact beats clicking: when the command is about an app listed under "script" (named, or the app in front), pick "script"
 (Apple Notes/Reminders/Calendar stay "apple"). When it names one of the saved shortcuts, pick "shortcut".
 "desktop" stays the fallback for everything else.
-{front}Commands about something shown in the app in front (a button, list, item, card, menu, slider, field, picture or text
-on the page or in the window) are "desktop", also when a browser is in front: "browser" is for going to another website or
-searching the web, "apple" only when Notes, Reminders or Calendar is named or in front, "script" for a browser only for its
-tabs, windows and addresses, never for what is on the page. A question that only asks where something is, how to do
-something or what something does ("where is the share button?", "wo ist der Teilen-Knopf?") is "ask", never "desktop".
+{front}Commands about something shown in the app in front (a button, list, item, post, card, menu, slider, field, picture or
+text on the page or in the window) are "desktop", also when a browser is in front: "browser" is for going to another
+website or searching the web, "apple" only when Notes, Reminders or Calendar is named or in front, "script" for a browser
+only for its tabs, windows and addresses, never for what is on the page. A question that only asks where something is,
+how to do something or what something does ("where is the share button?", "wo ist der Teilen-Knopf?") is "ask", never
+"desktop".
 Answer JSON only: {{"route": "<one of: {names}>", "lang": "<ISO 639-1 code of the command's language>"}}"""
+
+# Routes that only answer in words. Everything else acts. There is no "ignore": what is said while the talk key is held
+# is said to Spacedive, so it is answered or done, never dropped ("cancel" is the user calling it off).
+ANSWER_ROUTES = ("answer", "ask", "document")
+ANSWER = ("A clear question or remark for Spacedive that needs no look at the screen and changes nothing: facts, sums, "
+          "general how-to, small talk, what Spacedive can do.")
+CANCEL = "The user calls off what they just said: never mind, forget it, vergiss es."
 
 
 def front_context() -> str:
@@ -66,7 +87,8 @@ def available_routes() -> dict[str, str]:
            "ask": "A question about what is on the screen or how to do something in the app in front: explain and point, do not act.",
            "document": "A question about the document or file open in front (PDF, Word, text): summarise it, find something in it, explain it.",
            "apple": "Apple Notes, Reminders or Calendar: make a note, a reminder, a calendar event, or read them.",
-           "ignore": "Not a command for the computer: chatter, thinking aloud, a remark, a question that needs no action."}
+           "answer": ANSWER,
+           "cancel": CANCEL}
     from spacedive import local
 
     if local.web_allowed() and _agent_browser_installed():
@@ -100,7 +122,9 @@ def decide_jev(utterance: str, available: dict[str, str], post=None) -> str:
         "questions": {"route": {"type": "choice", "criteria": dict(available), "instructions": (
             "`utterance` is one spoken command (in any language) to a Mac assistant. Which route does the job most directly? "
             "desktop is the fallback for anything on the Mac screen no other route covers. Websites, web search and web forms are "
-            "browser. Drawing or changing a building model is draw. ignore only when it is clearly not a command.")}},
+            "browser. Drawing or changing a building model is draw. Everything said is meant for the assistant and almost always "
+            "something to do: answer/ask/document only for a clear question that changes nothing; when unsure, the route "
+            "that acts (desktop when nothing else fits).")}},
     }
     ans = (post or post_json)(config.TYPESAFE_URL, os.environ.get("TYPESAFE_API_KEY") or config.TYPESAFE_API_KEY, body)
     return validate_choice(ans["answers"]["route"], available)["choice"]
@@ -159,7 +183,8 @@ def _agent_browser_installed() -> bool:
 
 
 
-def decide(utterance: str, available: dict[str, str], chat=llm.chat_json) -> str:
+def decide(utterance: str, available: dict[str, str], chat=llm.chat_json, front: str | None = None) -> str:
+    """The route for these words. `front`: 'The app in front is …' (read from the Mac when None on the live path)."""
     if len(available) <= 1:
         return "desktop"
     if ROUTER == "jev" and chat is llm.chat_json:
@@ -168,7 +193,8 @@ def decide(utterance: str, available: dict[str, str], chat=llm.chat_json) -> str
         except Exception as e:  # noqa: BLE001  (fall back to the text model)
             print(f"  ! jev router: {e}")
     menu = "\n".join(f"- {k}: {v}" for k, v in available.items())
-    front = front_context() if chat is llm.chat_json else ""
+    if front is None:
+        front = front_context() if chat is llm.chat_json else ""
     try:
         ans = chat(SYSTEM.format(menu=menu, names=", ".join(available), front=front + "\n" if front else ""), utterance,
                    max_tokens=400)
@@ -219,9 +245,9 @@ def handle(utterance: str, *, available: dict[str, str] | None = None, chat=llm.
     """screen: the request points at the app in front (spacedive/brain/settle.py): the phrase checks still run, the route
     model does not, and the answer is the click loop (None).
 
-    intent: what the intent model made of the words ("none", "task" …). A remark or a question then gets one quick
-    call (spacedive/modes/quick.py) that answers, looks at the screen, hands over to the routes, or stays quiet; `speaker`
-    speaks its answer from the first sentence."""
+    intent: what the intent model made of the words ("none", "task" …); kept for callers, the route model decides.
+    Held-key speech is never dropped: the route model picks an acting route unless it is a clear question, which is
+    answered (spacedive/modes/quick.py speaks it from the first sentence through `speaker`)."""
     from spacedive import lang
 
     lang.heard(utterance)  # replies follow the language of what was just said
@@ -271,10 +297,6 @@ def handle(utterance: str, *, available: dict[str, str] | None = None, chat=llm.
         if said is not None:
             print("  ⇢ route: document (Word's own count)")
             return said
-    if available is None and chat is llm.chat_json:
-        said = _quick(utterance, intent, speaker)
-        if said is not _ROUTE:
-            return said
     av = available if available is not None else available_routes()
     from spacedive import prep
 
@@ -289,10 +311,18 @@ def handle(utterance: str, *, available: dict[str, str] | None = None, chat=llm.
     talk.last_route = route
     pack = packs.active() if os.environ.get("SPACEDIVE_PACK") else None
     context = pack.context(utterance) if pack else ""
-    if route == "ignore":  # said while holding the key: talking to us, so answer out loud (spacedive/modes/answer.py)
-        from spacedive.modes import answer
+    if route == "cancel":  # "never mind": called off, said back so it is never a silent drop
+        return lang.t("Okay, lasse ich.", "Okay, dropped it.")
+    if route in ("answer", "ignore"):  # a clear question: answered out loud ("ignore" from an older prepared route)
+        talk.last_route = "answer"
+        said = _answer(utterance, speaker) if chat is llm.chat_json else _ROUTE
+        if said is not _ROUTE:
+            return said
+        if chat is not llm.chat_json:
+            from spacedive.modes import answer
 
-        return answer.handle(utterance)
+            return answer.handle(utterance)
+        route = talk.last_route = "desktop"  # the answer model sees something to do: the screen agent does it
     if route == "desktop":
         if guide.always() and chat is llm.chat_json:  # Settings → Show me how → Always: teach the screen task
             talk.last_route = "guide"
@@ -343,34 +373,28 @@ def handle(utterance: str, *, available: dict[str, str] | None = None, chat=llm.
 _ROUTE = object()  # the quick call says: a task, go on with the routes
 
 
-def _quick(utterance: str, intent: str | None, speaker: Any) -> Any:
-    """One fast call instead of the route model + the answer model (spacedive/modes/quick.py). Returns the reply ("" =
-    stay quiet), None for the click loop, or _ROUTE to go on with the route model."""
-    from spacedive.modes import quick
-
-    if not quick.wanted(utterance, intent):
-        return _ROUTE
+def _answer(utterance: str, speaker: Any) -> Any:
+    """The route model chose an answer. The quick call (spacedive/modes/quick.py, often already started while the key was held)
+    writes and speaks it. Returns the reply, or _ROUTE when the quick call sees something to do after all. Never silence:
+    held-key speech is meant for Spacedive, so a "silent" verdict or a failed call gets a reply from spacedive/modes/answer.py."""
+    from spacedive.modes import answer, quick
     from spacedive.voice import talk
 
-    if quick.obvious_screen(utterance):  # plainly about the screen: no model call to decide that
+    if not quick.enabled():
+        return answer.handle(utterance)
+    if quick.obvious_screen(utterance):  # plainly about the screen: no second model call to decide that
         quick.clear()
         r = quick.Result("screen")
     else:
-        if intent == "task":  # a task asked as a question: the route (and first screen step) is prepared meanwhile
-            from spacedive import prep
-
-            prep.start(utterance)
         r = quick.decide(utterance, speaker=speaker)
     from spacedive.voice import turn_timing
 
     turn_timing.mark("decided")
     print(f"  ⇢ quick: {r.kind} ({r.ms_first} ms to decide, {r.ms_total} ms in all)", flush=True)
-    if r.kind == "answer":
-        talk.last_route = "answer"
+    if r.kind == "answer" and r.text:
         return r.text
-    if r.kind == "silent":
-        talk.last_route = "ignore"
-        return ""
+    if r.kind == "task":
+        return _ROUTE
     if r.kind == "screen":
         from spacedive import prep
 
@@ -384,7 +408,7 @@ def _quick(utterance: str, intent: str | None, speaker: Any) -> Any:
         from spacedive.modes import explain
 
         return explain.handle(utterance)
-    return _ROUTE  # task, or the quick call failed: the route model decides as before
+    return answer.handle(utterance)
 
 
 def _reach(utterance: str, reach: Any) -> str:

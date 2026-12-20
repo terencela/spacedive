@@ -1,7 +1,7 @@
 """Something said while holding the talk key with nothing to do on screen: the model judges whether a reply fits.
 
 A question or a remark meant for Spacedive gets a short spoken reply (the chosen voice, e.g. ElevenLabs).
-Words meant for someone else, thinking aloud, half a sentence or noise get silence. Not a fixed rule: one call decides.
+Held-key speech is always meant for Spacedive, so it always gets a reply (unclear words: what was understood, and a question).
 """
 from __future__ import annotations
 
@@ -9,8 +9,8 @@ SYSTEM = (
     "You are Spacedive, a voice assistant on the user's Mac. The user said this to you out loud. "
     "Reply in {lang}, the language of the words just said, in one short spoken sentence (two only when asked for detail), plain words, no lists, no markdown. "
     "A playful question or a tongue twister gets a playful, witty answer. In German use ss instead of ß. "
-    "Judge first whether a reply fits. If the words are clearly meant for someone else, are thinking aloud, "
-    "half a sentence, or noise, reply with exactly one dash: -"
+    "The user held the talk key, so the words are meant for you: always reply. If they are unclear, say in one short "
+    "sentence what you understood and ask what to do."
 )
 
 

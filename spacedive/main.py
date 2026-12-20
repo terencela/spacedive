@@ -1322,9 +1322,7 @@ def run_option_space(s: Session) -> None:
                 try:
                     plan = ctrl.plan_for(text) or s.brain.evaluate(text)
                     print(f"  → final-fallback {plan}", flush=True)
-                    reply = exec_plan(plan)
-                    if reply:
-                        print(f"  ◀ final-fallback: {reply}", flush=True)
+                    exec_plan(plan)  # exec_plan shows and speaks the reply once; never a second line
                 except Exception as e:  # noqa: BLE001
                     from spacedive import applog
 

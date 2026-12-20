@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Fixed
+- Nothing you say while holding the talk key is dropped any more. "Unlike the first post" was sometimes ignored or answered with a description of the post; now anything that can be read as something to do is done, and only a clear question is answered. When it is unclear, Spacedive looks at the screen and works it out. "Never mind" is said back, and a reply is shown once.
+
 ### New
 - Spoken rules. Say "whenever I open Slack, mute notifications", "when I say focus, close Twitter and start a 25-minute timer" or "immer wenn ich Mail öffne, …". Spacedive repeats the rule and saves it when you say yes. The rule's task runs like anything you say, so risky steps still ask first. Ask "what rules do I have", "delete the Slack rule", "pause rules", or use `spacedive rules` in Terminal.
 - Clap to start a task: "when I clap twice, open Notes". The microphone listens for claps only after you make a clap rule or say "listen for claps", and only if Spacedive already has Microphone access. A dot on the menu-bar icon shows it is listening; "stop listening for claps" turns it off. The sound is checked on your Mac and dropped right away: nothing is recorded, kept or sent. Claps are not listened for while Spacedive speaks, while you hold the talk key, or during a call.

@@ -163,17 +163,21 @@ def _use(monkeypatch, answer):
     monkeypatch.setattr(router, "decide", lambda *a, **k: pytest.fail("the route model must not be asked"))
 
 
-def test_router_answer_skips_the_route_model(monkeypatch):
+def test_router_answer_is_written_and_spoken_by_the_quick_call(monkeypatch):
     _use(monkeypatch, REAL["What is Control Space?"])
     sp = FakeSpeaker()
-    said = router._quick("What is Control Space?", "none", sp)
+    said = router._answer("What is Control Space?", sp)
     assert said == "Hold Control and Space to talk to me, then let go when you are done."
     assert getattr(said, "spoken", False) and len(sp.said) == 1
 
 
-def test_router_silence(monkeypatch):
+def test_router_silent_verdict_still_gets_a_reply(monkeypatch):
+    """Held-key speech is meant for Spacedive: a SILENT verdict is never a silent drop."""
+    from spacedive.modes import answer
+
     _use(monkeypatch, "SILENT")
-    assert router._quick("so I told him we'd meet at noon, right", "none", FakeSpeaker()) == ""
+    monkeypatch.setattr(answer, "handle", lambda u: f"replied: {u}")
+    assert router._answer("so I told him we'd meet at noon, right", FakeSpeaker()) == "replied: so I told him we'd meet at noon, right"
 
 
 def test_router_screen_question_goes_to_the_screen_look(monkeypatch):
@@ -181,25 +185,20 @@ def test_router_screen_question_goes_to_the_screen_look(monkeypatch):
     from spacedive.modes import explain
 
     _use(monkeypatch, "SCREEN")
-    monkeypatch.setattr(prep, "start", lambda u: None)
     monkeypatch.setattr(prep, "route_for", lambda u: None)
     monkeypatch.setattr(explain, "handle", lambda u: f"looked: {u}")
-    assert router._quick("Where is the share button?", "task", None) == "looked: Where is the share button?"
+    assert router._answer("Where is the share button?", None) == "looked: Where is the share button?"
 
 
-def test_router_task_goes_on_to_the_routes(monkeypatch):
-    from spacedive import prep
-
+def test_router_task_verdict_acts(monkeypatch):
     _use(monkeypatch, "TASK")
-    started = []
-    monkeypatch.setattr(prep, "start", lambda u: started.append(u))
-    assert router._quick("Can you open Safari?", "task", None) is router._ROUTE
-    assert started == ["Can you open Safari?"]  # the route was being prepared while the quick call ran
+    assert router._answer("Can you open Safari?", None) is router._ROUTE
 
 
-def test_plain_command_never_asks_the_quick_model(monkeypatch):
-    monkeypatch.setattr(quick, "decide", lambda *a, **k: pytest.fail("no quick call for a plain command"))
-    assert router._quick("Open Safari and go to google.com", "task", None) is router._ROUTE
+def test_handle_asks_the_route_model_first_and_never_quick_for_a_command(monkeypatch):
+    monkeypatch.setattr(quick, "decide", lambda *a, **k: pytest.fail("no quick call for a command"))
+    av = {"desktop": "d", "answer": "a", "cancel": "c"}
+    assert router.handle("Unlike the first post", available=av, chat=lambda s, u, **k: {"route": "desktop"}) is None
 
 
 def test_deliver_does_not_speak_a_spoken_reply_twice(monkeypatch):

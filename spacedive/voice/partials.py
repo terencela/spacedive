@@ -82,9 +82,12 @@ def evaluate_partial(plan: Plan, *, silent_ms: float = 0.0, is_final: bool = Fal
     plan = guard.reroute(plan)  # a named field or shortcut: never an early Google open or a compound split
     reasons: list[str] = []
     addressed = float(plan.args.get("addressed") or 0)
-    if addressed < 0.5 and plan.action == "none":
-        reasons.append(f"addressed={addressed} action=none → ignore")
-        return PartialDecision("ignore", plan, "not a command", reasons)
+    if plan.action == "none" and is_final:  # held-key speech is said to Spacedive: the router decides, never dropped
+        reasons.append(f"addressed={addressed} action=none, final → router")
+        return PartialDecision("act", plan, "to the router", reasons)
+    if addressed < 0.5 and plan.action == "none":  # a partial: nothing early, the whole sentence decides at key up
+        reasons.append(f"addressed={addressed} action=none → wait for the final")
+        return PartialDecision("ignore", plan, "the whole sentence decides", reasons)
 
     if plan.action == "none" or plan.confidence < INTENT_CONFIDENCE:
         reasons.append(f"action={plan.action} conf={plan.confidence:.2f} → wait")

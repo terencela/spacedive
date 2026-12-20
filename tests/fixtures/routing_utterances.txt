@@ -1,0 +1,396 @@
+# Routing eval: front|expect|words. expect: task (any route that acts), answer (a route that only answers),
+# cancel (the user calls it off). Every third line (2, 5, 8 … counting from 0) is the held-out set.
+# Fronts: S Safari LinkedIn feed, M Mail inbox, F Finder, W Word document, K Keynote slides, J Safari job application form,
+# Y System Settings, P Spotify, N Notes, X Excel, R Freeform board, D Preview PDF, G Safari Google results, T Terminal
+## web: like, unlike, comment, share, open, click
+S|task|Unlike the first post
+S|task|Like the first post
+S|task|Unlock the first post
+S|task|unlike the first
+S|task|like the second post please
+S|task|can you like that post from Anna
+S|task|could you please unlike the post I just liked
+S|task|hey uh like the top post
+S|task|Like den ersten Post
+S|task|Gefällt mir beim ersten Beitrag
+S|task|Entferne mein Like beim ersten Beitrag
+S|task|comment congrats on the first post
+S|task|write a comment under this post saying great work
+S|task|Kommentiere den zweiten Beitrag mit Glückwunsch
+S|task|share the first post
+S|task|repost this
+S|task|Teile den ersten Beitrag
+S|task|follow the guy who wrote the first post
+S|task|connect with Yahia
+S|task|open the first post
+S|task|click on see more
+S|task|klick auf mehr anzeigen
+S|task|scroll to the next post
+S|task|open my notifications
+S|task|go to my profile
+S|task|heart the first one
+S|task|give the first post a like
+S|task|the first post needs a like
+S|task|smash that like button on the top post
+S|task|undo the like
+S|task|save this post
+S|task|send this post to Anna
+S|task|open LinkedIn messages and reply to Finn
+S|task|accept all connection requests
+G|task|open the third result
+G|task|click the wikipedia link
+G|task|search for flights to Lisbon
+G|task|look up the weather in Zurich
+G|task|Such nach Hotels in Bern
+G|task|go to youtube
+G|task|open github dot com
+G|task|book a table for two at Zeughauskeller tomorrow at 7
+## mail
+M|task|reply to the last email from Anna and say I'll be there
+M|task|delete this email
+M|task|lösch die Mail
+M|task|archive all newsletters
+M|task|forward this to Finn
+M|task|mark everything as read
+M|task|write an email to Sam about lunch on Friday
+M|task|Schreib Lena eine Mail, dass ich später komme
+M|task|move this mail to the invoices folder
+M|task|flag this
+M|task|can you answer this email politely
+M|task|draft a reply saying no thanks
+M|task|send it
+M|task|attach the PDF from my downloads
+M|task|unsubscribe from this newsletter
+M|answer|who sent me the last email?
+M|answer|what does this email say?
+M|answer|was steht in der Mail?
+M|answer|do I have any email from Anna today?
+## files
+F|task|rename this file to invoice march
+F|task|move the screenshots to a new folder called old
+F|task|delete everything in downloads older than a month
+F|task|open my downloads
+F|task|create a folder called taxes 2026
+F|task|zip these files
+F|task|Verschieb die PDFs in den Ordner Rechnungen
+F|task|Erstelle einen Ordner namens Fotos
+F|task|empty the trash
+F|task|duplicate this file
+F|task|sort by date
+F|task|show hidden files
+F|answer|how big is this folder?
+F|answer|where did I save the contract?
+F|answer|wie viele Dateien sind im Ordner?
+## documents
+W|task|change this one line to say we ship in March
+W|task|make the title bold
+W|task|fix the typos
+W|task|fix this
+W|task|make this nicer
+W|task|make this paragraph shorter
+W|task|rewrite the intro in a friendlier tone
+W|task|translate this paragraph into German
+W|task|add a heading called Results
+W|task|Mach die Überschrift größer
+W|task|Korrigier die Rechtschreibung
+W|task|Ändere den zweiten Satz
+W|task|replace Zurich with Basel everywhere
+W|task|delete the last paragraph
+W|task|insert a table with three columns
+W|task|this sentence is crap, make it better
+W|task|save it as PDF
+W|answer|summarise this document
+W|answer|how many words is this?
+W|answer|what is this document about?
+W|answer|fass das Dokument zusammen
+D|answer|what does page three say about the deadline?
+D|task|highlight the second paragraph
+D|task|sign this PDF
+D|answer|is there a cancellation clause in here?
+## slides
+K|task|make these slides better
+K|task|make this slide prettier
+K|task|add a new slide called Roadmap
+K|task|change the background to dark blue
+K|task|Mach die Folien schöner
+K|task|füg eine Folie mit dem Titel Ziele hinzu
+K|task|put a picture of a mountain on this slide
+K|task|delete slide four
+K|task|make the font bigger on all slides
+K|task|start the presentation
+K|task|align these boxes
+K|answer|how many slides do I have?
+K|answer|what's on the next slide?
+## forms
+J|task|fill in this job application
+J|task|fill out the form with my details
+J|task|Füll das Formular aus
+J|task|füll die Bewerbung aus
+J|task|put my email in the email field
+J|task|upload my CV
+J|task|tick the terms box and submit
+J|task|select Switzerland as country
+J|task|enter my phone number
+J|task|submit the application
+J|answer|which fields are still empty?
+J|answer|what do they want in the motivation field?
+## settings
+Y|task|turn on dark mode
+Y|task|turn off bluetooth
+Y|task|Mach den Dark Mode an
+Y|task|make the screen brighter
+Y|task|connect to my AirPods
+Y|task|change the wallpaper
+Y|task|set the display to sleep after 10 minutes
+Y|task|turn on do not disturb
+Y|task|Schalte WLAN aus
+Y|task|make the text bigger
+Y|answer|which wifi am I on?
+Y|answer|what macOS version do I have?
+## apps
+F|task|open Safari
+F|task|open Spotify
+F|task|quit Word
+F|task|Öffne Mail
+F|task|close all windows
+F|task|switch to Keynote
+F|task|launch Xcode
+F|task|bring up the calculator
+F|task|open the app I used yesterday
+N|task|add milk to my shopping list
+N|task|make a note: call the bank tomorrow
+N|task|Notiere: Zahnarzt am Montag
+N|task|remind me at 5 to call mom
+N|task|Erinnere mich morgen um 9 an den Termin
+N|task|create a calendar event lunch with Anna on Friday at noon
+N|task|every Monday at 9 send me the weather
+N|answer|what's on my calendar tomorrow?
+N|answer|was steht heute im Kalender?
+X|task|sum column B
+X|task|make a chart of this table
+X|task|sort this by revenue
+X|task|Färbe die negativen Zahlen rot
+X|answer|what's the total in column C?
+## media
+P|task|play some jazz
+P|task|skip this song
+P|task|pause
+P|task|turn it up
+P|task|Spiel das nächste Lied
+P|task|Mach leiser
+P|task|play my discover weekly
+P|task|like this song
+P|task|add this song to my favorites
+P|task|shuffle on
+P|answer|what song is this?
+P|answer|wer singt das?
+P|task|play the first video
+G|task|play the video
+## system
+T|task|take a screenshot
+T|task|lock the screen
+T|task|mute
+T|task|Mach einen Screenshot
+T|task|run the tests
+T|task|clear the terminal
+T|task|restart the app
+T|task|close this window
+T|task|minimize everything
+T|task|open a new tab
+T|task|Neuer Tab
+T|answer|what does this error mean?
+T|answer|why did the build fail?
+## creative, drawing
+R|task|make a circle
+R|task|make a star
+R|task|draw a house
+R|task|draw a cat on the board
+R|task|Zeichne einen Kreis
+R|task|mal einen Stern
+R|task|add a sticky note that says ideas
+R|task|make it blue
+R|task|make the circle bigger
+R|task|connect these two boxes with an arrow
+R|task|make something cool
+R|task|draw a smiley face
+R|task|write hello in big letters
+R|task|Mach den Stern gelb
+R|task|put three boxes in a row
+## vague, slang, odd phrasings, slips
+S|task|do the thing with the first post
+S|task|that post, thumbs up
+S|task|yeah like it
+S|task|gimme a like on that one
+S|task|nah unlike it
+S|task|the top one, like
+S|task|first post. like.
+W|task|ugh this looks awful, fix it
+W|task|make it pop
+W|task|clean this up
+W|task|less words
+W|task|more formal
+K|task|jazz it up
+K|task|this slide sucks
+M|task|get rid of this
+M|task|nuke all the spam
+M|task|bin it
+F|task|tidy up my desktop
+F|task|sort this mess out
+Y|task|too bright
+P|task|louder
+P|task|next
+P|task|this song is shit, skip
+S|task|scroll
+S|task|go back
+S|task|again
+S|task|same for the next one
+S|task|now the second one
+W|task|undo
+W|task|und jetzt fett
+W|task|Mach das hübscher
+K|task|mach mal schöner
+M|task|weg damit
+S|task|liken
+S|task|den ersten Post liken
+S|task|ersten Beitrag liken bitte
+S|task|Like nicht mehr den ersten Post
+S|task|unlike the fist post
+S|task|unlink the first post
+S|task|on like the first post
+S|task|I like the first post
+S|task|un like the first post
+G|task|open the thirt result
+M|task|reply to Ana sayin ok
+W|task|bolt the title
+## fillers and polite forms
+S|task|hey, could you please like the first post
+S|task|uh, um, open my messages
+S|task|so, like, can you scroll down
+S|task|okay so delete this
+M|task|hey can you reply to this one saying thanks
+M|task|would you mind archiving this
+M|task|kannst du bitte die Mail löschen
+M|task|könntest du Anna antworten, dass es passt
+F|task|äh öffne mal Downloads
+F|task|I want to rename this file to notes
+F|task|I need you to move this to the desktop
+W|task|could you make the title red
+W|task|would you be so kind and fix the spelling
+W|task|please make it shorter
+W|task|bitte kürzer
+K|task|can you add a slide
+K|task|würdest du die Folie löschen
+Y|task|can you turn the volume down
+Y|task|kannst du das WLAN ausschalten
+P|task|could you play something chill
+P|task|please skip
+## swearing mixed in
+S|task|fucking like the first post already
+S|task|unlike that damn post
+M|task|delete this shit email
+M|task|lösch die scheiß Mail
+W|task|fix this damn sentence
+K|task|make these goddamn slides better
+P|task|turn this crap off
+F|task|move the bloody file to the desktop
+Y|task|turn off the stupid bluetooth
+T|task|close this fucking window
+## questions that stay answers
+S|answer|who wrote the first post?
+S|answer|what does the first post say?
+S|answer|how many likes does the first post have?
+S|answer|did I already like the first post?
+S|answer|was steht im ersten Beitrag?
+S|answer|what's on my screen?
+S|answer|what is on the screen right now?
+S|answer|where is the share button?
+S|answer|wo ist der Teilen-Knopf?
+F|answer|how much is 18% of 2340?
+F|answer|what's 17 times 23?
+F|answer|wie viel ist 15 Prozent von 80?
+F|answer|what time is it in Tokyo?
+F|answer|what's the capital of Australia?
+F|answer|who are you?
+F|answer|what can you do?
+F|answer|was kannst du?
+F|answer|how do I take a screenshot on a Mac?
+F|answer|wie mache ich einen Screenshot?
+F|answer|what is like in Python?
+F|answer|what does unlike mean?
+F|answer|is it going to rain tomorrow?
+F|answer|tell me a joke
+F|answer|erzähl mir einen Witz
+F|answer|how are you?
+F|answer|wie geht's dir?
+F|answer|what's the difference between like and love on LinkedIn?
+F|answer|explain what an API is
+F|answer|why is the sky blue?
+F|answer|what day is it today?
+W|answer|what's the word count?
+W|answer|is this sentence correct?
+W|answer|what does this word mean?
+## questions that should act
+F|task|can you open Safari?
+F|task|kannst du Safari öffnen?
+S|task|can you like the first post?
+S|task|could you unlike the first post?
+M|task|can you delete this email?
+M|task|kannst du Anna schreiben?
+W|task|can you fix the typos?
+K|task|can you make these slides better?
+J|task|can you fill in this job application?
+Y|task|can you turn on dark mode?
+P|task|can you play some music?
+R|task|can you draw a star?
+S|task|would you like the first post?
+S|task|why don't you like the first post
+## cancels
+S|cancel|never mind
+S|cancel|forget it
+S|cancel|vergiss es
+M|cancel|ach, vergiss es
+W|cancel|nah, never mind
+F|cancel|no wait, forget it
+## more web, mail, docs in German and English
+S|task|zeig mir meine Nachrichten
+S|task|öffne den ersten Beitrag
+S|task|schreib unter den Beitrag: super Arbeit
+S|task|folge Yahia
+G|task|öffne das zweite Ergebnis
+G|task|geh zu Google Maps
+M|task|beantworte die letzte Mail mit ja
+M|task|markiere alle als gelesen
+M|task|leite das an Finn weiter
+W|task|mach den Text fett
+W|task|füg eine Tabelle ein
+W|task|ersetze Zürich durch Basel
+K|task|lösch die vierte Folie
+J|task|trag meine Adresse ein
+J|task|lad meinen Lebenslauf hoch
+J|task|schick die Bewerbung ab
+X|task|summiere Spalte B
+X|task|mach ein Diagramm daraus
+P|task|spiel was Entspanntes
+P|task|überspring das Lied
+T|task|schließ das Fenster
+T|task|sperr den Bildschirm
+F|task|leer den Papierkorb
+N|task|füg Milch zur Einkaufsliste hinzu
+N|task|jeden Montag um 9 schick mir das Wetter
+R|task|zeichne ein Haus
+R|task|mach einen Pfeil zwischen den Boxen
+R|task|mach es blau
+S|task|copy the link of the first post
+S|task|report this post
+S|task|hide this post
+S|task|pin this post
+S|task|open the comments on the first post
+S|task|reply to the top comment with thanks
+M|task|block this sender
+M|task|print this email
+W|task|print this
+W|task|export as PDF and send it to Anna
+K|task|duplicate this slide
+K|task|move this slide to the end
+X|task|freeze the top row
+X|task|fill down the formula
