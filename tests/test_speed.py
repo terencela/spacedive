@@ -190,7 +190,8 @@ def test_blocked_then_look_not_found_still_blocks(monkeypatch):
     a.locate.return_value = {"found": False, "reason": "not sure", "latency_ms": 200, "usage": {}}
     act(a, decision("BLOCKED", "BLOCKED"))
     a.desktop.click_at.assert_not_called()
-    assert a.state["status"] == "blocked" and "Not found" in a.state["last_error"]
+    assert a.state["status"] == "blocked" and "found nothing" in a.state["last_error"]
+    assert a.state["last_error"].startswith("Stopped: ")  # said in plain words, never "blocked"
 
 
 def test_look_and_click_rejects_a_screen_that_changed_while_looking(monkeypatch):

@@ -482,3 +482,8 @@ def test_goal_max_year_and_price_are_enforced():
     assert rc.filter_constraints(goal, [older, newer, pricey]) == [older]
 
 
+
+
+def test_the_step_line_never_says_blocked():
+    assert "BLOCKED" not in loop.describe_step(None, "BLOCKED", None)
+    assert loop.describe_step(None, "DONE", None) in ("Done", "Fertig")

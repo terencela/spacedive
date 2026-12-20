@@ -520,6 +520,8 @@ class Agent:
                         state["status"] = "ready"  # a correction came in after the check above: not done yet
                         return self.snapshot()
                     state["status"] = "done" if selected == "DONE" else "blocked"
+                    if selected == "BLOCKED" and not state.get("last_error"):
+                        state["last_error"] = self._missing_line(screen)
                     state["elapsed_ms"] = self._elapsed()
                     self._notify(None, selected)
                     return self.snapshot()
@@ -1604,7 +1606,7 @@ class Agent:
             return self.snapshot()
         if not found.get("found"):
             state["status"] = "blocked"
-            state["last_error"] = f"Not found on the screen: {found.get('reason', '')}".strip()
+            state["last_error"] = self._missing_line(screen)
             self._notify(None, "BLOCKED")
             return self.snapshot()
         x, y = vision.to_screen(found["centre"], view)
@@ -1657,6 +1659,15 @@ class Agent:
         self._executed(action, LOOK, decision, screen, None, None, operation=gesture or LOOK)
         self._update_status()
         return self.snapshot()
+
+    def _missing_line(self, screen: dict[str, Any]) -> str:
+        """What the person hears when the task cannot go on: what was looked at and what was not found."""
+        goal = " ".join(str(self.state.get("base_goal") or self.state.get("goal") or "").split())
+        goal = goal[:80] + ("…" if len(goal) > 80 else "")
+        where = str(screen.get("title") or screen.get("app") or "").strip()[:60]
+        return "Stopped: " + lang.t("Ich habe {w} gelesen und angeschaut, aber nichts gefunden, womit „{g}“ geht.",
+                                    "I read and looked at {w}, but found nothing there that does “{g}”.",
+                                    w=f"“{where}”" if where else lang.t("den Bildschirm", "the screen"), g=goal)
 
     def stale(self, error: StaleScreen) -> None:
         """A decision was rejected before input. Re-observe; give up on a choice that keeps failing."""
@@ -1824,7 +1835,8 @@ def shape_actions(screen: dict[str, Any], goal: str) -> dict[str, Any]:
 
 def describe_step(action: dict[str, Any] | None, operation: str, text: str | None) -> str:
     if action is None:
-        return operation
+        # Never the raw word: the panel and the log line say it plainly.
+        return {"BLOCKED": lang.t("Kann nicht weiter", "Can't go on"), "DONE": lang.t("Fertig", "Done")}.get(operation, operation)
     label = action["label"]
     if operation == "TYPE_TEXT":
         return f"Type “{text}” into {label}"
