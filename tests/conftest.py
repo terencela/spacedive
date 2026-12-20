@@ -15,6 +15,7 @@ _os0.environ["SPACEDIVE_FRESH_PROBE"] = "off"  # setup never starts the real app
 import tempfile as _tempfile0
 
 _os0.environ["SPACEDIVE_LOG_DIR"] = _tempfile0.mkdtemp(prefix="spacedive-test-logs-")  # tests never write ~/Library/Logs
+_os0.environ["SPACEDIVE_RULES"] = _os0.path.join(_tempfile0.mkdtemp(prefix="spacedive-test-rules-"), "rules.json")  # never the real rules
 
 import pytest
 

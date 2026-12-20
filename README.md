@@ -110,6 +110,8 @@ flowchart LR
 - **Instant commands.** Scrolling, tabs, zoom, keys, clicks at the pointer, opening apps: no model, no key, no wait.
 - **Your model, or none.** OpenRouter, Gemini, your ChatGPT plan, or every model on your Mac.
 - **Asks before risky steps.** Send, delete, pay and post wait for your yes.
+- **Rules you say once.** "Whenever I open Slack, mute notifications" or "when I say focus, close Twitter": it repeats the rule and keeps it after your yes.
+- **Clap to start.** "When I clap twice, open Notes." It listens for claps only after you ask, on your Mac, and records nothing.
 - **You can always stop it.** ⌃Space or Esc stops it. Move the mouse and you take over.
 
 <p align="center">

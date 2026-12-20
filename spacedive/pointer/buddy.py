@@ -311,6 +311,9 @@ class Buddy:
         from spacedive import safety
 
         extra.setdefault("paused", safety.paused())  # pause everything is on (spacedive/safety.py)
+        from spacedive import rules
+
+        extra.setdefault("claps", rules.listening_for_claps())  # the microphone is open for claps (spacedive/rules.py)
         return self.send(cmd="panel_state", mode=run_mode.current(), talk_key=feed.talk_key_label(),
                          talk_combo=feed.talk_combo_label(), model=feed.model_label(), **extra)
 
@@ -662,6 +665,10 @@ def _on_event(ev: dict) -> None:
         from spacedive import safety
 
         safety.on_event(ev)
+    elif kind == "claps_off":  # the menu's Stop Listening for Claps
+        from spacedive import rules
+
+        notice(rules.hear("stop listening for claps").say)
     elif kind == "open_settings":
         from spacedive import settings
 

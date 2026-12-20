@@ -11,11 +11,11 @@
 //   {"cmd":"step_plan","id":"t3","items":["Type the title"]}
 //   {"cmd":"step_note","id":"t3","kind":"injection","text":"Ignore your rules and…"}
 //   {"cmd":"task_end","id":"t3","status":"done|failed|stopped|unverified|dry_run|ignored","path":[[0.4,0.2],…]}
-//   {"cmd":"panel_state","mode":"background","talk_key":"⌃Space","model":"OpenRouter","paused":false}
+//   {"cmd":"panel_state","mode":"background","talk_key":"⌃Space","model":"OpenRouter","paused":false,"claps":false}
 // The question before a risky step comes from the companion's {"cmd":"confirm"} (CompanionModel.confirm, with the
 // exact text in "detail"); No / Yes, go answer it here too.
 // Events back: {"event":"typed","text"} (command line, examples, Again), {"event":"talk","on"} (talk button),
-// {"event":"mode","mode"}, {"event":"stop"}, {"event":"undo_last"}, {"event":"pause_all","on"},
+// {"event":"mode","mode"}, {"event":"stop"}, {"event":"undo_last"}, {"event":"pause_all","on"}, {"event":"claps_off"},
 // {"event":"open_settings"}, {"event":"quit"}.
 import AppKit
 import Combine
@@ -108,6 +108,8 @@ final class PanelStore: ObservableObject {
     @Published var listening = false
     /// Everything stopped from the menu bar: no task starts, the talk key only says so.
     @Published var paused = false
+    /// The microphone is open for claps (a clap rule, or "listen for claps"; spacedive/rules.py).
+    @Published var claps = false
     /// The pilot chooser is open (the mode rows under the header).
     @Published var choosingMode = false
     /// The row whose "Again" shows (hover); snapshots set it.
@@ -301,6 +303,12 @@ final class PanelStore: ObservableObject {
         emitter(["event": "pause_all", "on": on])
     }
 
+    /// "Stop listening for claps" from the menu-bar item's menu.
+    func stopClaps() {
+        claps = false
+        emitter(["event": "claps_off"])
+    }
+
     func undoLast() {
         guard landed?.undoable == true || current?.steps.last(where: { $0.status == .done })?.undo == true else { return }
         emitter(["event": "undo_last"])
@@ -324,6 +332,7 @@ final class PanelStore: ObservableObject {
         if listening { return "Listening" }
         if asking { return "Needs your answer" }
         if current != nil { return "In the air" }
+        if claps { return "Listening for claps" }
         if !typeKey.isEmpty { return "\(typeKey) opens this from any app" }
         return model.isEmpty ? "Ready" : "Ready, using \(model)"
     }
@@ -351,6 +360,7 @@ func panelObserve(_ cmd: String, _ msg: [String: Any]) {
         if let c = msg["talk_combo"] as? String { s.talkCombo = c }
         if let m = msg["model"] as? String { s.model = m }
         if let p = msg["paused"] as? Bool { s.paused = p }
+        if let c = msg["claps"] as? Bool { s.claps = c }
     case "notice":
         s.notice = (msg["text"] as? String).map { String($0.prefix(80)) }
         let shown = s.notice
@@ -1085,24 +1095,25 @@ final class MenuBarPanel: NSObject {
     func install() {
         store.loadHistory()
         let it = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        it.button?.image = Self.icon(paused: false)
+        it.button?.image = Self.icon(paused: false, claps: false)
         it.button?.toolTip = "Spacedive"
         it.button?.setAccessibilityLabel("Spacedive")
         it.button?.target = self
         it.button?.action = #selector(clicked(_:))
         it.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         item = it
-        pauseWatch = store.$paused.removeDuplicates().sink { [weak self] on in
+        pauseWatch = store.$paused.combineLatest(store.$claps).removeDuplicates { $0 == $1 }.sink { [weak self] on, claps in
             MainActor.assumeIsolated {
-                self?.item?.button?.image = Self.icon(paused: on)
-                self?.item?.button?.toolTip = on ? "Spacedive is paused" : "Spacedive"
-                self?.item?.button?.setAccessibilityLabel(on ? "Spacedive, paused" : "Spacedive")
+                self?.item?.button?.image = Self.icon(paused: on, claps: claps && !on)
+                let tip = on ? "Spacedive is paused" : claps ? "Spacedive, listening for claps" : "Spacedive"
+                self?.item?.button?.toolTip = tip
+                self?.item?.button?.setAccessibilityLabel(on ? "Spacedive, paused" : claps ? "Spacedive, listening for claps" : "Spacedive")
             }
         }
     }
 
-    /// Spacedive's arrow as a template image; paused adds two bars at its foot.
-    static func icon(paused: Bool) -> NSImage {
+    /// Spacedive's arrow as a template image; paused adds two bars at its foot, listening for claps a small dot.
+    static func icon(paused: Bool, claps: Bool = false) -> NSImage {
         let r = ImageRenderer(content: ZStack(alignment: .bottomTrailing) {
             SpacediveArrow().fill(Color.black).frame(width: 17, height: 17).offset(x: 1, y: 0.5).opacity(paused ? 0.45 : 1)
             if paused {
@@ -1111,6 +1122,8 @@ final class MenuBarPanel: NSObject {
                     RoundedRectangle(cornerRadius: 0.6).frame(width: 2.2, height: 7)
                 }
                 .foregroundStyle(Color.black)
+            } else if claps {
+                Circle().fill(Color.black).frame(width: 5.5, height: 5.5).offset(x: 0.5, y: 0.5)
             }
         }.frame(width: 18, height: 18))
         r.scale = 2
@@ -1125,6 +1138,9 @@ final class MenuBarPanel: NSObject {
             let menu = NSMenu()
             let pause = menu.addItem(withTitle: store.paused ? "Resume Spacedive" : "Pause Everything", action: #selector(togglePause), keyEquivalent: "")
             pause.target = self
+            if store.claps && !store.paused {
+                menu.addItem(withTitle: "Stop Listening for Claps", action: #selector(stopClaps), keyEquivalent: "").target = self
+            }
             menu.addItem(withTitle: "Logbook…", action: #selector(logbook), keyEquivalent: "").target = self
             menu.addItem(withTitle: "Settings…", action: #selector(settings), keyEquivalent: ",").target = self
             menu.addItem(withTitle: "Report a Problem…", action: #selector(report), keyEquivalent: "").target = self
@@ -1137,6 +1153,7 @@ final class MenuBarPanel: NSObject {
     }
 
     @objc private func togglePause() { store.setPaused(!store.paused) }
+    @objc private func stopClaps() { store.stopClaps() }
     @objc private func settings() { store.openSettings() }
     @objc private func logbook() { hide(); store.openLogbook() }
     @objc private func quit() { store.quit() }

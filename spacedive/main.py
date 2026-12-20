@@ -10,6 +10,7 @@
     uv run spacedive --text "..." --dry-run                        # plan only
     spacedive --dry-run "open my Downloads"                       # plan on the real screen, show, post nothing
     spacedive demo                                                 # scripted dry run, no key needed
+    spacedive rules [delete N | pause [N] | resume [N]]            # spoken rules ("whenever I open Slack, …")
     uv run spacedive --goal "Open Safari and search for …"  # tool loop, no mic
 """
 from __future__ import annotations
@@ -565,6 +566,17 @@ def handle(brain: Brain, speaker: Speaker, utterance: str, dry: bool, depth: int
             trail.record("result", "selection read aloud", action="read_aloud", chars=len(said))
             deliver(speaker, utterance, said, dry)
             return True
+        from spacedive import rules
+
+        heard = rules.hear(utterance)  # "whenever I open Slack, …", "yes" to save it, "what rules do I have", a phrase
+        if heard is not None and not heard.goal:
+            trail.record("result", "rules", action="rules")
+            if heard.say:
+                deliver(speaker, utterance, heard.say, dry)
+            return True
+        if heard is not None:  # a phrase rule: its goal runs instead, on the same path as anything said
+            print(f"  ⇢ rule {heard.rule.id if heard.rule else ''}: {heard.goal}", flush=True)
+            utterance = heard.goal
     OVERLAY.set("thinking", f"{utterance}")
     plan = plan or brain.evaluate(utterance)
     plan = guard.reroute(plan)  # a named shortcut or on-screen field keeps the command on the screen in front
@@ -1006,6 +1018,29 @@ def run_capslock(s: Session) -> None:
             break
 
 
+def _said_at_once(text: str) -> tuple[str, str] | None:
+    """The talk-key path's own early answers. ("say", line) or ("copy", line): answered here ("" = nothing to say);
+    ("goal", goal): a phrase rule turned the words into its goal; None: the words go on to the planner."""
+    from spacedive import read_aloud, rules
+
+    try:
+        heard = rules.hear(text)
+    except Exception as e:  # noqa: BLE001  (a broken rules file never stops a command)
+        print(f"  ! rules: {e}", flush=True)
+        heard = None
+    if heard is not None:
+        return ("goal", heard.goal) if heard.goal else ("say", heard.say)
+    if read_aloud.wants_copy(text):  # "copy the answer": the last reply, in full, on the clipboard
+        return "copy", read_aloud.copy_reply(_LAST_REPLY[0])
+    said = read_aloud.handle(text)  # "read this aloud": the selected text, spoken as data, never run
+    if said is not None:
+        from spacedive.voice import talk
+
+        talk.last_route = "answer"
+        return "say", said
+    return None
+
+
 def run_option_space(s: Session) -> None:
     """Everyday mode: hold F8 (key 100) → live mic line in the pill → act. Idle does nothing.
 
@@ -1152,6 +1187,23 @@ def run_option_space(s: Session) -> None:
                 again = _LAST_REPLY[0] or lang.t("Noch nichts zu wiederholen.", "Nothing to repeat yet.")
                 print(f"🗣  {text}  ↺ {again}", flush=True)
                 deliver(s.speaker, text, again, s.args.dry_run)
+                _buddy_idle()
+                ctrl.reset_utterance()
+                return
+            # -- said at once, never planned: rules ("whenever I open Slack, …", "yes", "pause rules"), the selection
+            # read aloud, the last answer copied. A phrase rule's words become its goal and go on below.
+            said = _said_at_once(text)
+            if said is not None and said[0] == "goal":
+                print(f"🗣  {text}  ⇢ rule: {said[1]}", flush=True)
+                text = said[1]
+            elif said is not None:
+                print(f"🗣  {text}  ✓ {said[1][:80]}", flush=True)
+                last = _LAST_REPLY[0]
+                if said[1]:
+                    deliver(s.speaker, text, said[1], s.args.dry_run)
+                if said[0] == "copy":
+                    _LAST_REPLY[0] = last  # "Copied." is not the answer: asking again copies the answer again
+                OVERLAY.hide()
                 _buddy_idle()
                 ctrl.reset_utterance()
                 return
@@ -1367,6 +1419,7 @@ def run_option_space(s: Session) -> None:
                 return
             session["holding"] = False
             session["via_click"] = False
+            session["released_at"] = time.monotonic()  # claps are not listened for right after the talk key
             # Arm long enough for the final transcript + PartialController decide
             # (brain.evaluate can take >3s when a wait-decide was already in flight).
             session["armed_until"] = time.monotonic() + 12.0
@@ -1462,10 +1515,13 @@ def run_option_space(s: Session) -> None:
         flush=True,
     )
     OVERLAY.hide()
+    rule_engine = _start_rules(s, session, on_typed)
     try:
         while True:
             time.sleep(0.5)
     finally:
+        if rule_engine is not None:
+            rule_engine.stop()
         OVERLAY.on_click = None
         ctrl.close()
         with lock:
@@ -1474,6 +1530,37 @@ def run_option_space(s: Session) -> None:
         if eng is not None:
             eng.stop()
         OVERLAY.hide()
+
+
+def _start_rules(s: Session, session: dict, on_typed: Callable[[str], Any]) -> Any:
+    """Rules in the running app (spacedive/rules.py): app and clap triggers run their goal as if it was typed, so the same
+    checks and questions apply. Claps are not listened for while Spacedive speaks, while the talk key is held (and
+    just after), or while everything is paused. Returns the engine, or None when it could not start."""
+    from spacedive import rules, safety
+
+    def run(goal: str, rule: Any) -> None:
+        OVERLAY.set("heard", lang.t("Regel: {rule}", "Rule: {rule}", rule=rules.describe(rule)), revert_after=1.5)
+        on_typed(goal)
+
+    def quiet() -> str:
+        now = time.monotonic()
+        if s.speaker.speaking() or now - (getattr(s.speaker, "spoke_until", 0.0) or 0.0) < 0.8:
+            return "speaking"
+        if session.get("holding") or now - float(session.get("released_at", 0.0)) < 1.0:
+            return "talk key"
+        if safety.paused():
+            return "paused"
+        return ""
+
+    from spacedive import control as _control
+
+    try:
+        return rules.start_in_app(run, busy=lambda: _control.task_active() or bool(session.get("holding")), quiet=quiet)
+    except Exception as e:  # noqa: BLE001  (rules are extra: talking still works)
+        from spacedive import applog
+
+        print("  ! " + applog.error("rules", "rules could not start", e), flush=True)
+        return None
 
 
 def run_always_on(s: Session) -> None:
@@ -2025,6 +2112,10 @@ def _main() -> None:
         from spacedive import settings
 
         return settings.main(["onboarding"])
+    if sys.argv[1:2] == ["rules"]:  # spacedive rules [list|delete|pause|resume|claps]: spoken rules (spacedive/rules.py)
+        from spacedive import rules
+
+        return rules.main(sys.argv[2:])
     if sys.argv[1:2] == ["doctor"]:
         from spacedive import doctor
 
