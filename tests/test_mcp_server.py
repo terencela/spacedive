@@ -328,3 +328,10 @@ def test_the_command_takes_no_arguments(capsys):
     assert mcp_server.main(["--http", "8080"]) == 2
     assert mcp_server.main(["--help"]) == 0
     assert "spacedive mcp" in capsys.readouterr().out
+
+
+def test_the_version_is_the_running_code():
+    import tomllib
+
+    want = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text())["project"]["version"]
+    assert mcp_server._version() == want

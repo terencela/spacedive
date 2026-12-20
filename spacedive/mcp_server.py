@@ -111,6 +111,15 @@ class BadArguments(ValueError):
 
 
 def _version() -> str:
+    """The version of the code that runs (its pyproject.toml), like `spacedive status`; else the package's."""
+    try:
+        from spacedive import easyrun
+
+        v = easyrun.version()
+        if v and v != "?":
+            return v
+    except Exception:  # noqa: BLE001
+        pass
     from spacedive import main
 
     return main._version()
