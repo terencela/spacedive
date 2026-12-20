@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.5.5 (2026-12-20)
 
 ### New
 - `spacedive mcp`: Claude Code, Codex, Cursor and other MCP clients can hand Spacedive a task (`claude mcp add spacedive -- spacedive mcp`). Tools: run a task, a screenshot of the front window, its controls, status and stop. Risky steps still ask on the Mac itself, so the calling agent can never approve them.
