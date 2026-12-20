@@ -914,12 +914,23 @@ struct LandingCard: View {
             }
             Text(item.title).font(SD.Font.body).foregroundStyle(SD.ink2).lineLimit(2)
             if let reply = item.reply {
-                Text(reply).font(SD.Font.body).foregroundStyle(SD.ink).textSelection(.enabled)
-                    .lineLimit(8).truncationMode(.tail)  // the whole answer goes to Copy; the card shows the start
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(9).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(SD.paperRaised))
-                    .accessibilityLabel("Answer: \(reply)")
+                // The whole answer: a long one scrolls inside the card, can be selected, and Copy takes all of it.
+                Group {
+                    if reply.count > 360 {
+                        ScrollView(.vertical) {
+                            Text(reply).font(SD.Font.body).foregroundStyle(SD.ink).textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(height: 176)
+                    } else {
+                        Text(reply).font(SD.Font.body).foregroundStyle(SD.ink).textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(9).frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(SD.paperRaised))
+                .accessibilityLabel("Answer: \(reply)")
             }
             if let path = item.path, path.count >= 2 {
                 FlightPath(points: path, tick: store.replayTick, still: still)

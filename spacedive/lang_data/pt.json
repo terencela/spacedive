@@ -224,5 +224,9 @@
  "That key was not accepted. Please try again.": "Essa chave não foi aceita. Tente novamente.",
  "That's it.": "Pronto.",
  "The shortcut \"{n}\" failed: {e}": "O atalho \"{n}\" falhou: {e}",
- "You took over.": "Você assumiu o controle."
+ "You took over.": "Você assumiu o controle.",
+ "Nothing is selected. Select some text, then ask again.": "Nada está selecionado. Seleciona um texto e pede de novo.",
+ "There is no answer to copy yet.": "Ainda não há resposta para copiar.",
+ "I couldn't copy the answer.": "Não consegui copiar a resposta.",
+ "Copied.": "Copiado."
 }

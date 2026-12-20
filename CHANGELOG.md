@@ -1,5 +1,17 @@
 # Changes
 
+## Unreleased
+
+### New
+- `spacedive mcp`: Claude Code, Codex, Cursor and other MCP clients can hand Spacedive a task (`claude mcp add spacedive -- spacedive mcp`). Tools: run a task, a screenshot of the front window, its controls, status and stop. Risky steps still ask on the Mac itself, so the calling agent can never approve them.
+- `--app NAME` keeps a task in one app: the app is brought to the front, steps that would switch to another app are refused, and the task stops if the app will not stay in front.
+- `--max-seconds N` caps how long a task runs (0 for no limit; 15 minutes by default).
+- "Read this aloud" reads the selected text out loud, word for word. It is only read, never carried out.
+- "Copy the answer" puts the whole last answer on the clipboard, and the menu-bar card shows a long answer in full.
+
+### Steadier
+- Spoken times work without the colon: "ten thirty", "at 10 30", "half past ten", "halb elf".
+
 ## 0.5.4 (2026-12-20)
 
 ### Safer

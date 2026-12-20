@@ -282,12 +282,16 @@ def _weekday(word: str) -> int | None:
 
 
 def _time(s: str) -> tuple[int, int] | None:
-    low = s.lower()
+    from spacedive import spoken_time
+
+    low = spoken_time.normalize(s).lower()  # "ten thirty", "at 10 30", "halb elf": as digits (speech writes no colon)
     if re.search(r"\b(?:noon|mittag|mittags)\b", low):
         return (12, 0)
     m = re.search(r"\b(?:at|um|@)\s*(\d{1,2})(?:[:.h](\d{2}))?\s*(am|pm|a\.m\.|p\.m\.|uhr)?\b", low)
     if not m:
         m = re.search(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm|uhr)\b", low)
+    if not m:
+        m = re.search(r"(?<![\d.:])(\d{1,2}):(\d{2})(?![\d:])\s*(am|pm)?", low)  # "half past ten" → 10:30, no "at"
     if not m:
         return None
     h, mi, suf = int(m.group(1)), int(m.group(2) or 0), (m.group(3) or "").replace(".", "")

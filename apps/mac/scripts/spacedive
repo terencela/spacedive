@@ -16,6 +16,8 @@
 #   spacedive log            the app log (--no-follow: print and stop)
 #   spacedive uninstall [--all]
 #   spacedive --text "open Safari" --dry-run    one command from text
+#   spacedive --app Notes "add milk to the list"   keep the task in one app (--max-seconds N caps its time)
+#   spacedive mcp            an MCP server for Claude Code, Codex, Cursor: claude mcp add spacedive -- spacedive mcp
 # Voice runs inside Spacedive.app: macOS gives the microphone, speech, Accessibility and Input Monitoring
 # permissions to that app. Everything else runs right here in the terminal.
 set -eu

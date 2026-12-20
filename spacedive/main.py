@@ -24,7 +24,7 @@ from pathlib import Path
 import sys
 import threading
 import time
-from typing import Any
+from typing import Any, Callable
 
 import numpy as np
 
@@ -87,6 +87,11 @@ TASK_DRIVER = os.environ.get("TASK_DRIVER", "desktop")
 SELLER_MESSAGE = os.environ.get("SELLER_MESSAGE", "Hi! Is this still available?")
 
 
+STEP_HOOKS: list[Callable[[str, dict], Any]] = []  # called with (line, step) for each step a screen task takes
+REPLY_HOOKS: list[Callable[[str], Any]] = []  # called with each reply line before it is shown or spoken
+LAST_TASK: dict[str, Any] = {}  # how the last screen task ended: status, steps, elapsed_ms, error
+
+
 def run_task(goal: str, speaker: Speaker | None = None, start_url: str | None = None, recommend: bool = False,
              message: str | None = None) -> str:
     """Run a screen task; moving the mouse during it takes the screen back (the task stops)."""
@@ -132,6 +137,11 @@ def _run_task(goal: str, speaker: Speaker | None = None, start_url: str | None =
         print(f"  ▶ {line}")
         OVERLAY.set("thinking", f"{step['step']}. {line}")
         _buddy_feed("step", step)  # the menu-bar panel: "Clicked Send  1.1 s"
+        for hook in list(STEP_HOOKS):  # the MCP server reports each step as progress
+            try:
+                hook(line, step)
+            except Exception:  # noqa: BLE001  (a listener never stops the task)
+                pass
 
     if TASK_DRIVER != "browser" and WHERE_QUESTION.search(goal):
         from spacedive.act.tool_loop import run_tool_loop
@@ -180,6 +190,9 @@ def _run_task(goal: str, speaker: Speaker | None = None, start_url: str | None =
                 return said
             return failure_line(e) or "I couldn't finish that."
         st = agent.state
+        LAST_TASK.clear()
+        LAST_TASK.update(status=st.get("status"), steps=len(st.get("history") or []), elapsed_ms=st.get("elapsed_ms") or 0,
+                         error=str(st.get("last_error") or ""))
         if getattr(agent.desktop, "dry", False):
             from spacedive.act import dry as dry_desktop
 
@@ -434,6 +447,11 @@ def _failed(reply: str) -> bool:
 
 def deliver(speaker: Speaker | None, utterance: str, reply: str, dry: bool = False) -> None:
     """Every listening mode ends here: print, caption under the pointer, speak (spacedive.voice.talk decides), else chime."""
+    for hook in list(REPLY_HOOKS):  # the MCP server returns the reply to the agent that asked
+        try:
+            hook(reply)
+        except Exception:  # noqa: BLE001
+            pass
     if not reply or reply == "__stop__" or reply.startswith("ignored:") or reply.startswith("[dry]"):
         if reply.startswith("[dry]"):
             print(f"  ◀ {reply}")
@@ -533,6 +551,19 @@ def handle(brain: Brain, speaker: Speaker, utterance: str, dry: bool, depth: int
 
         if scope.outside(utterance):  # not in this build: one plain line, no model call
             deliver(speaker, utterance, scope.line(), dry)
+            return True
+        from spacedive import read_aloud
+
+        if read_aloud.wants_copy(utterance):  # "copy the answer": the last reply, in full, on the clipboard
+            last = _LAST_REPLY[0]
+            deliver(speaker, utterance, read_aloud.copy_reply(last), dry)
+            _LAST_REPLY[0] = last  # "Copied." is not the answer: asking again copies the answer again
+            return True
+        said = read_aloud.handle(utterance)  # "read this aloud": the selected text, spoken as data, never run
+        if said is not None:
+            talk.last_route = "answer"
+            trail.record("result", "selection read aloud", action="read_aloud", chars=len(said))
+            deliver(speaker, utterance, said, dry)
             return True
     OVERLAY.set("thinking", f"{utterance}")
     plan = plan or brain.evaluate(utterance)
@@ -637,8 +668,35 @@ def describe(plan: Plan) -> str:
     }.get(act, lambda: act)() + (f"  ·  in {a['in_app']}" if a.get("in_app") else "")
 
 
+def run_in_app(goal: str, dry: bool = False, speaker: Speaker | None = None) -> str:
+    """A task kept in one app (--app): straight to the screen loop, which acts only in that app. No route, no instant
+    command: those could open another app or a website."""
+    from spacedive import control, safety, trail
+
+    control.new_task()
+    lang.heard(goal)
+    trail.record("heard", goal)
+    if safety.paused():
+        return safety.PAUSED_LINE
+    if dry:
+        from spacedive.act import run_mode
+
+        with run_mode.forced("dry_run"):
+            reply = "[dry] " + run_task(goal, speaker)
+    else:
+        reply = run_task(goal, speaker)
+    trail.record("result", reply, action="task", ok=not _failed(reply))
+    return reply
+
+
 def run_text(args: argparse.Namespace) -> None:
-    from spacedive.act import run_mode
+    from spacedive.act import run_mode, task_scope
+
+    if task_scope.app_scope():
+        speaker = Speaker(enabled=not args.quiet)
+        reply = run_in_app(args.text, args.dry_run or run_mode.dry(), speaker)
+        deliver(speaker, args.text, reply, args.dry_run)
+        return
 
     # Instant commands need no model and no key (spacedive/fast): "scroll down", "open Safari", "press cmd+t".
     quick = fast.on_final(args.text, dry=args.dry_run or run_mode.dry())
@@ -1955,6 +2013,10 @@ def _main() -> None:
         from spacedive import trail as trail_mod
 
         return trail_mod.main(sys.argv[2:])
+    if sys.argv[1:2] == ["mcp"]:  # spacedive mcp: a stdio MCP server for other agents (spacedive/mcp_server.py)
+        from spacedive import mcp_server
+
+        return mcp_server.main(sys.argv[2:])
     if sys.argv[1:2] == ["demo"]:  # spacedive demo ["goal"]: scripted dry run, no key, no network (spacedive/demo.py)
         from spacedive import demo
 
@@ -2012,6 +2074,10 @@ def _main() -> None:
     p.add_argument("--no-overlay", action="store_true", help="no floating transcription pill")
     p.add_argument("--max-steps", type=int, metavar="N",
                    help="a screen task stops after N actions (default 40; = SPACEDIVE_MAX_STEPS)")
+    p.add_argument("--max-seconds", type=float, metavar="N",
+                   help="a screen task starts no step after N seconds (0 = no limit; default 900; = SPACEDIVE_MAX_SECONDS)")
+    p.add_argument("--app", metavar="NAME",
+                   help='keep the task in one app: every step acts in NAME, other apps are refused ("Notes")')
     p.add_argument("--local", action="store_true",
                    help="local only: models run on this Mac (Ollama), every other request is refused (= SPACEDIVE_LOCAL=1)")
     args = p.parse_args()
@@ -2021,6 +2087,17 @@ def _main() -> None:
         if not 1 <= args.max_steps <= MAX_STEPS_CEILING:
             p.error(f"--max-steps takes a number from 1 to {MAX_STEPS_CEILING}")
         os.environ["SPACEDIVE_MAX_STEPS"] = str(args.max_steps)  # this process and the helpers it starts
+    if args.max_seconds is not None:
+        from spacedive.act import task_scope
+
+        bad = task_scope.check_seconds(args.max_seconds)
+        if bad:
+            p.error(bad)
+        os.environ["SPACEDIVE_MAX_SECONDS"] = f"{args.max_seconds:g}"
+    if args.app is not None:
+        if not args.app.strip():
+            p.error("--app needs an app name")
+        os.environ["SPACEDIVE_TASK_APP"] = " ".join(args.app.split())
     if args.command and not args.text:
         args.text = args.command
     if args.mode:

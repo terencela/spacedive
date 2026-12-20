@@ -18,7 +18,7 @@ Optional fields:
   {"cmd":"step_done","id":<that step's task>,"label":"Undid “…”","ms":…}; with nothing to undo, one line instead.
 - step_note: something to know about the task. kind "injection": text on the screen tried to give orders; the next
   step that is not free asks first. `text` is a short quote.
-- task_end "text": the reply, up to 2000 characters (the landing card's Copy takes all of it).
+- task_end "text": the reply, up to 8000 characters (the landing card's Copy takes all of it).
 - task_end "path": up to 24 [x, y] points, 0..1 of the main screen from the top left, where the task acted (a replay
   drawing in the panel). Left out when the task did not act on a place.
 
@@ -232,7 +232,7 @@ class TaskFeed:
 
 
 PATH_MAX = 24
-REPLY_MAX = 2000
+REPLY_MAX = 8000
 
 
 def thin(points: list[list[float]], most: int = PATH_MAX) -> list[list[float]]:

@@ -21,7 +21,7 @@ from typing import Any, Callable, Iterator
 import httpx
 
 from spacedive import broker, lang
-from spacedive.act import once, reach
+from spacedive.act import once, reach, task_scope
 from spacedive.brain.costs import run_costs, usd
 from spacedive.brain.policy import DRAG, LOOK, MENU, action_space, can_write, choose, field_context, field_text, whole_command
 from spacedive.modes.questions import MAX_STEPS
@@ -262,6 +262,15 @@ def step_budget() -> int:
     return n if 1 <= n <= MAX_STEPS_CEILING else MAX_STEPS
 
 
+def _focus(app: str) -> bool:
+    from spacedive.act import actions
+
+    return bool(actions.focus_app(app, timeout=3.0))
+
+
+BRING_BACK: Callable[[str], bool] = _focus  # --app: brings the task's app to the front (tests swap it)
+
+
 class Agent:
     def __init__(
         self,
@@ -304,6 +313,9 @@ class Agent:
         self.failures: tuple[str, int] = ("", 0)            # (fingerprint+choice, consecutive stale rejections)
         self.goal_text = task
         self.max_steps = step_budget()  # --max-steps: a smaller cap for this task
+        self.max_seconds = task_scope.time_budget()  # --max-seconds: no step starts after this (0 = no limit)
+        self.deadline = time.monotonic() + self.max_seconds if self.max_seconds > 0 else None
+        self.app_scope = task_scope.app_scope()  # --app: every step acts in this app
         screen = self._observe()
         from spacedive import prep
 
@@ -372,8 +384,10 @@ class Agent:
             if amend.apply(self):
                 self.drag_tried = False  # a corrected goal may be a different drag
                 self._drop_plan("the goal was corrected")
+            self._check_time()
             if not self.desktop.fresh(state["screen"]):
                 state["screen"] = self._observe()
+            self._keep_in_app()
             state["decision"] = None
             if state["status"] in {"done", "blocked", "unverified"}:
                 raise ValueError("This run has stopped. Start a fresh one.")
@@ -512,6 +526,10 @@ class Agent:
             if len(state["history"]) >= self._budget():
                 state["status"] = "blocked"
                 raise ValueError(f"Stopped at the {self._budget()}-action budget")
+            self._check_time()  # deciding can take long: a step decided after the limit does not run
+            why = self._scope_why(selected, decision, screen)
+            if why:
+                return self._scope_refused(selected, screen, why)
             if selected == LOOK:
                 return self._look_and_click(decision, screen)
             if decision.get("operation") == DRAG:
@@ -793,6 +811,8 @@ class Agent:
         avoid |= reach.backward(hist, fp)  # it led back to a screen already seen (closed the menu it had opened)
         seen = self._seen_elsewhere(screen)
         notes = list(getattr(self, "feedback", []) or [])
+        if getattr(self, "app_scope", ""):
+            notes = [task_scope.stay_note(self.app_scope), *notes]  # every decision of a scoped task is told
         rejected = sorted({str(r) for r in self.state.get("rejected") or () if r})  # "no, not that one"
         if not avoid and not seen and not notes and not rejected:
             return screen
@@ -840,6 +860,8 @@ class Agent:
         goal = getattr(self, "goal_text", None) or getattr(self, "state", {}).get("goal", "")
         if isinstance(screen, dict) and "actions" in screen:
             screen = shape_actions(screen, goal)
+            if getattr(self, "app_scope", ""):  # a task kept in one app is never offered another app
+                screen = {**screen, "actions": task_scope.offered(screen["actions"], self.app_scope)}
             only = [a.strip().lower() for a in os.environ.get("SPACEDIVE_ONLY_APPS", "").split(",") if a.strip()]
             if only and str(screen.get("app") or "").lower() not in only:
                 print(f"  ■ {screen.get('app')} is not one of SPACEDIVE_ONLY_APPS: stopped", flush=True)
@@ -1240,6 +1262,83 @@ class Agent:
         if str(action.get("role") or "").lower() in EDIT_SKIP_ROLES:
             return False
         return any(h.get("kind") == "click" and h.get("action") == action.get("label") for h in self.state["history"][-4:])
+
+    # -------------------------------------------------------------- time limit and one app (spacedive/act/task_scope.py)
+
+    def _check_time(self) -> None:
+        """Past --max-seconds: the task stops before its next step (a step already running is not cut off)."""
+        deadline = getattr(self, "deadline", None)
+        if deadline is None or time.monotonic() < deadline:
+            return
+        line = task_scope.time_line(getattr(self, "max_seconds", 0) or 0)
+        self.state["status"] = "blocked"
+        self.state["last_error"] = line
+        self.state["elapsed_ms"] = self._elapsed()
+        raise ValueError(line)
+
+    def _scope_stop(self, line: str) -> None:
+        self.state["status"] = "blocked"
+        self.state["last_error"] = line
+        self.state["elapsed_ms"] = self._elapsed()
+        raise ValueError(line)
+
+    def _keep_in_app(self) -> None:
+        """--app: the task's app must be in front before a step is chosen. Another app in front (the task's first
+        look, a link that opened a browser, a notification) is answered by bringing the task's app back, at most
+        SCOPE_RETURNS times after the first step; the model is told what happened."""
+        app = getattr(self, "app_scope", "")
+        if not app:
+            return
+        state = self.state
+        away = str(state["screen"].get("app") or "")
+        if task_scope.same(away, app):
+            return
+        started = bool(state["history"])
+        if getattr(self.desktop, "dry", False):
+            self._scope_stop(f"Stopped: {app} is not in front, and a dry run does not switch apps.")
+        if started:
+            self.scope_returns = getattr(self, "scope_returns", 0) + 1
+            if self.scope_returns > task_scope.SCOPE_RETURNS:
+                self._scope_stop(f"Stopped: {away or 'another app'} keeps coming to the front, and this task stays in {app}.")
+        if not BRING_BACK(app):
+            self._scope_stop(f"Stopped: {app} did not come to the front.")
+        state["screen"] = self._observe()
+        if not task_scope.same(str(state["screen"].get("app") or ""), app):
+            self._scope_stop(f"Stopped: {app} did not come to the front.")
+        self.last_decision = None
+        if started and away:
+            note = f"{away} came to the front after the last step; this task stays in {app}, so {app} was brought back."
+            self.feedback = [*getattr(self, "feedback", []), note][-FEEDBACK_KEEP:]
+
+    def _scope_why(self, selected: str, decision: dict[str, Any], screen: dict[str, Any]) -> str:
+        """Why this step may not run in a task kept in one app ("" = it may)."""
+        app = getattr(self, "app_scope", "")
+        if not app:
+            return ""
+        row = next((a for a in screen.get("actions") or [] if a.get("id") == selected), None)
+        if row is None and str(selected).startswith("app:"):  # offered to nobody, but a plan or a guess named it
+            row = {"kind": "open_app", "app": str(selected)[4:], "label": str(selected)[4:]}
+        return task_scope.refusal(row or {"kind": str(decision.get("operation") or "")}, screen, app)
+
+    def _scope_refused(self, selected: str, screen: dict[str, Any], why: str) -> dict[str, Any]:
+        """A step that would leave the task's app: not run. The model reads why and chooses a step inside the app;
+        after SCOPE_REFUSALS such steps in a row the task stops."""
+        state = self.state
+        print(f"  · refused: {why}", flush=True)
+        self.last_decision = None
+        self._drop_plan("a step would leave the app")
+        self.scope_refusals = getattr(self, "scope_refusals", 0) + 1
+        self.no_effect = getattr(self, "no_effect", set()) | {f"open_app:{str(selected)[4:]}"} if str(selected).startswith("app:") \
+            else getattr(self, "no_effect", set())
+        self.feedback = [*getattr(self, "feedback", []), f"Refused: {why}"][-FEEDBACK_KEEP:]
+        if self.scope_refusals >= task_scope.SCOPE_REFUSALS:
+            state["status"] = "blocked"
+            state["last_error"] = f"Stopped: this needs another app, and the task stays in {self.app_scope}."
+            state["elapsed_ms"] = self._elapsed()
+            self._notify(None, "BLOCKED")
+            return self.snapshot()
+        state["status"] = "ready"
+        return self.snapshot()
 
     def _input_refused(self, action: dict[str, Any], screen: dict[str, Any], why: str) -> dict[str, Any]:
         """Typing did not land (a date picker, a read-only field) or no value could be written: note it, do not offer

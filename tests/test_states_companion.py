@@ -96,5 +96,5 @@ def test_landing_card_gets_the_whole_answer_for_copy():
     end = [m for m in sent if m["cmd"] == "task_end"][-1]
     assert end["text"] == answer
     f.task_start("again")
-    f.task_end("done", "x" * 5000)
-    assert len([m for m in sent if m["cmd"] == "task_end"][-1]["text"]) == 2000
+    f.task_end("done", "x" * 9000)
+    assert len([m for m in sent if m["cmd"] == "task_end"][-1]["text"]) == 8000  # the card scrolls; Copy takes it all

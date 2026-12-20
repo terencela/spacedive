@@ -146,6 +146,18 @@ spacedive live
 
 Nothing gets looser in Live: risky steps still pause for your OK, ⌃Space or Esc ends it, and touching the mouse puts you back in control. Your voice and the front window go to the model only while Live runs.
 
+## Use it from other agents
+
+`spacedive mcp` lets Claude Code, Codex, Cursor or any MCP client hand a task to Spacedive on your Mac.
+
+```sh
+claude mcp add spacedive -- spacedive mcp
+```
+
+Other clients take the same command: `{"mcpServers": {"spacedive": {"command": "spacedive", "args": ["mcp"]}}}`.
+
+Tools: `run_task` (a goal; `app` keeps every step in one app; `max_steps`, `max_seconds`), `screenshot`, `controls`, `status` and `stop`. Risky steps still pause for your OK on the Mac itself, so the other agent can never approve them. The app that runs the agent needs Accessibility and Screen Recording.
+
 ## In the menu bar
 
 <p align="center">
@@ -199,6 +211,8 @@ Spacedive lives in the menu bar. The first launch is a short descent from 39,000
 | **Local** | Any of the above with a model on your own Mac (Ollama or a compatible server), so nothing goes out | Same as the mode you run |
 
 Pick a mode in Settings › General, or per run: `spacedive --mode background`, `spacedive --dry-run "open Notes"`, `spacedive --local`.
+
+Keep a task in one app with `--app Notes`, and cap its time with `--max-seconds 120`.
 
 **⌃Space or Esc** ends a task in any mode. Before anything permanent, like sending or deleting, it pauses for review: Cancel, or Now to go ahead. If you don't answer, the answer is no.
 

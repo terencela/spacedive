@@ -399,6 +399,18 @@ def _read_clipboard() -> str:
         return ""
 
 
+def put_clipboard(text: str) -> bool:
+    """Put `text` on the clipboard (only when the person asked: "copy the answer", spacedive/read_aloud.py). Never reads it."""
+    try:
+        from AppKit import NSPasteboard, NSPasteboardTypeString  # type: ignore
+
+        board = NSPasteboard.generalPasteboard()
+        board.clearContents()
+        return bool(board.setString_forType_(str(text), NSPasteboardTypeString))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def clipboard_for(goal: str, read: Callable[[], str] | None = None) -> str:
     """The clipboard text for a prompt, or "" when the command does not mention pasting, the clipboard, something
     copied or "this text". Never read otherwise. Secrets in it are hidden; at most 2000 characters."""
