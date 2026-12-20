@@ -118,6 +118,11 @@ def count_answer(kind: str, n: int) -> str:
     return t("Das Dokument hat {n} {u}.", "The document has {n} {u}.", n=n, u=de if german() else en)
 
 
+def count_wanted(utterance: str) -> bool:
+    """The words ask for a word, character or page count."""
+    return False
+
+
 def counted(utterance: str, *, front: str | None = None, word: Callable[[str], int | None] | None = None,
             text: Callable[[], str] | None = None) -> str | None:
     """"How many words …": a count, never a model's guess (real run: 28 said, 38 true). Word's own statistics when

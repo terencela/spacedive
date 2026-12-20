@@ -1,6 +1,6 @@
 [project]
 name = "spacedive"
-version = "0.5.6"
+version = "0.5.5"
 description = "Spacedive: a voice buddy next to the cursor that points at things or does them, with your approval."
 readme = "README.md"
 license = "MIT"

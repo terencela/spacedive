@@ -1,9 +1,10 @@
 # Changes
 
-## 0.5.6 (2026-12-21)
+## Unreleased
 
 ### Fixed
 - Nothing you say while holding the talk key is dropped any more. "Unlike the first post" was sometimes ignored or answered with a description of the post; now anything that can be read as something to do is done, and only a clear question is answered. When it is unclear, Spacedive looks at the screen and works it out. "Never mind" is said back, and a reply is shown once.
+- When you let go of the talk key, what you said is always used, also when it sounds unfinished ("open the"): Spacedive does what it can with it or asks. A lone "uh" gets a short "Yes?". Shortcuts for set phrases (remember, the camera, "how do I", games, a named field, word counts) now only run when the model agrees; otherwise your words go where the model sends them.
 
 ### New
 - Spoken rules. Say "whenever I open Slack, mute notifications", "when I say focus, close Twitter and start a 25-minute timer" or "immer wenn ich Mail öffne, …". Spacedive repeats the rule and saves it when you say yes. The rule's task runs like anything you say, so risky steps still ask first. Ask "what rules do I have", "delete the Slack rule", "pause rules", or use `spacedive rules` in Terminal.

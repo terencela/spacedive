@@ -1110,10 +1110,9 @@ def run_option_space(s: Session) -> None:
 
         if amend.same_task(plan.utterance):  # a late fallback of the sentence that is already running (spacedive/amend)
             return "ignored: already running"
-        if incomplete(plan.utterance):  # "Open the", "Open a new": half a sentence is never a command
-            print(f"  · ignored (unfinished: {plan.utterance!r})", flush=True)
-            OVERLAY.set("error", lang.t("Nicht ganz verstanden", "Didn't catch all of that"), revert_after=1.5)
-            return "ignored: unfinished"
+        if session["holding"] and incomplete(plan.utterance):  # "Open the" while still talking: the rest is coming
+            print(f"  · waiting for the rest ({plan.utterance!r})", flush=True)
+            return "waiting: unfinished"
         from spacedive.pointer import buddy
 
         reply = ""
@@ -1284,22 +1283,16 @@ def run_option_space(s: Session) -> None:
                 return
             text = amend.followup(text) or text  # just finished: "send it to Mia" carries the previous goal
             # -- end corrections
-            # -- "um", "okay": nothing to do. "can you", "open the": wait for the rest (next hold or typing, 8 s)
-            from spacedive.voice.partials import join_carry, judge
+            # -- the key is up, so the sentence is final: never dropped. "um" alone gets "Yes?"; a sentence that sounds
+            # unfinished ("open the", "can you") still goes on: the router and the agent act on what is there or ask.
+            from spacedive.voice.partials import join_carry, on_release
 
             text = join_carry(session.get("carry"), text, time.monotonic())
             session["carry"] = None
-            verdict = judge(text)
-            if verdict == "filler":
-                print(f"🗣  {text}  · filler, nothing to do", flush=True)
-                OVERLAY.hide()
-                _buddy_idle()
-                ctrl.reset_utterance()
-                return
-            if verdict == "incomplete":
-                print(f"🗣  {text}  … waiting for the rest", flush=True)
-                session["carry"] = (text, time.monotonic())
-                OVERLAY.set("heard", text + " …", revert_after=2.5)
+            back = on_release(text)
+            if back is not None:
+                print(f"🗣  {text}  · {back}", flush=True)
+                deliver(s.speaker, text, back, s.args.dry_run)
                 _buddy_idle()
                 ctrl.reset_utterance()
                 return

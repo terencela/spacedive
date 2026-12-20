@@ -51,11 +51,11 @@ def test_the_router_keeps_named_fields_and_shortcuts_on_the_desktop():
     from spacedive import router
 
     asked = []
-    chat = lambda *a, **k: asked.append(a) or {"route": "browser"}  # noqa: E731
+    chat = lambda *a, **k: asked.append(a) or {"route": "desktop"}  # noqa: E731
     av = {"desktop": "d", "browser": "b", "script": "s"}
     assert router.handle("type blue running shoes in the search box and press enter", available=av, chat=chat) is None
     assert router.handle("open the command palette with command K and go to Settings", available=av, chat=chat) is None
-    assert not asked  # no routing model call: the app in front does it
+    assert len(asked) == 2  # the phrase rule is a hint: one routing call each confirms the app in front
 
 
 def test_partials_never_open_google_early_for_a_named_field():

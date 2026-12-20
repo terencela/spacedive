@@ -183,10 +183,12 @@ def _agent_browser_installed() -> bool:
 
 
 
-def decide(utterance: str, available: dict[str, str], chat=llm.chat_json, front: str | None = None) -> str:
-    """The route for these words. `front`: 'The app in front is …' (read from the Mac when None on the live path)."""
+def decide(utterance: str, available: dict[str, str], chat=llm.chat_json, front: str | None = None,
+           fallback: str | None = "desktop") -> str | None:
+    """The route for these words. `front`: 'The app in front is …' (read from the Mac when None on the live path).
+    `fallback`: what to return when no model could decide (one route only, no network, a bad answer)."""
     if len(available) <= 1:
-        return "desktop"
+        return fallback
     if ROUTER == "jev" and chat is llm.chat_json:
         try:
             return decide_jev(utterance, available)
@@ -200,7 +202,7 @@ def decide(utterance: str, available: dict[str, str], chat=llm.chat_json, front:
                    max_tokens=400)
     except Exception as e:  # noqa: BLE001  (no network, bad answer: the click loop is the safe default)
         print(f"  ! router: {e}")
-        return "desktop"
+        return fallback
     r = str(ans.get("route", "desktop"))
     if ans.get("lang"):  # the reply language when the words alone gave no clear signal (spacedive.lang.hint)
         from spacedive import lang
@@ -251,9 +253,10 @@ def handle(utterance: str, *, available: dict[str, str] | None = None, chat=llm.
     from spacedive import lang
 
     lang.heard(utterance)  # replies follow the language of what was just said
+    model = _ModelRoute(utterance, available, chat)  # a phrase rule is only a hint: the route model confirms it
     from spacedive.modes import guide
 
-    if available is None and guide.wants(utterance):  # "how do I …", "show me where …", "zeig mir …": teach, never act
+    if available is None and guide.wants(utterance) and model.agrees("guide", ("ask", "answer")):  # "how do I …": teach
         from spacedive.voice import talk
 
         print("  ⇢ route: guide (phrase)")
@@ -278,7 +281,7 @@ def handle(utterance: str, *, available: dict[str, str] | None = None, chat=llm.
     from spacedive.brain import guard
 
     bound = guard.screen_bound(utterance)
-    if bound is not None:  # "type X in the search box", "… with command K": the app in front, never another route
+    if bound is not None and model.agrees("screen field", ("desktop",)):  # "type X in the search box", "… with ⌘K"
         print(f"  ⇢ route: desktop ({'named shortcut' if bound == 'keys' else 'field on screen'})")
         from spacedive.voice import talk
 
@@ -293,19 +296,13 @@ def handle(utterance: str, *, available: dict[str, str] | None = None, chat=llm.
     if available is None and chat is llm.chat_json:
         from spacedive.routes import docs
 
-        said = docs.counted(utterance, text=lambda: "")  # "how many words …" with Word in front: Word's own count
+        said = docs.counted(utterance, text=lambda: "") if model.agrees_if(  # "how many words …": Word's own count
+            docs.count_wanted(utterance), "word count", ("document", "ask", "answer")) else None
         if said is not None:
             print("  ⇢ route: document (Word's own count)")
             return said
-    av = available if available is not None else available_routes()
-    from spacedive import prep
-
-    route = prep.route_for(utterance) if chat is llm.chat_json else None  # decided while the user was still speaking
-    if route is not None and route in av:
-        print(f"  ⇢ route: {route} (prepared)")
-    else:
-        route = decide(utterance, av, chat)
-        print(f"  ⇢ route: {route}")
+    route = model.route()
+    print(f"  ⇢ route: {route}{' (prepared)' if model.prepared else ''}")
     from spacedive.voice import talk
 
     talk.last_route = route
@@ -371,6 +368,48 @@ def handle(utterance: str, *, available: dict[str, str] | None = None, chat=llm.
 
 
 _ROUTE = object()  # the quick call says: a task, go on with the routes
+
+# A "merk dir …" rule stands unless the model sees something to do on the screen or the web.
+MEMORY_OK = ("answer", "ask", "document", "apple", "cancel")
+
+
+class _ModelRoute:
+    """The route model's choice for one utterance, asked at most once (or taken from the preparation made while the
+    key was held). Phrase rules (memory, camera, guide, game, screen field, word count) are speed hints: they run only
+    when the model's route agrees, so a rule never steals a command the model would send somewhere else."""
+
+    def __init__(self, utterance: str, available: dict[str, str] | None, chat: Any) -> None:
+        self.utterance, self.available, self.chat = utterance, available, chat
+        self._route: str | None = None
+        self.prepared = False
+        self.no_opinion = False  # no model could decide: a phrase rule stands, the rest goes to the click loop
+
+    def route(self) -> str:
+        if self._route is None:
+            av = self.available if self.available is not None else available_routes()
+            from spacedive import prep
+
+            r = prep.route_for(self.utterance) if self.chat is llm.chat_json else None  # decided while still speaking
+            if r is not None and r in av:
+                self._route, self.prepared = r, True
+            else:
+                r = decide(self.utterance, av, self.chat, fallback=None)
+                self.no_opinion = r is None
+                self._route = r or "desktop"
+        return self._route
+
+    def agrees(self, rule: str, ok: tuple[str, ...]) -> bool:
+        r = self.route()
+        if self.no_opinion:
+            return True
+        if r in ok:
+            print(f"  ⇢ {rule} (phrase, the model agrees: {r})", flush=True)
+            return True
+        print(f"  ⇢ {rule} phrase not used: the model routes it to {r}", flush=True)
+        return False
+
+    def agrees_if(self, hit: bool, rule: str, ok: tuple[str, ...]) -> bool:
+        return bool(hit) and self.agrees(rule, ok)
 
 
 def _answer(utterance: str, speaker: Any) -> Any:

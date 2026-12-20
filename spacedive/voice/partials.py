@@ -216,6 +216,17 @@ def judge(text: str) -> str:
     return "complete"
 
 
+def on_release(text: str) -> str | None:
+    """The talk key is up: the sentence is final and never dropped. Only sounds with no words in them ("um", "äh")
+    get a short "Yes?" back; everything else, also a sentence that sounds unfinished, goes on to the router."""
+    if judge(text) != "filler":
+        return None
+    from spacedive import lang
+
+    lang.heard(text)
+    return lang.t("Ja?", "Yes?")
+
+
 def join_carry(carry: tuple[str, float] | None, text: str, now: float) -> str:
     """The rest of a request cut off within CARRY_S: "can you" + "open Safari" → "can you open Safari"."""
     if not carry or not carry[0] or now - carry[1] > CARRY_S:
