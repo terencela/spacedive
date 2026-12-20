@@ -27,7 +27,8 @@ MULTILINE_ROLES = {"AXTextArea", "AXWebArea", "textarea", "webarea"}
 REPLACE_WORDS = re.compile(
     r"\b(replace|overwrite|instead|rewrite|clear|(?:change|set(?!\s+up\b)|update|edit)\s+(?:[\w'-]+\s+){0,5}?to|rename|"
     r"ersetze|ersetzen|überschreib\w*|stattdessen|ändere\s+.*\s+(?:auf|zu|in)|umbenennen|benenne)\b", re.I)
-APPEND_WORDS = re.compile(r"\b(add|append|insert|also|another|more|line|item|füge|ergänze|hänge|zusätzlich|noch)\b", re.I)
+APPEND_WORDS = re.compile(r"\b(add|append|insert|also|another|more|füge|ergänze|hänge|zusätzlich|noch)\b", re.I)  # kept for callers
+_WORD = re.compile(r"\w+", re.U)
 
 
 @dataclass
@@ -36,11 +37,48 @@ class Plan:
     text: str          # what goes in at the caret (insert) or the whole new value (replace)
     expect: str        # the field's whole value afterwards
     at_end: bool       # insert: move the caret to the end first
+    span: tuple[int, int] | None = None  # insert: (start, length) to select first: one line written over in place
+
+
+def _words(s: str) -> set[str]:
+    return {w.lower() for w in _WORD.findall(s or "")}
+
+
+def same_line(a: str, b: str) -> float:
+    """How much `b` reads as an edited `a` (0..1): most words shared and the characters mostly the same. A new list
+    item next to a look-alike ("- buy milk" / "- buy eggs") shares too few words to count."""
+    import difflib
+
+    wa, wb = _words(a), _words(b)
+    if len(wa & wb) < 2:
+        return 0.0
+    jac = len(wa & wb) / len(wa | wb)
+    if jac < 0.5:
+        return 0.0
+    return min(jac + 0.25, difflib.SequenceMatcher(None, a.lower().strip(), b.lower().strip()).ratio())
+
+
+SAME_LINE = 0.6
+
+
+def _lines(value: str) -> list[tuple[int, str]]:
+    out, at = [], 0
+    for line in value.split("\n"):
+        out.append((at, line))
+        at += len(line) + 1
+    return out
 
 
 def plan(goal: str, role: str, value: str | None, text: str, selected: int = 0) -> Plan:
-    """Replace when the field is empty, holds a selection, is a one-line field, or the user asked to replace.
-    Insert (at the end, on a new line) into a multi-line editor that already holds text."""
+    """What typing `text` should do to a field holding `value`, decided from the field and the text itself.
+
+    * empty field, one-line field, or a selection: the text replaces it (typed over, like a person would);
+    * the text is an edited version of one line already there (a fix, a new time, a new amount): that line is
+      written over in place, every other line stays exactly as it was;
+    * the text is a rewrite of the whole value (shares most of it, or holds several of its lines): it replaces all;
+    * the text is already there: nothing changes;
+    * the request says to replace and the field holds only one line: replace;
+    * otherwise the text is new and goes at the end, on a new line."""
     value = value or ""
     role_l = (role or "").lower()
     multi = role in MULTILINE_ROLES or role_l in MULTILINE_ROLES or role_l in ("textarea", "axtextarea")
@@ -48,10 +86,24 @@ def plan(goal: str, role: str, value: str | None, text: str, selected: int = 0) 
         return Plan("replace", text, text, False)
     if selected > 0:
         return Plan("insert", text, "", False)  # the selection is replaced, like typing over it
-    if REPLACE_WORDS.search(goal or "") and not APPEND_WORDS.search(goal or ""):
-        return Plan("replace", text, text, False)
-    if text.strip() and text.strip() in value:
+    new = text.strip()
+    if new and new in value:
         return Plan("replace", value, value, False)  # already there: setting the same value changes nothing
+    lines = [(at, ln) for at, ln in _lines(value) if ln.strip()]
+    if "\n" not in new and len(lines) > 1:
+        best, at, old = max(((same_line(ln, new), at, ln) for at, ln in lines), default=(0.0, 0, ""))
+        if best >= SAME_LINE:
+            lead = len(old) - len(old.lstrip())
+            tail = len(old.rstrip())
+            start, length = at + lead, tail - lead
+            return Plan("insert", new, value[:start] + new + value[start + length:], False, (start, length))
+    if "\n" in new:
+        kept = sum(1 for _, ln in lines if any(same_line(ln, t) >= SAME_LINE or ln.strip() == t.strip()
+                                               for t in new.split("\n") if t.strip()))
+        if kept >= max(1, len(lines) // 2):
+            return Plan("replace", text, text, False)
+    if len(lines) <= 1 and (REPLACE_WORDS.search(goal or "") or same_line(value, new) >= SAME_LINE):
+        return Plan("replace", text, text, False)
     sep = "" if value.endswith(("\n", " ")) or text.startswith(("\n", " ")) else "\n"
     return Plan("insert", sep + text, value + sep + text, True)
 
@@ -214,6 +266,8 @@ def _aim(f: Field, p: Plan, before: str) -> None:
     """Put the selection where the plan writes: over everything for a replace, after the last character to append."""
     if p.mode == "replace" and before:
         f.select(0, len(before))
+    elif p.mode == "insert" and p.span:
+        f.select(*p.span)
     elif p.mode == "insert" and p.at_end:
         f.select(len(before), 0)
 

@@ -216,10 +216,27 @@
     return { role: el.tagName === "TEXTAREA" ? "AXTextArea" : "AXTextField", value: el.value, sel };
   };
   // kAXSelectedText: replaces the selection / inserts at the caret (at the end when asked), like typing.
-  window.__insert = function (id, text, atEnd) {
+  window.__insert = function (id, text, atEnd, start, len) {
     const el = byId(id);
     if (!el) return false;
     el.focus();
+    if (typeof start === "number") {
+      // A span: written over in place, like selecting that one line and typing over it.
+      if (!el.isContentEditable) {
+        el.setRangeText(text, start, start + len, "end");
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+        return true;
+      }
+      const old = el.innerText.slice(start, start + len).trim();
+      const hits = [...el.querySelectorAll("*")].filter((n) => n.innerText.trim() === old);
+      const at = hits[hits.length - 1];
+      if (!old || !at) return false;
+      const r = document.createRange(); r.selectNodeContents(at);
+      const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+      document.execCommand("insertText", false, text);
+      return true;
+    }
     if (el.isContentEditable) {
       const s = getSelection();
       if (atEnd || !s.rangeCount || !el.contains(s.anchorNode)) { const r = document.createRange(); r.selectNodeContents(el); r.collapse(false); s.removeAllRanges(); s.addRange(r); }

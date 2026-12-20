@@ -241,7 +241,8 @@ class WebDesk:
             raise StaleScreen("Field disappeared. Observe again.")
         p = typing.plan(self.goal_hint, info["role"], info["value"], text, info["sel"])
         if p.mode == "insert":
-            self.js(f"__insert({json.dumps(el)}, {json.dumps(p.text)}, {json.dumps(p.at_end)})")
+            span = f", {p.span[0]}, {p.span[1]}" if p.span else ""
+            self.js(f"__insert({json.dumps(el)}, {json.dumps(p.text)}, {json.dumps(p.at_end)}{span})")
             after = self.js(f"__fieldInfo({json.dumps(el)})")["value"]
             if typing.landed(info["value"], after, p):
                 self.typed_via = "placed"
