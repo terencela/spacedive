@@ -93,6 +93,9 @@ class LiveSession:
         self.backoff = asyncio.sleep   # waits between reconnects (tests pass a fake)
         self.watcher = watcher  # spacedive/see/watch.py: a dialog, window or page load sends a fresh frame at once
         self.watch_frames = 0
+        self.result_frames = 0          # answers that carried the screen right after their step
+        self.result_settle_s = 0.3      # the app redraws this long after a step before the picture is taken
+        self._result_frame: Any = None  # the last frame sent inside an answer: the frame loop counts it as sent
 
     # ---------- metrics
 
@@ -216,7 +219,9 @@ class LiveSession:
 
     # ---------- results: one answer per call and connection, kept while offline
 
-    async def _deliver(self, call: dict[str, Any], result: dict[str, Any]) -> None:
+    async def _deliver(self, call: dict[str, Any], result: dict[str, Any], frame: Any = None) -> None:
+        """`frame`: the screen right after this call ran (media.Frame); it goes inside the answer, or is dropped
+        when the answer has to wait for a new connection (it would be old by then)."""
         cid = str(call.get("id") or "")
         ws = self._ws
         if ws is None:
@@ -228,7 +233,12 @@ class LiveSession:
         if cid:
             self._answered[cid] = conn  # taken before the await: a repeat's answer racing this one stays out
         try:
-            await self._send(ws, self.adapter.tool_results([(call, result)]))
+            if frame is not None:
+                await self._send(ws, self.adapter.tool_results([(call, result)], frame=frame.jpeg))
+                self.result_frames += 1
+                self._result_frame = frame
+            else:
+                await self._send(ws, self.adapter.tool_results([(call, result)]))
         except Exception:  # noqa: BLE001  (the socket went away under us: send it on the next one)
             if cid and self._answered.get(cid) == conn:
                 del self._answered[cid]
@@ -329,6 +339,8 @@ class LiveSession:
         min_gap = 1.0 / max(0.1, float(getattr(self.adapter, "max_fps", 1.0)))
         forced = True
         while not self._stop.is_set():
+            if self._result_frame is not None:  # an answer just carried this picture: it counts as sent
+                last, last_sent, self._result_frame = self._result_frame, time.monotonic(), None
             if self.frames is not None:
                 wait = min_gap - (time.monotonic() - last_sent)
                 if last_sent and wait > 0:
@@ -482,12 +494,37 @@ class LiveSession:
                 self.ran.keep(cid, result)
             self.results.append({"call": call, "result": result})
             self.on_event({"type": "tool_result", "call": call, "result": result})
+            shot = None
             if cid not in self._cancelled:
-                await self._deliver(call, result)
+                if not behind_no and not result.get("cancelled") and not _refused(result):
+                    shot = await self._after_frame()
+                await self._deliver(call, result, shot)
             self.busy(4.0)
-            self._frame_now.set()
+            if shot is None:
+                self._frame_now.set()
             if self.stop_when and self.stop_when(self):
                 self.stop()
+
+
+    async def _after_frame(self) -> Any:
+        """The screen right after a step ran, for its answer. None without frames, while a password field cannot be
+        hidden (the grab gives nothing then), on a failed grab, or with SPACEDIVE_LIVE_RESULT_FRAME=off."""
+        if self.frames is None or self._ws is None:
+            return None
+        if os.environ.get("SPACEDIVE_LIVE_RESULT_FRAME", "on").strip().lower() in ("0", "off", "false", "no"):
+            return None
+        if self.result_settle_s > 0:
+            await asyncio.sleep(self.result_settle_s)  # let the app redraw what the step changed
+        try:
+            f = await asyncio.to_thread(self.frames.grab)
+        except Exception:  # noqa: BLE001  (the frame loop reports grab errors; the answer goes out without one)
+            return None
+        if f is None or not getattr(f, "jpeg", None):
+            return None
+        geometry = getattr(f, "geometry", None)
+        if geometry is not None:
+            self.toolbox.geometry = geometry  # the next click's coordinates belong to this picture
+        return f
 
 
 SKIPPED_AFTER_NO = "not run: the user said no to (or stopped) an earlier step, so the steps planned with it were dropped"

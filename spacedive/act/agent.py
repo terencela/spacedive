@@ -248,6 +248,20 @@ def _caption_slow(text: str) -> None:
     except Exception:  # noqa: BLE001
         pass
 
+MAX_STEPS_CEILING = 200  # --max-steps can raise the cap for one long task, never without a limit
+
+
+def step_budget() -> int:
+    """Most actions one task may take: `--max-steps N` (SPACEDIVE_MAX_STEPS), else MAX_STEPS. A value that is not
+    a whole number from 1 to MAX_STEPS_CEILING keeps the default."""
+    raw = (os.environ.get("SPACEDIVE_MAX_STEPS") or "").strip()
+    try:
+        n = int(raw)
+    except ValueError:
+        return MAX_STEPS
+    return n if 1 <= n <= MAX_STEPS_CEILING else MAX_STEPS
+
+
 class Agent:
     def __init__(
         self,
@@ -289,6 +303,7 @@ class Agent:
         self.ran = once.Ledger()  # decision ids that already acted: a retry never acts twice
         self.failures: tuple[str, int] = ("", 0)            # (fingerprint+choice, consecutive stale rejections)
         self.goal_text = task
+        self.max_steps = step_budget()  # --max-steps: a smaller cap for this task
         screen = self._observe()
         from spacedive import prep
 
@@ -327,6 +342,10 @@ class Agent:
     def snapshot(self) -> dict[str, Any]:
         return {**self.state, "elements": action_space(self.state["screen"]["actions"])[0]}
 
+    def _budget(self) -> int:
+        """This task's action cap (agents built without __init__ in tests keep the default)."""
+        return getattr(self, "max_steps", None) or MAX_STEPS
+
     def _elapsed(self) -> int:
         return round((time.perf_counter() - self.state["started_at"]) * 1000) if self.state["started_at"] else 0
 
@@ -358,7 +377,7 @@ class Agent:
             state["decision"] = None
             if state["status"] in {"done", "blocked", "unverified"}:
                 raise ValueError("This run has stopped. Start a fresh one.")
-            if len(state["decisions"]) >= MAX_STEPS * 2:
+            if len(state["decisions"]) >= self._budget() * 2:
                 raise ValueError("Reached the model-call budget")
             direct = (self._direct_select(state["screen"]) or self._direct_drag(state["screen"])
                       or self._direct_keys(state["screen"]) or self._direct_click(state["screen"]))
@@ -490,9 +509,9 @@ class Agent:
                     state["elapsed_ms"] = self._elapsed()
                     self._notify(None, selected)
                     return self.snapshot()
-            if len(state["history"]) >= MAX_STEPS:
+            if len(state["history"]) >= self._budget():
                 state["status"] = "blocked"
-                raise ValueError(f"Stopped at the {MAX_STEPS}-action budget")
+                raise ValueError(f"Stopped at the {self._budget()}-action budget")
             if selected == LOOK:
                 return self._look_and_click(decision, screen)
             if decision.get("operation") == DRAG:
@@ -812,7 +831,12 @@ class Agent:
 
         if self.screenshots:
             self._hold_pictures()
-        screen = self.desktop.observe(screenshot=self.screenshots)
+        early = None
+        if not self.screenshots and getattr(self, "state", None) is None:  # the task's first read
+            from spacedive import prep
+
+            early = prep.early_screen(self.desktop)  # read while the talk key was held; fresh() checks it first
+        screen = early if early is not None else self.desktop.observe(screenshot=self.screenshots)
         goal = getattr(self, "goal_text", None) or getattr(self, "state", {}).get("goal", "")
         if isinstance(screen, dict) and "actions" in screen:
             screen = shape_actions(screen, goal)
@@ -1127,7 +1151,7 @@ class Agent:
             if p >= verify.THRESHOLD:
                 return True
             note = f"The finish check says this is not done yet (p={p:.2f}). Look at the screen and carry on."
-        if len(state["history"]) + 1 >= MAX_STEPS:
+        if len(state["history"]) + 1 >= self._budget():
             return self._unverified()
         self.feedback = [*getattr(self, "feedback", []), note][-FEEDBACK_KEEP:]
         self.last_decision = None

@@ -104,7 +104,7 @@ say "ok: $("$PY" -c 'import sys; print(sys.version.split()[0])')"
 step "Buddy cursor"
 if [ $HAVE_CLT = 1 ] && command -v swiftc >/dev/null 2>&1; then
   if [ ! -x "$DIR/bin/spacedive-buddy" ] || [ -n "$(find "$DIR/apps/mac/buddy" -newer "$DIR/bin/spacedive-buddy" -name '*.swift' 2>/dev/null)" ]; then
-    if mkdir -p "$DIR/bin" && swiftc -O -swift-version 5 -o "$DIR/bin/spacedive-buddy" "$DIR"/apps/mac/buddy/*.swift >/dev/null 2>&1; then
+    if mkdir -p "$DIR/bin" && zsh -c 'source "$1/apps/mac/scripts/swift-sdk.sh" && spacedive_pick_sdk && swiftc -O -swift-version 5 -o "$1/bin/spacedive-buddy" "$1"/apps/mac/buddy/*.swift' _ "$DIR" >/dev/null 2>&1; then
       say "built"
     else
       say "skipped (swiftc failed); Spacedive uses a plain pointer instead"

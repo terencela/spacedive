@@ -577,12 +577,109 @@ def _limits() -> httpx.Limits:
 
 @dataclass
 class Clip:
-    """One sentence ready to play: a file (afplay) or live text for `say`."""
+    """One sentence ready to play: a file (afplay), live text for `say`, or audio still arriving (`live`)."""
 
     engine: str
     path: Path | None
     voice: str
     text: str
+    live: "PcmPlayback | None" = None
+
+
+STREAM_RATE = 22050
+
+
+def stream_enabled() -> bool:
+    """Play ElevenLabs audio while it downloads (SPACEDIVE_TTS_STREAM=off: wait for the whole sentence)."""
+    if (os.environ.get("SPACEDIVE_TTS_STREAM") or "on").strip().lower() in ("0", "off", "no", "false"):
+        return False
+    try:
+        import sounddevice  # noqa: F401
+    except Exception:  # noqa: BLE001  (no audio output library: the file path as before)
+        return False
+    return True
+
+
+class PcmPlayback:
+    """One sentence played while its raw 16-bit audio still arrives. Looks like a Popen to the speaker: poll(),
+    terminate(), wait(). The download runs from the start (buffered); the sound starts with start()."""
+
+    def __init__(self, chunks: Iterator[bytes], first: bytes, close=None, rate: int = STREAM_RATE,  # noqa: ANN001
+                 output=None) -> None:  # noqa: ANN001
+        self.rate = rate
+        self._buf = bytearray(first)
+        self._lock = threading.Lock()
+        self._loaded = threading.Event()
+        self._finished = threading.Event()
+        self._close = close
+        self._stopped = False
+        self._stream = None
+        self._output = output  # tests pass a fake sounddevice module
+        self.pid = None  # a Popen field some callers print
+
+        def load() -> None:
+            try:
+                for ch in chunks:
+                    if self._stopped:
+                        break
+                    if ch:
+                        with self._lock:
+                            self._buf += ch
+            except Exception as e:  # noqa: BLE001  (what arrived still plays)
+                applog.error("tts", "streamed audio broke off", e)
+            finally:
+                self._loaded.set()
+                if close is not None:
+                    try:
+                        close()
+                    except Exception:  # noqa: BLE001
+                        pass
+
+        threading.Thread(target=load, daemon=True, name="tts-stream-load").start()
+
+    def _fill(self, outdata, frames, _time, _status) -> None:  # noqa: ANN001
+        n = len(outdata)
+        with self._lock:
+            chunk = bytes(self._buf[:n])
+            del self._buf[:n]
+            empty = not self._buf
+        outdata[:len(chunk)] = chunk
+        if len(chunk) < n:
+            outdata[len(chunk):] = b"\x00" * (n - len(chunk))
+            if self._loaded.is_set() and empty:
+                raise (self._output or _sd()).CallbackStop
+
+    def start(self) -> "PcmPlayback":
+        sd = self._output or _sd()
+        self._stream = sd.RawOutputStream(samplerate=self.rate, channels=1, dtype="int16", callback=self._fill,
+                                          finished_callback=self._finished.set)
+        self._stream.start()
+        return self
+
+    def poll(self) -> int | None:
+        return 0 if self._finished.is_set() else None
+
+    def wait(self, timeout: float | None = None) -> int:
+        self._finished.wait(timeout)
+        return 0
+
+    def terminate(self) -> None:
+        self._stopped = True
+        st = self._stream
+        if st is not None:
+            try:
+                st.abort()
+            except Exception:  # noqa: BLE001
+                pass
+        self._finished.set()
+
+    kill = terminate
+
+
+def _sd():  # noqa: ANN202
+    import sounddevice
+
+    return sounddevice
 
 
 class Speaker:
@@ -679,14 +776,14 @@ class Speaker:
             return self._speak(first[0], first[1:], st.lang, wait, whole=None, start=start)
         return self._speak(first[0], rest(), st.lang, wait, whole=None, start=start)
 
-    def render(self, text: str, lang: str, to_file: bool = False) -> tuple[str, Path | None]:
+    def render(self, text: str, lang: str, to_file: bool = False, skip: tuple[str, ...] = ()) -> tuple[str, Path | None]:
         """Make the audio for one sentence. Returns (engine used, file) — file None means "speak live with say".
 
         A hosted engine that times out (CLOUD_TIMEOUT) or fails leaves this sentence to the next engine and is tried
         again on the next one (see mark_failed). to_file=True also renders `say` to a file (`spacedive voice test --out`).
         """
         for engine in self.engines:
-            if self.resting(engine) or not supports(engine, lang):
+            if engine in skip or self.resting(engine) or not supports(engine, lang):
                 continue
             if engine == "say":
                 if not to_file:
@@ -758,7 +855,11 @@ class Speaker:
         """One sentence ready to play, or None when only a robotic voice is left (the caption shows it)."""
         from spacedive.voice import talk
 
-        engine, path = self.render(text, lang)
+        live = self._stream_first(text, lang)
+        if isinstance(live, PcmPlayback):
+            return Clip("elevenlabs", None, "", text, live=live)
+        # A streamed try that failed or timed out was counted already: this sentence goes to the next voice at once.
+        engine, path = self.render(text, lang, skip=("elevenlabs",)) if live == "failed" else self.render(text, lang)
         if path is not None:
             return Clip(engine, path, "", text)
         voice = say_voice_for(text, lang)
@@ -766,13 +867,79 @@ class Speaker:
             return None
         return Clip("say", None, voice, text)
 
+    def _stream_first(self, text: str, lang: str) -> "PcmPlayback | str | None":
+        """ElevenLabs audio that starts playing at its first bytes (~190 ms) instead of the whole sentence (~270 ms
+        plus afplay). Only when ElevenLabs is the voice for this sentence and it is not cached. None: not tried, the
+        file path as before. "failed": tried, no first bytes within CLOUD_TIMEOUT or an error (counted like a failed
+        sentence), so the next voice speaks this one without a second wait."""
+        engine = next((e for e in getattr(self, "engines", ()) if not self.resting(e) and supports(e, lang)), None)
+        if engine != "elevenlabs" or not ELEVEN_KEY or _local() or self._cached(text, engine, lang) is not None \
+                or not stream_enabled():
+            return None
+        body = {"text": text, "model_id": ELEVEN_MODEL,
+                "voice_settings": {"stability": 0.5, "similarity_boost": 0.8, "speed": float(ELEVEN_SPEED)}}
+        if "v2_5" in ELEVEN_MODEL:
+            body["language_code"] = lang
+        box: list = []
+        gave_up = threading.Event()
+
+        def opening() -> None:
+            cm = None
+            try:
+                cm = self.http.stream("POST", f"https://api.elevenlabs.io/v1/text-to-speech/{ELEVEN_VOICE}/stream",
+                                      headers={"xi-api-key": ELEVEN_KEY}, json=body,
+                                      params={"output_format": f"pcm_{STREAM_RATE}"})
+                r = cm.__enter__()
+                if r.status_code >= 400:
+                    r.read()
+                    r.raise_for_status()
+                it = r.iter_bytes()
+                first = next((ch for ch in it if ch), b"")
+                if not first or gave_up.is_set():
+                    cm.__exit__(None, None, None)
+                    box.append(None)
+                    return
+                box.append(PcmPlayback(it, first, close=lambda: cm.__exit__(None, None, None)))
+            except Exception as e:  # noqa: BLE001  (counted below; the next voice speaks this sentence)
+                if cm is not None:
+                    try:
+                        cm.__exit__(None, None, None)
+                    except Exception:  # noqa: BLE001
+                        pass
+                box.append(e)
+
+        t = threading.Thread(target=opening, daemon=True, name="tts-stream-open")
+        t.start()
+        t.join(CLOUD_TIMEOUT + 0.25)
+        if t.is_alive() or not box:
+            gave_up.set()
+            for late in box:  # arrived between the wait and now: it never plays
+                if isinstance(late, PcmPlayback):
+                    late.terminate()
+            self.mark_failed("elevenlabs", f"timed out after {CLOUD_TIMEOUT:g} s",
+                             TimeoutError(f"no audio within {CLOUD_TIMEOUT:g} s"))
+            return "failed"
+        got = box[0]
+        if isinstance(got, Exception):
+            print(f"  (tts: streamed audio failed: {applog.redact(str(got))[:160]})")
+            self.mark_failed("elevenlabs", "failed", got)
+            return "failed"
+        if got is None:
+            return None  # no audio in the answer: the file path tries once more
+        self._strikes()["elevenlabs"] = 0
+        return got
+
     def _play(self, c: Clip, gen: int | None = None) -> bool:
         """Start one sentence. With `gen`: only if no interrupt() came since (checked and started under one lock,
         so a barge-in can never slip between the check and the new afplay/say). False when it did not start."""
         with self._play_lock:
             if gen is not None and gen != self._gen:
+                if c.live is not None:
+                    c.live.terminate()  # stopped before it played: the download ends too
                 return False
-            if c.path is not None:
+            if c.live is not None:
+                proc = c.live.start()
+            elif c.path is not None:
                 proc = subprocess.Popen(["afplay", str(c.path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             else:
                 proc = subprocess.Popen(["say", "-v", c.voice, "-r", str(self.rate), c.text],

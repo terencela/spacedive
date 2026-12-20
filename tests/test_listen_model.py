@@ -16,6 +16,12 @@ from spacedive.voice import clip, stt
 RATE = 16000
 
 
+@pytest.fixture(autouse=True)
+def _no_real_voice_key(monkeypatch):
+    """A developer's own ElevenLabs key (in .env) would pick Scribe first; these tests are about the other models."""
+    monkeypatch.delenv("ELEVENLABS_API_KEY", raising=False)
+
+
 def tone(seconds: float, amp: float = 0.2) -> np.ndarray:
     t = np.arange(int(seconds * RATE)) / RATE
     return (amp * np.sin(2 * np.pi * 220 * t)).astype(np.float32)

@@ -107,9 +107,15 @@ class Gemini:
     def end_audio(self) -> list[dict[str, Any]]:
         return [{"realtimeInput": {"audioStreamEnd": True}}]
 
-    def tool_results(self, results: list[tuple[dict[str, Any], dict[str, Any]]]) -> list[dict[str, Any]]:
-        return [{"toolResponse": {"functionResponses": [
-            {"id": c["id"], "name": c["name"], "response": r} for c, r in results]}}]
+    def tool_results(self, results: list[tuple[dict[str, Any], dict[str, Any]]],
+                     frame: bytes | None = None) -> list[dict[str, Any]]:
+        """`frame`: the screen right after the last call ran. It rides inside that call's answer, so the model judges
+        the step on the picture it caused, never on a frame streamed before it (video and answers can arrive out of
+        order)."""
+        out = [{"id": c["id"], "name": c["name"], "response": r} for c, r in results]
+        if frame and out:
+            out[-1]["parts"] = [{"inlineData": {"mimeType": "image/jpeg", "data": b64(frame)}}]
+        return [{"toolResponse": {"functionResponses": out}}]
 
     def parse(self, raw: str | bytes) -> list[dict[str, Any]]:
         m = _decode(raw)
@@ -229,12 +235,15 @@ class OpenAI:
     def end_audio(self) -> list[dict[str, Any]]:
         return []  # server VAD ends the turn on silence
 
-    def tool_results(self, results: list[tuple[dict[str, Any], dict[str, Any]]]) -> list[dict[str, Any]]:
+    def tool_results(self, results: list[tuple[dict[str, Any], dict[str, Any]]],
+                     frame: bytes | None = None) -> list[dict[str, Any]]:
         """Answers go out at once; the next response is asked for once, when every call of the response is answered
         and the response itself has ended (two calls in one response → one response.create, not two)."""
         msgs: list[dict[str, Any]] = [{"type": "conversation.item.create", "item": {
             "type": "function_call_output", "call_id": c["id"], "output": json.dumps(r, ensure_ascii=False)}}
             for c, r in results]
+        if frame:  # the screen right after the step: an image item next to its answer, before the next response
+            msgs += self.frame(frame)
         for c, _ in results:
             self._pending.discard(str(c.get("id") or ""))
         self._owed = True

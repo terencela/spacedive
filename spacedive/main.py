@@ -300,7 +300,8 @@ def execute(plan: Plan, dry: bool = False, speaker: Speaker | None = None, comma
             return "I don't see that app."
         # One activate + wait until frontmost so the next compound step lands here.
         if not actions.focus_app(a["app"], timeout=3.5):
-            actions.open_app(a["app"])
+            if not actions.open_app(a["app"]):  # no app by that name (or two that tie): nothing opened
+                return lang.t(f"Ich konnte {a['app']} nicht öffnen.", f"I couldn't open {a['app']}.")
             time.sleep(0.5)
         return f"Opening {a['app']}."
     if act in ("open_website", "web_search"):
@@ -314,7 +315,8 @@ def execute(plan: Plan, dry: bool = False, speaker: Speaker | None = None, comma
             from spacedive.modes.browser_search import open_google
 
             return open_google()
-        actions.open_url(a["url"])
+        if actions.open_url(a["url"]) is False:  # the user said no to opening it (installer, script, file:)
+            return lang.t("Nicht geöffnet.", "I didn't open it.")
         return f"Opening {a['site'].replace('_', ' ')}."
     if act == "web_search":
         if (a.get("engine") or "google") == "google":
@@ -415,8 +417,12 @@ def heard_own_voice(speaker: Any, text: str) -> bool:
         return False
 
 
+OPENERS = ("open_app", "open_website")  # a compound's later parts happen inside what these opened
+
+
 def _failed(reply: str) -> bool:
-    return reply in ("That failed.", "Not sure what you meant.", "I don't see that app.") or reply.startswith("I couldn't")
+    return reply in ("That failed.", "Not sure what you meant.", "I don't see that app.", "I didn't open it.",
+                     "Nicht geöffnet.") or reply.startswith(("I couldn't", "Ich konnte"))
 
 
 def deliver(speaker: Speaker | None, utterance: str, reply: str, dry: bool = False) -> None:
@@ -493,8 +499,10 @@ def failure_line(exc: BaseException) -> str | None:
         return None
 
 
-def handle(brain: Brain, speaker: Speaker, utterance: str, dry: bool, depth: int = 0, plan: Plan | None = None) -> bool:
-    """Returns False when the user asked to stop."""
+def handle(brain: Brain, speaker: Speaker, utterance: str, dry: bool, depth: int = 0, plan: Plan | None = None,
+           outcome: dict | None = None) -> bool:
+    """Returns False when the user asked to stop. `outcome` (a part of "open X and …"): gets "failed" and, with
+    "more" set, a failed open says the rest was left undone."""
     from spacedive import control, safety
 
     if depth == 0 and safety.paused():  # pause everything (the panel's switch): one line, nothing runs
@@ -540,7 +548,7 @@ def handle(brain: Brain, speaker: Speaker, utterance: str, dry: bool, depth: int
                     return True
             opened = False  # an earlier part opened a site or an app: later vague parts happen inside it
             opened_site = ""
-            for p in parts:
+            for i, p in enumerate(parts):
                 if control.cancelled():
                     print("  ■ stopped before: " + p)
                     return True
@@ -553,9 +561,16 @@ def handle(brain: Brain, speaker: Speaker, utterance: str, dry: bool, depth: int
                     continue
                 sub = brain.evaluate(p)
                 sub = inside_opened(sub, opened)
-                if not handle(brain, speaker, p, dry, depth=1, plan=sub):
+                out: dict = {"more": i + 1 < len(parts)}
+                if not handle(brain, speaker, p, dry, depth=1, plan=sub, outcome=out):
                     return False
-                opened = opened or sub.action in ("open_website", "open_app")
+                if sub.action in OPENERS and out.get("failed"):
+                    # "open Fooo and write hello": Fooo did not open, so "write hello" would land in whatever is in front
+                    left = parts[i + 1:]
+                    print(f"  ■ {p!r} did not open: left undone: {left}", flush=True)
+                    trail.record("result", "rest left undone", action="compound", left=len(left))
+                    return True
+                opened = opened or sub.action in OPENERS
                 if sub.action == "open_website":
                     opened_site = sub.args.get("site") or ""
                 time.sleep(0.35)  # let the previous app/page come up
@@ -574,6 +589,10 @@ def handle(brain: Brain, speaker: Speaker, utterance: str, dry: bool, depth: int
             ding(SOUND_STOP)
         return False
     failed = _failed(reply)
+    if outcome is not None:
+        outcome["failed"] = failed
+        if failed and outcome.get("more") and plan.action in OPENERS and isinstance(reply, str):
+            reply = reply + lang.t(" Den Rest habe ich gelassen.", " So I left the rest.")
     if plan.action == "task" and plan.confidence >= config.ACTION_MIN_CONFIDENCE and not dry:
         OVERLAY.set("error" if failed else "done", f"Task: {utterance}  ·  {reply}", revert_after=3.0)
     if reply:
@@ -952,7 +971,13 @@ def run_option_space(s: Session) -> None:
     from spacedive import control as _control
 
     # A Stop also drops a sentence released but not yet heard: it must not start a command after the stop.
-    _control.on_stop.append(lambda: session.__setitem__("armed_until", 0.0))
+    session["stops"] = session["heard_from"] = 0  # stops so far, and at the key down this sentence belongs to
+
+    def _stopped() -> None:
+        session["armed_until"] = 0.0
+        session["stops"] = session.get("stops", 0) + 1
+
+    _control.on_stop.append(_stopped)
 
     def armed() -> bool:
         return session["holding"] or time.monotonic() < session["armed_until"]
@@ -1020,6 +1045,14 @@ def run_option_space(s: Session) -> None:
         ctrl.handle_transcript(text, final=False)
 
     def on_final(text: str) -> None:
+        if text and late_after_stop(session):
+            # Stopped after this sentence began (Esc, Stop, the × or a tap): its words, even a late corrected
+            # transcript, never start anything: no instant key, no answer, no task. Speak again for a new one.
+            print(f"  · dropped after a stop: {text!r}", flush=True)
+            OVERLAY.hide()
+            _buddy_idle()
+            ctrl.reset_utterance()
+            return
         # Brief flash of heard text, then hide — never leave an idle "Hold F8" chip.
         if text:
             if armed():  # a slow model must not drop the command as "not held"; a Stop disarms it (armed_until 0)
@@ -1147,6 +1180,10 @@ def run_option_space(s: Session) -> None:
                             revert_after=2.5)
             elif source == "silence":
                 OVERLAY.set("error", lang.t("Nichts gehört", "No speech heard"), revert_after=1.5)
+            elif source == "mute":  # only zeros from the input: muted, unplugged or dead (spacedive/voice/mic_health.py)
+                from spacedive.voice import mic_health
+
+                OVERLAY.set("error", mic_health.line(), revert_after=4.0)
             else:
                 OVERLAY.hide()
             ctrl.reset_utterance()
@@ -1188,6 +1225,10 @@ def run_option_space(s: Session) -> None:
         from spacedive.see import screen as _screen
 
         _screen.prime()  # capture + read the front window in the background, ready before the user stops speaking
+        if not asking:
+            from spacedive import prep as _prep
+
+            _prep.read_ahead()  # the front window's controls are read while the user speaks (spacedive/prep.py)
         from spacedive.brain import warm
 
         warm.listen_started()  # open the model connections now, so the first decision skips the handshake
@@ -1195,6 +1236,7 @@ def run_option_space(s: Session) -> None:
             if session["holding"]:
                 return
             session["holding"] = True
+            session["heard_from"] = session.get("stops", 0)  # a stop from now on drops what this hold says
             session["stopped_at"] = stopped_at
             session["via_click"] = via_click
             session["armed_until"] = time.monotonic() + 3600
@@ -1316,6 +1358,7 @@ def run_option_space(s: Session) -> None:
                 pass
         with lock:
             session["armed_until"] = max(session["armed_until"], time.monotonic() + 12.0)
+            session["heard_from"] = session.get("stops", 0)  # typed after any stop: it counts
             if not session["holding"]:
                 ctrl.reset_utterance()
                 fast.begin_utterance()
@@ -1547,6 +1590,11 @@ def supersede_voice(session: dict, lock: Any) -> bool:
 STOP_TAP_S = 0.45  # a talk-key press shorter than this, made while a task ran, is only a stop
 
 
+def late_after_stop(session: dict) -> bool:
+    """A Stop came after the talk key went down for these words (or after they were typed): drop them."""
+    return session.get("stops", 0) != session.get("heard_from", session.get("stops", 0))
+
+
 def is_stop_tap(stopped_at: float, now: float) -> bool:
     """The press stopped a task and was let go quickly: a tap = stop only. Held longer = stop and say the new command."""
     return bool(stopped_at) and now - stopped_at < STOP_TAP_S
@@ -1632,7 +1680,13 @@ def _clip_recorder():  # noqa: ANN202
     try:
         from spacedive.voice import clip
 
-        return clip.ClipRecorder() if clip.available() else None
+        if not clip.available():
+            return None
+        rec = clip.ClipRecorder()
+        from spacedive.modes import quick
+
+        rec.on_early = quick.early  # a question's answer starts while the key is still held (spacedive/modes/quick.py)
+        return rec
     except Exception:  # noqa: BLE001
         return None
 
@@ -1949,9 +2003,17 @@ def _main() -> None:
     p.add_argument("--device", help="input device index or name substring (see `uv run python -m sounddevice`)")
     p.add_argument("--quiet", action="store_true", help="no spoken replies")
     p.add_argument("--no-overlay", action="store_true", help="no floating transcription pill")
+    p.add_argument("--max-steps", type=int, metavar="N",
+                   help="a screen task stops after N actions (default 40; = SPACEDIVE_MAX_STEPS)")
     p.add_argument("--local", action="store_true",
                    help="local only: models run on this Mac (Ollama), every other request is refused (= SPACEDIVE_LOCAL=1)")
     args = p.parse_args()
+    if args.max_steps is not None:
+        from spacedive.act.agent import MAX_STEPS_CEILING
+
+        if not 1 <= args.max_steps <= MAX_STEPS_CEILING:
+            p.error(f"--max-steps takes a number from 1 to {MAX_STEPS_CEILING}")
+        os.environ["SPACEDIVE_MAX_STEPS"] = str(args.max_steps)  # this process and the helpers it starts
     if args.command and not args.text:
         args.text = args.command
     if args.mode:

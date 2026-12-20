@@ -437,6 +437,7 @@ class ClipRecorder:
 
     def __init__(self, transcriber: Callable[[np.ndarray, int], str] | None = None, *, early: bool = True) -> None:
         self._transcribe = transcriber or (lambda s, r: transcribe(s, r, timeout=max(8.0, wait_for(len(s) / r) + 2.0)))
+        self.on_early: Callable[[str], object] | None = None  # the early words, while the key is still held
         self.early = early and (os.environ.get("SPACEDIVE_STT_EARLY") or "on").strip().lower() not in ("0", "off", "no")
         self._lock = threading.Lock()
         self._chunks: list[np.ndarray] = []
@@ -444,6 +445,7 @@ class ClipRecorder:
         self._n = 0  # samples recorded
         self._voice_end = 0  # sample index where the last loud window ended
         self._voiced = False
+        self._signal = False  # any sample that is not exactly zero (a muted or dead input gives only zeros)
         self._sound_end = 0  # sample index where the last buffer above the room floor ended (soft words too)
         self._floor_db: float | None = None
         self._closed = False
@@ -468,6 +470,8 @@ class ClipRecorder:
                 self._rate = rate
             self._chunks.append(samples.astype(np.float32, copy=True))
             self._n += len(samples)
+            if not self._signal and np.any(samples):
+                self._signal = True
             level = dbfs(samples)
             if level > SPEECH_DBFS:
                 self._voiced = True
@@ -480,7 +484,23 @@ class ClipRecorder:
             if start_early:
                 self._early_at = self._voice_end
                 clip, r = self._clip_unlocked(), self._rate
-                self._early = _Job(self._transcribe, clip, r)
+                self._early = _Job(self._early_words, clip, r)
+
+    def _early_words(self, samples: np.ndarray, rate: int) -> str:
+        """The early transcription; its words go to `on_early` at once (the quick reply starts on them)."""
+        text = self._transcribe(samples, rate)
+        cb = self.on_early
+        if text and cb is not None:
+            try:
+                cb(text)
+            except Exception as e:  # noqa: BLE001  (a listener never breaks the transcription)
+                print(f"  ! early words: {e}", flush=True)
+        return text
+
+    def digital_silence(self) -> bool:
+        """The whole hold was exactly zero: the input is muted, unplugged or dead (not a quiet room)."""
+        with self._lock:
+            return self._n > 0 and not self._signal
 
     def seconds(self) -> float:
         with self._lock:

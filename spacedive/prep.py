@@ -21,7 +21,10 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 MAX_AGE_S = 20.0
+EARLY_MAX_AGE_S = 15.0     # a read taken at key down is offered to the task for this long (fresh() checks it anyway)
 _LOCK = threading.Lock()
+_OBSERVE = threading.Lock()  # one read of the shared Desktop at a time (key-down read and eager preparation)
+_EARLY: dict[str, Any] | None = None  # {"screen", "at", "thread"}: the front window read while the key is held
 _CURRENT: "Prepared | None" = None
 _ACTIVE_TASKS = 0          # desktop tasks running now: never observe in parallel with one
 _DESKTOP: Any = None
@@ -97,6 +100,76 @@ def _default_choose(screen: dict[str, Any], goal: str) -> dict[str, Any]:
     return choose(screen, goal, [])
 
 
+def read_ahead(*, observe: Callable[[], dict[str, Any]] | None = None, background: bool = True) -> bool:
+    """Talk key down: read the front window (Accessibility, read-only) while the user is still speaking, so the
+    task that may follow starts from a finished read. Nothing runs while a task is running. True when started."""
+    global _EARLY
+    if not enabled() or os.environ.get("SPACEDIVE_READ_AHEAD", "on").strip().lower() in ("0", "off", "false", "no"):
+        return False
+    with _LOCK:
+        if _ACTIVE_TASKS > 0:
+            return False
+        slot: dict[str, Any] = {"screen": None, "at": 0.0, "thread": None}
+        _EARLY = slot
+    read = observe or _default_observe
+
+    def work() -> None:
+        try:
+            t0 = time.perf_counter()
+            with _OBSERVE:
+                with _LOCK:
+                    if _ACTIVE_TASKS > 0 or _EARLY is not slot:
+                        return
+                screen = read()
+            if isinstance(screen, dict) and screen.get("actions") is not None:
+                slot["screen"], slot["at"] = screen, time.monotonic()
+                print(f"  ⚡ screen read while the key is held: {screen.get('app')} "
+                      f"({len(screen['actions'])} controls, {round((time.perf_counter() - t0) * 1000)} ms)", flush=True)
+        except Exception as e:  # noqa: BLE001  (optional: the task reads the screen itself)
+            print(f"  · read ahead failed: {e}", flush=True)
+
+    if background:
+        t = threading.Thread(target=work, daemon=True, name="spacedive-read-ahead")
+        slot["thread"] = t
+        t.start()
+    else:
+        work()
+    return True
+
+
+def early_screen(desktop: Any, *, take: bool = True, wait_s: float = 0.5,
+                 front_pid: Callable[[], int | None] | None = None) -> dict[str, Any] | None:
+    """The read taken at key down, for this Desktop only (node ids belong to the Desktop that read them), while it is
+    young and the same app is still in front. `take` uses it up: a second task never starts from an old read.
+    The click loop still checks the screen before its first step (Desktop.fresh), so a change since is caught."""
+    global _EARLY
+    with _LOCK:
+        slot = _EARLY
+    if slot is None or desktop is None or desktop is not _DESKTOP:
+        return None
+    t = slot.get("thread")
+    if t is not None and t.is_alive():
+        t.join(wait_s)
+    screen = slot.get("screen")
+    if take:
+        with _LOCK:
+            if _EARLY is slot:
+                _EARLY = None
+    if screen is None or time.monotonic() - slot["at"] > EARLY_MAX_AGE_S:
+        return None
+    try:
+        pid = front_pid() if front_pid is not None else _front_pid(desktop)
+    except Exception:  # noqa: BLE001
+        return None
+    return screen if pid is not None and pid == screen.get("pid") else None
+
+
+def _front_pid(desktop: Any) -> int | None:
+    from spacedive.act import actions
+
+    return actions.frontmost_pid() or None
+
+
 def start(text: str, *, decide_route: Callable[[str], str] | None = None,
           observe: Callable[[], dict[str, Any]] | None = None,
           choose: Callable[[dict[str, Any], str], dict[str, Any]] | None = None,
@@ -130,7 +203,12 @@ def _work(p: Prepared, decide_route: Callable[[str], str], observe: Callable[[],
                 busy = _ACTIVE_TASKS > 0
             if not busy and _CURRENT is p:
                 t1 = time.perf_counter()
-                p.screen = observe()
+                early = early_screen(_DESKTOP, take=False) if observe is _default_observe else None
+                if early is not None:
+                    p.screen = dict(early)  # the read from key down, still current: no second walk of the window
+                else:
+                    with _OBSERVE:
+                        p.screen = observe()
                 if isinstance(p.screen, dict) and "actions" in p.screen and observe is _default_observe:
                     from spacedive.brain import multimodal  # same vision elements as the loop will see (frame from key-down)
 
@@ -176,6 +254,7 @@ def seed_for(text: str, screen: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def clear() -> None:
-    global _CURRENT
+    global _CURRENT, _EARLY
     with _LOCK:
         _CURRENT = None
+        _EARLY = None

@@ -49,6 +49,7 @@ clang -O2 -Wall -arch arm64 -arch x86_64 -mmacosx-version-min=13.0 -o "$APP/Cont
 # buddy cursor: both architectures when the SDK allows, else this machine's. The binary lives in Contents/MacOS (code
 # in Contents/Resources confuses code signing); src/bin/spacedive-buddy is a relative symlink, so Python finds it as before.
 B="$APP/Contents/MacOS/spacedive-buddy"
+source "$ROOT/apps/mac/scripts/swift-sdk.sh" && spacedive_pick_sdk
 if swiftc -O -swift-version 5 -target arm64-apple-macos14 -o "$DIST/buddy-arm64" "$ROOT"/apps/mac/buddy/*.swift 2>/dev/null \
    && swiftc -O -swift-version 5 -target x86_64-apple-macos14 -o "$DIST/buddy-x86" "$ROOT"/apps/mac/buddy/*.swift 2>/dev/null; then
   lipo -create "$DIST/buddy-arm64" "$DIST/buddy-x86" -output "$B"

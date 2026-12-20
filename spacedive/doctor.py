@@ -620,6 +620,12 @@ def gather(offline: bool = False, use_app: bool = True, run: Callable = subproce
         checks.append(signing_check(app))
     checks.append(mode_check())
     checks.append(buddy_check(config.ROOT, bool(shutil.which("swiftc")) and _clt()))
+    try:  # holds that recorded only zeros (spacedive/voice/mic_health.py), noted by the app in its data folder
+        from spacedive.voice import mic_health
+
+        checks.append(mic_health.doctor_check(None if me else (app_data_home(app) if app else None)))
+    except Exception as e:  # noqa: BLE001
+        checks.append(Check("mic_signal", "Microphone signal", "unknown", str(e)[:120], required=False))
     checks.append(browser_check())
     try:
         checks.append(voice_check())

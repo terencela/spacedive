@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import threading
 import time
-from typing import Callable
+from typing import Any, Callable
 
 from AVFoundation import (  # type: ignore
     AVAudioEngine,
@@ -164,6 +164,22 @@ RETRY_DELAYS = (0.15, 0.4, 0.9)
 
 def transient(domain: str, code: int) -> bool:
     return domain == "SFSpeechErrorDomain" or (domain == "kAFAssistantErrorDomain" and code in TRANSIENT_CODES)
+
+
+def mic_signal(clip: Any, held: float, source: str) -> str:
+    """Note whether this hold had any signal (spacedive/voice/mic_health.py). A hold of only zeros with no words is
+    "mute": the pill then says the microphone sends nothing, not just "No speech heard"."""
+    zeros = getattr(clip, "digital_silence", None)
+    if not callable(zeros):
+        return source
+    try:
+        from spacedive.voice import mic_health
+
+        dead = bool(zeros())
+        mic_health.note(dead, held)
+        return "mute" if dead and source == "silence" else source
+    except Exception:  # noqa: BLE001  (a hint only)
+        return source
 
 
 class AppleLiveSpeech:
@@ -851,6 +867,7 @@ class AppleLiveSpeech:
                 text, source = apple, "apple"
             else:
                 text, source = "", "none"  # speech, but no model answered and Apple had nothing
+        source = mic_signal(self.clip, held, source)
         self.last_source = source
         self.last_wait_s = time.monotonic() - t0
         why = getattr(self.clip, "last_error", "") if source != "clip" else ""

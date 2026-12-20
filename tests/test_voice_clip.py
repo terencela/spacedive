@@ -78,7 +78,10 @@ def test_choice_order(monkeypatch):
 
     monkeypatch.setattr(local, "enabled", lambda: False)
     monkeypatch.delenv("SPACEDIVE_STT", raising=False)
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "el-test")
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
+    assert clip.choice() == ("elevenlabs", clip.SCRIBE_MODEL)  # Scribe first when the voice key is there
+    monkeypatch.delenv("ELEVENLABS_API_KEY")
     assert clip.choice() == ("openrouter", clip.OPENROUTER_MODEL)
     monkeypatch.delenv("OPENROUTER_API_KEY")
     monkeypatch.setenv("GEMINI_API_KEY", "g-test")
@@ -107,6 +110,7 @@ def test_openrouter_request_carries_audio_hints_and_no_key_in_body(monkeypatch):
 
     monkeypatch.setattr(local, "enabled", lambda: False)
     monkeypatch.delenv("SPACEDIVE_STT", raising=False)
+    monkeypatch.delenv("ELEVENLABS_API_KEY", raising=False)
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-secret")
     sent = {}
 
@@ -352,3 +356,18 @@ def test_trim_keeps_the_words_and_drops_the_quiet():
     t = clip.trim(s)
     assert len(t) < len(s) - RATE  # most of the 2.5 s of quiet is gone
     assert abs(t).max() > 0.1 and np.count_nonzero(np.abs(t) > 0.005) >= np.count_nonzero(np.abs(s) > 0.005) * 0.99
+
+
+def test_scribe_with_web_address_uses_the_gemini_text(monkeypatch):
+    from spacedive import local
+
+    monkeypatch.setattr(local, "enabled", lambda: False)
+    monkeypatch.delenv("SPACEDIVE_STT", raising=False)
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "el-test")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
+    said = {"elevenlabs": "Go to linkedin.com/in/annamaya", "openrouter": "Go to linkedin.com/in/annameier"}
+    monkeypatch.setattr(clip, "_transcribe_with", lambda vendor, model, wav, timeout: said[vendor])
+    voice = (0.3 * np.sin(np.arange(8000) / 5)).astype(np.float32)
+    assert clip.transcribe(voice) == "Go to linkedin.com/in/annameier"
+    said["elevenlabs"] = "Stop"
+    assert clip.transcribe(voice) == "Stop"  # no address: Scribe's words, no wait for the other one

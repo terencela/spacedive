@@ -1,5 +1,22 @@
 # Changes
 
+## Unreleased
+
+### Faster
+- A question's answer starts while you still hold the talk key, as soon as you pause, and the spoken reply plays while it downloads.
+- The front window is read while you are still talking, so a screen task starts from a finished read.
+
+### Safer
+- "Open Fooo and write hello": when the app does not open, the rest is left undone instead of typed into whatever is in front, and Spacedive says so.
+- Words that arrive after you pressed Stop (Esc, the menu, the ×, a tap on the talk key) never start anything.
+- `spacedive --max-steps N "…"` stops a screen task after N actions.
+
+### Steadier
+- Live mode: each step's answer carries a picture of the screen right after that step, so the model judges what the step really did.
+- A muted, unplugged or dead microphone is named as such ("only silence"), and `spacedive doctor` lists it.
+- A slow voice service gives up within the voice timeout and the next voice speaks the sentence.
+- Building the pointer helper with only the Command Line Tools picks an SDK that works.
+
 ## 0.5.2 (2026-12-20)
 
 ### Safer

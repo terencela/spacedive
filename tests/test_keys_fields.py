@@ -288,6 +288,7 @@ def test_press_command_k_alone_presses_exactly_those_keys(monkeypatch):
     from spacedive import main as jmain
 
     pressed, scripts = [], []
+    monkeypatch.setattr(actions, "frontmost_app", lambda: "Finder")  # a locked Mac has loginwindow in front (read-only)
     monkeypatch.setattr(actions, "press_keys", lambda k, m, times=1: pressed.append((k, list(m))))
     reply = jmain.execute(plan("press command K", "shortcut", shortcut="spotlight"))
     assert pressed == [("k", ["command"])] and reply == "⌘K"

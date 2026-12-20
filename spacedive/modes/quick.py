@@ -25,9 +25,11 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Iterator
 
-# Measured 16 Dec 2026 (streamed, OpenRouter, time to first word, 10 short requests): gemini-3.5-flash-lite 747 ms,
-# gpt-6-luna 1070 ms, gemini-3.1-flash-lite 1487 ms, gemini-3.5-flash ~1.8 s. scripts/bench_turn.py measures again.
-MODEL = os.environ.get("SPACEDIVE_REPLY_MODEL", "google/gemini-3.5-flash-lite")
+# Measured 16 Dec 2026 (streamed, OpenRouter, time to the kind word, 16 requests EN/DE, all four kinds):
+# llama-3.3-70b on the fastest provider 292 ms 16/16, gpt-oss-120b 484 ms 16/16, qwen3-32b 544 ms 14/16,
+# gpt-oss-20b 489 ms 12/16, gemini-3.5-flash-lite 952 ms 16/16. The second model answers when the first fails.
+MODEL = os.environ.get("SPACEDIVE_REPLY_MODEL", "meta-llama/llama-3.3-70b-instruct")
+FALLBACK_MODEL = os.environ.get("SPACEDIVE_REPLY_FALLBACK", "google/gemini-3.5-flash-lite")
 MAX_AGE_S = 20.0
 WAIT_S = float(os.environ.get("SPACEDIVE_REPLY_TIMEOUT", "6"))
 KINDS = ("answer", "screen", "task", "silent")
@@ -87,7 +89,8 @@ def key(text: str) -> str:
     return " ".join(re.findall(r"[^\W_]+", (text or "").lower()))
 
 
-def system_prompt(front: str | None = None) -> str:
+def system_prompt(front: str | None = None, code: str | None = None) -> str:
+    """`code`: the reply language (default: the language now in use, after lang.heard)."""
     from spacedive import lang
 
     if front is None:
@@ -97,7 +100,7 @@ def system_prompt(front: str | None = None) -> str:
             front = actions.frontmost_app() or ""
         except Exception:  # noqa: BLE001
             front = ""
-    return SYSTEM.format(lang=lang.say_in(), now=time.strftime("%A %d %B %Y, %H:%M"),
+    return SYSTEM.format(lang=lang.say_in(code), now=time.strftime("%A %d %B %Y, %H:%M"),
                          front=f" The app in front is {front}." if front else "")
 
 
@@ -110,12 +113,27 @@ def _user(utterance: str) -> str:
 
 # ------------------------------------------------------------------ the model call, streamed
 
-def _openrouter_stream(system: str, user: str) -> Iterator[str]:
+def _openrouter_stream(system: str, user: str, model: str | None = None) -> Iterator[str]:
+    """The reply as it is written. A failure before the first word asks FALLBACK_MODEL once."""
+    sent = False
+    try:
+        for piece in _openrouter_once(system, user, model or MODEL):
+            sent = True
+            yield piece
+    except Exception:
+        if sent or (model or MODEL) == FALLBACK_MODEL or not FALLBACK_MODEL:
+            raise
+        yield from _openrouter_once(system, user, FALLBACK_MODEL)
+
+
+def _openrouter_once(system: str, user: str, model: str) -> Iterator[str]:
     from spacedive.brain import llm
 
-    body = {"model": MODEL, "stream": True, "temperature": 0, "max_tokens": 160,
-            "reasoning": {"effort": "minimal", "exclude": True},
-            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
+    body: dict[str, Any] = {"model": model, "stream": True, "temperature": 0, "max_tokens": 160,
+                            "provider": {"sort": "latency"}}  # the fastest host of this model right now
+    if model.startswith("google/"):
+        body["reasoning"] = {"effort": "minimal", "exclude": True}
+    body["messages"] = [{"role": "system", "content": system}, {"role": "user", "content": user}]
     url = "https://openrouter.ai/api/v1/chat/completions"
     with llm.shared_client().stream("POST", url, json=body, timeout=WAIT_S,
                                     headers={"Authorization": f"Bearer {os.environ['OPENROUTER_API_KEY']}"}) as r:
@@ -173,17 +191,23 @@ class Call:
     """One call on its own thread: text pieces are queued as they arrive, so a reader can start speaking early."""
 
     def __init__(self, utterance: str, stream: Callable[[str, str], Iterable[str]] | None = None,
-                 front: str | None = None) -> None:
+                 front: str | None = None, code: str | None = None) -> None:
+        from spacedive import lang
+
         self.key = key(utterance)
+        self.lang = lang.norm(code) or lang.current()
         self.started = time.monotonic()
         self.q: "queue.Queue[Any]" = queue.Queue()
         self.error = ""
-        system, user = system_prompt(front), _user(utterance)
+        self.cancelled = False
+        system, user = system_prompt(front, self.lang), _user(utterance)
         fn = stream or default_stream
 
         def run() -> None:
             try:
                 for piece in fn(system, user):
+                    if self.cancelled:  # other words came: stop reading (the connection closes with the stream)
+                        break
                     self.q.put(piece)
             except Exception as e:  # noqa: BLE001  (the caller falls back to the route model)
                 self.error = f"{type(e).__name__}: {str(e)[:160]}"
@@ -209,23 +233,55 @@ _LOCK = threading.Lock()
 _PENDING: Call | None = None
 
 
-def start(utterance: str, *, stream: Callable[[str, str], Iterable[str]] | None = None) -> Call | None:
-    """Start the call for these words now (key up), before the intent model has answered. Call after lang.heard."""
+def start(utterance: str, *, stream: Callable[[str, str], Iterable[str]] | None = None,
+          code: str | None = None) -> Call | None:
+    """Start the call for these words now, before the intent model has answered: at key up, or already while the
+    key is held when the early transcript is in (`code`: the language of these words; default the one in use).
+    The same words again reuse the call in flight; other words cancel it and start a new one."""
     global _PENDING
+    from spacedive import lang
+
     if not enabled() or not key(utterance):
         return None
-    c = Call(utterance, stream)
+    want = lang.norm(code) or lang.current()
+    with _LOCK:
+        old = _PENDING
+        if old is not None and old.key == key(utterance) and old.lang == want and not old.cancelled \
+                and time.monotonic() - old.started < MAX_AGE_S:
+            return old
+    if old is not None:
+        old.cancelled = True
+    c = Call(utterance, stream, code=want)
     with _LOCK:
         _PENDING = c
     return c
+
+
+def early(text: str) -> Call | None:
+    """The early transcript while the key is still held: a question gets its quick call started now. Never raises."""
+    try:
+        from spacedive import lang
+        from spacedive.voice import talk
+
+        if not talk.is_question(text):
+            return None
+        return start(text, code=lang.detect(text) or lang.current())
+    except Exception as e:  # noqa: BLE001
+        print(f"  ! early quick reply: {e}", flush=True)
+        return None
 
 
 def _take(utterance: str) -> Call | None:
     global _PENDING
     with _LOCK:
         c, _PENDING = _PENDING, None
-    if c is not None and c.key == key(utterance) and time.monotonic() - c.started < MAX_AGE_S:
+    from spacedive import lang
+
+    if c is not None and c.key == key(utterance) and c.lang == lang.current() and not c.cancelled \
+            and time.monotonic() - c.started < MAX_AGE_S:
         return c
+    if c is not None:
+        c.cancelled = True  # other words (or another language): redo
     return None
 
 

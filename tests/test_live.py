@@ -222,7 +222,11 @@ def test_openai_session_replay():
             m = json.loads(await ws.recv())
             if m["type"] == "conversation.item.create" and m["item"]["type"] == "function_call_output":
                 got["outputs"].append(m["item"])
-        got["after"] = json.loads(await ws.recv())["type"]
+        m = json.loads(await ws.recv())
+        if m["type"] == "conversation.item.create" and m["item"].get("role") == "user":  # the screen after the click
+            got["image"] = m["item"]["content"][0]["type"]
+            m = json.loads(await ws.recv())
+        got["after"] = m["type"]
         await ws.send(json.dumps({"type": "response.done", "response": {"usage": {"total_tokens": 5}}}))
         await asyncio.sleep(0.2)
 
@@ -245,6 +249,7 @@ def test_openai_session_replay():
     assert got["outputs"][0]["call_id"] == "call_1"
     assert json.loads(got["outputs"][0]["output"])["ok"] is True
     assert got["after"] == "response.create"
+    assert got.get("image") == "input_image"  # the answer is followed by the picture it caused
     assert ("click_element", "e1") in hands.calls
 
 

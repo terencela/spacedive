@@ -129,7 +129,8 @@ def scan_with(*owners: c.Owner, probe=None) -> c.Scan:  # noqa: ANN001
     return c.Scan(macos=[], apps=list(owners), probe=probe)
 
 
-def test_chord_used_by_grok_offers_control_shift_space():
+def test_chord_used_by_grok_offers_control_shift_space(monkeypatch):
+    monkeypatch.setattr(h, "keyboard_layout", lambda: "ISO")  # the key left of 1 is § on this (Swiss) keyboard
     notes = h.talk_notes({"talk_key": "section", "talk_combo": "ctrl_space"},
                          scan=scan_with(c.Owner("Grok", c.Key(49, CTRL))), prefs=(None, ONE))
     assert notes["talk_combo"]["line"] == "Grok also uses ⌃Space. Pick another key or change it in Grok."

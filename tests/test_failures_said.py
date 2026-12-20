@@ -136,7 +136,7 @@ def test_a_stopped_command_says_nothing_after_the_stop():
 
     src = inspect.getsource(main.run_option_space)
     assert "if not control.cancelled():" in src  # a stopped command's reply is not spoken
-    assert 'on_stop.append(lambda: session.__setitem__("armed_until", 0.0))' in src  # Stop drops a pending sentence
+    assert 'session["armed_until"] = 0.0' in src and "on_stop.append(_stopped)" in src  # Stop drops a pending sentence
 
 
 def test_a_failed_transcription_keeps_the_loop_listening():

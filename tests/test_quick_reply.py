@@ -159,7 +159,7 @@ def test_off_switch(monkeypatch):
 def _use(monkeypatch, answer):
     monkeypatch.setattr(quick, "default_stream", fake(answer))
     monkeypatch.setattr(quick, "_user", lambda u: u)
-    monkeypatch.setattr(quick, "system_prompt", lambda front=None: "s")
+    monkeypatch.setattr(quick, "system_prompt", lambda *a, **k: "s")
     monkeypatch.setattr(router, "decide", lambda *a, **k: pytest.fail("the route model must not be asked"))
 
 
