@@ -58,10 +58,12 @@ func num(_ msg: [String: Any], _ k: String) -> Double? { (msg[k] as? NSNumber)?.
         manager.currentAudioPowerLevel = CGFloat((msg["value"] as? NSNumber)?.doubleValue ?? 0)
         bubble.store.setLevel((msg["value"] as? NSNumber)?.doubleValue ?? 0)
     case "listen_start":
+        marks.store.yieldToListening()  // one caption on screen: the last answer goes, the live words take its spot
         bubble.store.listenStart()
         OnboardingModel.shared.listenStart()
     case "partial":
-        bubble.store.partial(msg["text"] as? String ?? "")
+        marks.store.yieldToListening()
+        bubble.store.partial(msg["text"] as? String ?? "")  // replaces the words in place, never a second line
         OnboardingModel.shared.partial(msg["text"] as? String ?? "")
     case "listen_end":
         bubble.store.listenEnd()
@@ -99,7 +101,10 @@ func num(_ msg: [String: Any], _ k: String) -> Double? { (msg[k] as? NSNumber)?.
         marks.store.arrow(from: CGPoint(x: x1, y: y1), to: CGPoint(x: x2, y: y2), label: msg["label"] as? String, secs: num(msg, "secs") ?? 4)
     case "caption":
         marks.ensure()
-        if !((msg["text"] as? String) ?? "").isEmpty { bubble.store.yieldToCaption() }  // one surface at a time
+        let captionText = (msg["text"] as? String) ?? ""
+        // While you talk the live words own the spot: an older answer never draws behind or over them.
+        if !captionText.isEmpty && bubble.store.phase == .listening { break }
+        if !captionText.isEmpty { bubble.store.yieldToCaption() }  // one surface at a time
         marks.store.setCaption(msg["text"] as? String, secs: num(msg, "secs") ?? 5)
     case "marks_clear":
         marks.store.clear()

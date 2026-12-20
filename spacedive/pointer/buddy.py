@@ -609,6 +609,31 @@ def short_error(text: str) -> str:
 _BUDDY: Buddy | None = None
 
 
+def mirror_overlay(overlay, b: "Buddy") -> None:  # noqa: ANN001
+    """One caption on screen. While the buddy runs, its notch bubble (apps/mac/buddy/Bubble.swift) is the only place
+    the live words and the final transcript show: the old top pill (spacedive/voice/overlay.py) sits on the same spot, so
+    drawing both stacked one over the other. The pill draws only when the buddy is not running (it never started,
+    or it quit), so there is always exactly one."""
+    set_, hide_ = overlay.set, overlay.hide
+
+    def live() -> bool:
+        return b.proc is not None and b.proc.poll() is None
+
+    def set_one(state: str, text: str, revert_after: float | None = None) -> None:
+        b.state(state, text)  # starts the buddy if needed; a deliberate no-op (idle mid-task) still counts as shown
+        if live():
+            hide_()  # never a second copy behind the bubble
+        else:
+            set_(state, text, revert_after)
+
+    def hide_one() -> None:
+        hide_()
+        b.state("idle")
+
+    overlay.set, overlay.hide = set_one, hide_one
+    overlay.pill_hide = hide_  # only the top pill: the companion keeps what it shows
+
+
 def get() -> Buddy:
     global _BUDDY
     if _BUDDY is None:

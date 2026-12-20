@@ -41,6 +41,12 @@ final class MarksStore: ObservableObject {
 
     func clear() { marks.removeAll(); caption = nil }
 
+    /// You talk again: the answer caption leaves at once, so the listening bubble is the only text at the top
+    /// (both use the same spot; two would stack, one covering the other).
+    func yieldToListening() {
+        if caption != nil { caption = nil; captionUntil = .distantPast }
+    }
+
     /// Rings and arrows only: the buddy leaving (task over, "hide") takes them along; the answer caption stays.
     func clearMarks() { marks.removeAll() }
 

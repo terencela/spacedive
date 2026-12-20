@@ -28,12 +28,14 @@ so repeats ("Done.", "Opening Chrome.") play instantly. `interrupt()` stops a re
 """
 from __future__ import annotations
 
+import array
 import hashlib
 import os
 import queue
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -608,7 +610,7 @@ class Clip:
     live: "PcmPlayback | None" = None
 
 
-STREAM_RATE = 22050
+STREAM_RATE = 24000  # half of the usual 48 kHz output: a clean 1:2 resample, and offered on every ElevenLabs plan
 # `say` gets straight quotes: "Facebook’s" is read as a word, never as a stray symbol.
 _SAY_QUOTES = str.maketrans({"\u2019": "'", "\u2018": "'", "\u201c": '"', "\u201d": '"'})
 
@@ -625,8 +627,18 @@ def stream_enabled() -> bool:
 
 
 class PcmPlayback:
-    """One sentence played while its raw 16-bit audio still arrives. Looks like a Popen to the speaker: poll(),
-    terminate(), wait(). The download runs from the start (buffered); the sound starts with start()."""
+    """One sentence played while its raw 16-bit mono audio still arrives. Looks like a Popen to the speaker: poll(),
+    terminate(), wait(). The download runs from the start (buffered); the sound starts with start().
+
+    Clean sound rules: only whole samples ever leave the buffer (a lone odd byte would shift every later sample and
+    turn the voice into static); playback waits for PREBUFFER seconds of audio first; when the download falls behind
+    it pauses (a short fade, then silence) and resumes only once REBUFFER seconds are back, never a dribble of
+    clicks; a barge-in fades out over a few ms instead of a hard cut; the stream is closed when done."""
+
+    PREBUFFER = 0.20  # seconds of audio held before the first sound
+    REBUFFER = 0.12  # seconds needed to resume after the download fell behind
+    FADE = 0.006  # seconds: the ramp at a pause, a resume and a barge-in (no click)
+    LATENCY = 0.06  # seconds of device buffer: room for a busy Python thread without a dropout
 
     def __init__(self, chunks: Iterator[bytes], first: bytes, close=None, rate: int = STREAM_RATE,  # noqa: ANN001
                  output=None) -> None:  # noqa: ANN001
@@ -637,8 +649,12 @@ class PcmPlayback:
         self._finished = threading.Event()
         self._close = close
         self._stopped = False
+        self._stopping = False  # terminate(): fade out at the next callback, then stop
+        self._primed = False  # enough audio arrived to start (or resume) sounding
+        self._fade_in = True  # the next sound after a pause starts with a short ramp
         self._stream = None
         self._output = output  # tests pass a fake sounddevice module
+        self.underruns = 0  # pauses because the download fell behind (logged at the end)
         self.pid = None  # a Popen field some callers print
 
         def load() -> None:
@@ -661,22 +677,84 @@ class PcmPlayback:
 
         threading.Thread(target=load, daemon=True, name="tts-stream-load").start()
 
+    def _bytes(self, seconds: float) -> int:
+        return int(self.rate * seconds) * 2
+
+    def _ramp(self, chunk: bytes, up: bool) -> bytes:
+        """The first (up) or last (down) FADE seconds of whole samples, scaled linearly; the rest untouched."""
+        k = min(len(chunk) // 2, int(self.rate * self.FADE))
+        if k <= 0:
+            return chunk
+        a = array.array("h")
+        a.frombytes(chunk)
+        if sys.byteorder != "little":
+            a.byteswap()
+        n = len(a)
+        for i in range(k):
+            g = (i + 1) / (k + 1)
+            j = i if up else n - 1 - i
+            a[j] = int(a[j] * g)
+        if sys.byteorder != "little":
+            a.byteswap()
+        return a.tobytes()
+
     def _fill(self, outdata, frames, _time, _status) -> None:  # noqa: ANN001
-        n = len(outdata)
+        n = len(outdata)  # bytes: frames x 1 channel x 2 bytes (RawOutputStream hands a raw byte buffer)
+        n -= n % 2
+        stop = False
         with self._lock:
-            chunk = bytes(self._buf[:n])
-            del self._buf[:n]
-            empty = not self._buf
+            have = len(self._buf) - len(self._buf) % 2  # whole samples only, ever
+            done = self._loaded.is_set()
+            if self._stopping:
+                take = min(have, self._bytes(self.FADE))
+                chunk = self._ramp(bytes(self._buf[:take]), up=False) if take else b""
+                self._buf.clear()
+                stop = True
+            else:
+                if not self._primed and (have >= self._bytes(self.PREBUFFER if self._fade_in and not self.underruns
+                                                             else self.REBUFFER) or done):
+                    self._primed = True
+                if not self._primed:
+                    chunk = b""
+                else:
+                    take = min(have, n)
+                    chunk = bytes(self._buf[:take])
+                    del self._buf[:take]
+                    if self._fade_in and chunk:
+                        chunk = self._ramp(chunk, up=True) if self.underruns else chunk
+                        self._fade_in = False
+                    if take < n:
+                        if done:
+                            stop = True  # the end: what is left plays, then the stream stops
+                        else:  # the download fell behind: fade what we have, then wait for REBUFFER
+                            if chunk:
+                                chunk = self._ramp(chunk, up=False)
+                            self._primed = False
+                            self._fade_in = True
+                            self.underruns += 1
         outdata[:len(chunk)] = chunk
-        if len(chunk) < n:
-            outdata[len(chunk):] = b"\x00" * (n - len(chunk))
-            if self._loaded.is_set() and empty:
-                raise (self._output or _sd()).CallbackStop
+        if len(chunk) < len(outdata):
+            outdata[len(chunk):] = b"\x00" * (len(outdata) - len(chunk))
+        if stop:
+            raise (self._output or _sd()).CallbackStop
+
+    def _done(self) -> None:
+        self._finished.set()
+        st = self._stream
+        if st is not None:  # never close from inside PortAudio's own callback thread
+            def shut() -> None:
+                try:
+                    st.close()
+                except Exception:  # noqa: BLE001
+                    pass
+            threading.Thread(target=shut, daemon=True, name="tts-stream-close").start()
+        if self.underruns:
+            applog.info("tts", f"streamed audio paused {self.underruns}x for the download")
 
     def start(self) -> "PcmPlayback":
         sd = self._output or _sd()
         self._stream = sd.RawOutputStream(samplerate=self.rate, channels=1, dtype="int16", callback=self._fill,
-                                          finished_callback=self._finished.set)
+                                          finished_callback=self._done, latency=self.LATENCY)
         self._stream.start()
         return self
 
@@ -688,14 +766,23 @@ class PcmPlayback:
         return 0
 
     def terminate(self) -> None:
+        """Stop now: the download ends, the sound fades out over a few ms (no pop), poll() is 0 at once."""
         self._stopped = True
+        self._stopping = True
         st = self._stream
-        if st is not None:
+        if st is None:
+            self._finished.set()
+            return
+        self._finished.set()
+
+        def guard() -> None:  # a stream that never calls back again (device gone) is aborted
+            time.sleep(0.25)
             try:
-                st.abort()
+                if st.active:
+                    st.abort()
             except Exception:  # noqa: BLE001
                 pass
-        self._finished.set()
+        threading.Thread(target=guard, daemon=True, name="tts-stream-stop").start()
 
     kill = terminate
 
@@ -972,6 +1059,9 @@ class Speaker:
                 proc = subprocess.Popen(["say", "-v", voice, "-r", str(self.rate), text],
                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             self.proc = proc
+        from spacedive.voice import turn_timing
+
+        turn_timing.first_sound()
         self.last_engine = c.engine
         if self.level_sink is not None:  # the buddy moves with each sentence while it plays
             from spacedive.pointer.level import follow_playback

@@ -7,8 +7,12 @@
 - Clap to start a task: "when I clap twice, open Notes". The microphone listens for claps only after you make a clap rule or say "listen for claps", and only if Spacedive already has Microphone access. A dot on the menu-bar icon shows it is listening; "stop listening for claps" turns it off. The sound is checked on your Mac and dropped right away: nothing is recorded, kept or sent. Claps are not listened for while Spacedive speaks, while you hold the talk key, or during a call.
 
 ### Steadier
+- Simple actions run while you still hold the talk key: say "open Safari" and pause, and Safari opens before you let go (opening apps, folders and websites, switching tabs or apps, scrolling, zoom and volume). Keep talking ("…and go to LinkedIn") and only the rest runs at key up. Anything that types, sends, closes or needs approval still waits for key up.
+- One caption while you talk: the live words and the final sentence appear in the same place, never two captions on top of each other, and an old answer no longer stays behind the new words.
+- Faster answers: "what do you see on the screen?" goes straight to the screen look, and spoken answers are one short sentence unless you ask for more. The log shows one timing line per turn.
 - "Read this aloud" and "copy the answer" also work when you hold the talk key or type in the command box.
 - Answers are spoken once, in your ElevenLabs voice, and in the language of the answer: an English answer in a German session gets an English voice. The Mac voice only steps in when ElevenLabs really fails (and the log says why), never with a random system voice.
+- The ElevenLabs voice sounds clean again while it streams: no more static, crackle or clicks. Playback waits for a short moment of audio before it starts, pauses smoothly if the connection lags, and fades out when you interrupt it.
 - When what you say gives no clear language (a name like "Spotify"), Spacedive answers in English (or the language set in Settings), not in the language of your previous sentence.
 
 ## 0.5.5 (2026-12-20)

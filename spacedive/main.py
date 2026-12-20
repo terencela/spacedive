@@ -1146,8 +1146,25 @@ def run_option_space(s: Session) -> None:
     from spacedive import prep
 
     # Eager start: on a stable partial that is a screen task, route + observe + first decision (read-only).
+    def early_instant(words: str) -> str | None:
+        """Act while held, no model: a safe instant command (open an app or folder, scroll, switch tab, zoom)."""
+        from spacedive.voice.partials import SAFE_INSTANT
+
+        f = fast.get()
+        if f.game:
+            return None
+        inst = f.commands.match(words)
+        if inst is None or not SAFE_INSTANT(inst):
+            return None
+        said = f.commands.run(inst, dry=s.args.dry_run)
+        OVERLAY.set("done", said or words, revert_after=1.5)  # the pill shows it at once, the key still held
+        return said
+
+    # Eager start: on a stable partial that is a screen task, route + observe + first decision (read-only).
+    # Act while held: a stable partial asking for a safe instant action runs before the key goes up.
     ctrl = PartialController(s.brain, exec_plan, dry=s.args.dry_run, armed=armed,
-                             prepare=None if s.args.dry_run else prep.start)
+                             prepare=None if s.args.dry_run else prep.start,
+                             holding=lambda: bool(session["holding"]), instant=early_instant)
 
     def on_partial(text: str) -> None:
         if not session["holding"] and time.monotonic() >= session["armed_until"]:
@@ -1156,6 +1173,8 @@ def run_option_space(s: Session) -> None:
         OVERLAY.set("listening", text)
         print(f"  … {text}")
         if mine:
+            if not fast.get().game:
+                ctrl.note_partial(text)  # never the model; only the act-while-held timer watches it
             return  # a short key command: the model never sees it
         from spacedive import amend
 
@@ -1177,6 +1196,17 @@ def run_option_space(s: Session) -> None:
             if armed():  # a slow model must not drop the command as "not held"; a Stop disarms it (armed_until 0)
                 session["armed_until"] = max(session["armed_until"], time.monotonic() + 30.0)
             lang.heard(text)
+            # -- done while the key was held (spacedive/voice/partials.py): never again; with more words, only the rest
+            ran, rest = ctrl.early_match(text)
+            if ran == "same":
+                print(f"🗣  {text}  ⚡ already done while held", flush=True)
+                ctrl.reset_utterance()
+                _buddy_idle()
+                return
+            if ran == "rest":
+                print(f"🗣  {text}  ⚡ first part done while held, now: {rest!r}", flush=True)
+                ctrl.reset_utterance()
+                text = rest
             # -- instant keys (spacedive/fast): short key command or game mode, < 1 ms, no model
             quick = fast.on_final(text, dry=s.args.dry_run)
             if quick is not None:
@@ -1279,7 +1309,7 @@ def run_option_space(s: Session) -> None:
                 from spacedive.modes import quick
                 from spacedive.voice import talk
 
-                if talk.is_question(text):
+                if talk.is_question(text) and not quick.obvious_screen(text):
                     quick.start(text)
             before = len(ctrl.history)
             ctrl.handle_transcript(text, final=True)
@@ -1436,6 +1466,9 @@ def run_option_space(s: Session) -> None:
                 OVERLAY.hide()
                 _buddy_call("circle_end")
                 return
+            from spacedive.voice import turn_timing
+
+            turn_timing.key_up()
             session["holding"] = False
             session["via_click"] = False
             session["released_at"] = time.monotonic()  # claps are not listened for right after the talk key
@@ -1903,18 +1936,7 @@ def _mirror_to_buddy(overlay) -> None:
     b = buddy.get()
     if not b.available:
         return
-    set_, hide_ = overlay.set, overlay.hide
-
-    def set_both(state: str, text: str, revert_after: float | None = None) -> None:
-        set_(state, text, revert_after)
-        b.state(state, text)
-
-    def hide_both() -> None:
-        hide_()
-        b.state("idle")
-
-    overlay.set, overlay.hide = set_both, hide_both
-    overlay.pill_hide = hide_  # only the top pill: the companion keeps what it shows
+    buddy.mirror_overlay(overlay, b)  # one caption: the bubble while the buddy runs, the pill only without it
     b.state("idle")  # start the buddy next to the cursor
 
 

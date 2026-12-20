@@ -352,11 +352,18 @@ def _quick(utterance: str, intent: str | None, speaker: Any) -> Any:
         return _ROUTE
     from spacedive.voice import talk
 
-    if intent == "task":  # a task asked as a question: the route (and first screen step) is prepared meanwhile
-        from spacedive import prep
+    if quick.obvious_screen(utterance):  # plainly about the screen: no model call to decide that
+        quick.clear()
+        r = quick.Result("screen")
+    else:
+        if intent == "task":  # a task asked as a question: the route (and first screen step) is prepared meanwhile
+            from spacedive import prep
 
-        prep.start(utterance)
-    r = quick.decide(utterance, speaker=speaker)
+            prep.start(utterance)
+        r = quick.decide(utterance, speaker=speaker)
+    from spacedive.voice import turn_timing
+
+    turn_timing.mark("decided")
     print(f"  ⇢ quick: {r.kind} ({r.ms_first} ms to decide, {r.ms_total} ms in all)", flush=True)
     if r.kind == "answer":
         talk.last_route = "answer"

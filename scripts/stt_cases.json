@@ -5,7 +5,7 @@
  {"id":"pause_spotify","voice":"Moira","say":"Open Spotify [[slnc 2500]] and play my discover weekly","expect":"Open Spotify and play my Discover Weekly","keys":["spotify","discover weekly"]},
  {"id":"long_email","voice":"Daniel","say":"Write an email to Andrew Miller and tell him the meeting moves to Thursday at three, and attach the slides from yesterday","expect":"Write an email to Andrew Miller and tell him the meeting moves to Thursday at three, and attach the slides from yesterday","keys":["andrew miller","thursday","slides"]},
  {"id":"long_flight","voice":"Samantha","say":"Find the cheapest flight from Zurich to Lisbon next Friday, compare it with the train, and put both prices into a new note","expect":"Find the cheapest flight from Zurich to Lisbon next Friday, compare it with the train, and put both prices into a new note","keys":["zurich","lisbon","friday","note"]},
- {"id":"yt_search","voice":"Karen","say":"Search YouTube for Freefall agent demo","expect":"Search YouTube for Freefall agent demo","keys":["youtube","freefall"]},
+ {"id":"yt_search","voice":"Karen","say":"Search YouTube for voice agent demo","expect":"Search YouTube for voice agent demo","keys":["youtube","voice"]},
  {"id":"de_galaxus","voice":"Anna","say":"Öffne Safari und geh auf galaxus punkt ch","expect":"Öffne Safari und geh auf galaxus.ch","keys":["safari","galaxus.ch"]},
  {"id":"de_whatsapp","voice":"Anna","say":"Schreib Anna auf WhatsApp, dass ich zehn Minuten später komme","expect":"Schreib Anna auf WhatsApp, dass ich zehn Minuten später komme","keys":["anna","whatsapp","später"]},
  {"id":"mix_notion","voice":"Anna","say":"Öffne Notion und such nach Q4 Roadmap","expect":"Öffne Notion und such nach Q4 Roadmap","keys":["notion","q4","roadmap"]},

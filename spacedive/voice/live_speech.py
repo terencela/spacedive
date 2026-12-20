@@ -871,6 +871,9 @@ class AppleLiveSpeech:
         self.last_source = source
         self.last_wait_s = time.monotonic() - t0
         why = getattr(self.clip, "last_error", "") if source != "clip" else ""
+        from spacedive.voice import turn_timing
+
+        turn_timing.mark("heard")
         print(f"  · heard via {source} in {self.last_wait_s * 1000:.0f} ms"
               f"{' (started early)' if getattr(self.clip, 'used_early', False) else ''}"
               f"{f' (model: {why})' if why else ''}", flush=True)

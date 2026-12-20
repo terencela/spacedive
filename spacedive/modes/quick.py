@@ -37,7 +37,7 @@ KINDS = ("answer", "screen", "task", "silent")
 SYSTEM = """You are Spacedive, a voice assistant on the user's Mac. The user holds Control+Space and speaks to you.
 Decide what the words just said need. Start your reply with exactly one of these four words:
 ANSWER - a question or remark meant for you that needs no look at the screen: facts, general how-to, small talk,
-  what Spacedive is or does. Then a colon and the spoken answer: at most two short sentences, plain words, no lists,
+  what Spacedive is or does. Then a colon and the spoken answer: one short sentence (two only when asked for detail), plain words, no lists,
   no markdown, no emoji. A playful question gets a playful answer.
 SCREEN - a question about something on the screen or in the app in front ("what is this?", "where is the share
   button?", "what does this error mean?", "summarise this page"). Write nothing after it.
@@ -52,6 +52,24 @@ Right now it is {now}.{front}"""
 
 _TAG = re.compile(r"^\W*(ANSWER|SCREEN|TASK|SILENT)\b\W*", re.I)
 _DOC = re.compile(r"\b(pdf|document|dokument|datei|file|word|docx|report|bericht|paper)\b", re.I)
+
+
+# Plainly about the screen: no model needs to decide that, the screen look starts at once (~0.7 s sooner).
+_SCREEN_Q = re.compile(
+    r"^\W*(?:(?:hey|ok(?:ay)?|so|please)\W+)*(?:"
+    r"what\s+(?:do|can)\s+you\s+see(?:\s+(?:on|in)\s+(?:my|the|this)\s+(?:screen|window|page))?|"
+    r"what(?:'s|\s+is)\s+on\s+(?:my|the|this)\s+(?:screen|window|page)|"
+    r"what\s+am\s+i\s+(?:looking\s+at|seeing)|"
+    r"(?:describe|summari[sz]e|explain)\s+(?:my|the|this)\s+(?:screen|window|page|error)|"
+    r"was\s+siehst\s+du(?:\s+(?:auf\s+dem|am)\s+bildschirm)?|"
+    r"was\s+(?:ist|steht)\s+(?:auf\s+(?:dem|meinem)\s+bildschirm|hier)|"
+    r"(?:beschreib|erklär|erklaer|fass)\w*\s+(?:den|die|das|diese[nsr]?|meinen)\s+(?:bildschirm|seite|fenster|fehler)"
+    r")\W*$", re.I)
+
+
+def obvious_screen(utterance: str) -> bool:
+    """"What do you see on the screen?", "was siehst du?": a screen question, known without a model call."""
+    return bool(_SCREEN_Q.match(utterance or ""))
 
 
 class Spoken(str):

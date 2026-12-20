@@ -223,12 +223,78 @@ def join_carry(carry: tuple[str, float] | None, text: str, now: float) -> str:
     return f"{head} {said}"
 
 
+_COMPOUND_TEXT = re.compile(r"\b(?:and|then|und|dann|danach|after\s+that)\b", re.I)
+
+
+def looks_compound_text(text: str) -> bool:
+    """Words that join two steps: "open Safari and go to LinkedIn" waits (the second step may still be coming)."""
+    return bool(_COMPOUND_TEXT.search(text or ""))
+
+
 def act_on_partials() -> bool:
     """Mid-sentence acting (open the app while you are still talking). Off by default: on a real Mac a stable partial
     "Open the" / "Open a new" ran before "…LinkedIn" arrived. SPACEDIVE_ACT_ON_PARTIALS=1 turns it back on."""
     import os
 
     return (os.environ.get("SPACEDIVE_ACT_ON_PARTIALS") or "0").strip().lower() in ("1", "on", "true", "yes")
+
+
+# Acting while the key is still held: once the live words stop changing for STABLE_MS, a safe instant action
+# (open an app or a website, switch app or tab, scroll, volume, zoom) runs at once. Nothing typed, sent, closed or
+# deleted, nothing that asks for approval, no compound in progress: those still wait for the key to go up.
+STABLE_MS = 700
+EARLY_CONFIDENCE = 0.85
+SAFE_EARLY = {"open_app", "open_website", "open_folder", "scroll", "volume"}
+SAFE_SHORTCUTS = {"new_tab", "next_tab", "previous_tab", "switch_app", "next_window", "zoom_in", "zoom_out"}
+_LEAD = re.compile(r"^(?:(?:hey|hi|hello|ok|okay|so|um|uh|please|spacedive|jev)\b[\s,.!]*)+|"
+                   r"^(?:can|could|would|will)\s+you\s+(?:please\s+)?", re.I)
+_JOIN = re.compile(r"^(?:and\s+then|and|then|also|und\s+dann|und|dann|auch)\b[\s,]*", re.I)
+
+
+def SAFE_INSTANT(inst: Any) -> bool:  # noqa: N802
+    """An instant command (spacedive/fast/instant.py) that may run while the key is held: open, scroll, tab switch, zoom.
+    Never typing, clicking or any other key combination."""
+    kind = getattr(inst, "kind", "")
+    if kind in ("open_app", "open_folder", "scroll", "repeat"):
+        return True
+    if kind == "press":
+        key, mods = getattr(inst, "key", ""), tuple(getattr(inst, "mods", ()))
+        return (key == "code:48" and mods in (("control",), ("control", "shift"))) or \
+            (key in ("=", "-") and mods == ("command",))
+    return False
+
+
+def early_enabled() -> bool:
+    import os
+
+    return (os.environ.get("SPACEDIVE_EARLY_ACT") or "on").strip().lower() not in ("0", "off", "false", "no")
+
+
+def core_words(text: str) -> list[str]:
+    """The words of a command without a greeting or polite lead-in: "Hey, open Safari." → ["open", "safari"]."""
+    t = (text or "").strip()
+    for _ in range(3):
+        t2 = _LEAD.sub("", t).strip()
+        if t2 == t:
+            break
+        t = t2
+    return re.findall(r"[^\W_]+", t.lower())
+
+
+def safe_early(plan: Plan | None) -> bool:
+    """A plan that may run while the key is still held: closed set, high confidence, one step, nothing generated."""
+    if plan is None or plan.confidence < EARLY_CONFIDENCE:
+        return False
+    a = plan.args or {}
+    if a.get("compound") or a.get("requires_generation") or a.get("message_seller"):
+        return False
+    if float(a.get("addressed") or 1.0) < 0.5:
+        return False
+    if plan.action == "shortcut":
+        return a.get("shortcut") in SAFE_SHORTCUTS
+    if plan.action == "volume":
+        return True
+    return plan.action in SAFE_EARLY
 
 
 class PartialController:
@@ -244,8 +310,20 @@ class PartialController:
         armed: Callable[[], bool] | None = None,
         prepare: Callable[[str], Any] | None = None,
         partials_act: bool | None = None,
+        holding: Callable[[], bool] | None = None,
+        instant: Callable[[str], str | None] | None = None,
+        stable_ms: int = STABLE_MS,
+        early: bool | None = None,
     ) -> None:
         self.brain = brain
+        # Act while held (STABLE_MS of unchanged words, safe action only). `holding`: the key is still down;
+        # `instant`: runs a safe instant command without the model and returns its reply (None: not one).
+        self.early_on = (early_enabled() if early is None else early) and holding is not None
+        self.holding = holding or (lambda: False)
+        self.instant = instant
+        self.stable_ms = stable_ms
+        self._stable: threading.Timer | None = None
+        self.early: dict[str, Any] | None = None  # {"text", "words", "reply", "done": Event}: what already ran
         self.partials_act = act_on_partials() if partials_act is None else partials_act
         # Eager start (spacedive/prep.py): read-only preparation on a stable partial. Never executes anything.
         self.prepare = prepare
@@ -285,6 +363,9 @@ class PartialController:
             self.last_decision = None
             self._deciding = False
             self._plans.clear()
+            if self._stable:
+                self._stable.cancel()
+            self.early = None
 
     def plan_for(self, text: str) -> Plan | None:
         """The intent Spacedive already gave for exactly this transcript in this utterance (no second request)."""
@@ -317,6 +398,14 @@ class PartialController:
             self.updated_at = time.monotonic()
             if self.acted_on and not final:
                 return
+            if self.early_on and not final and self.early is None:
+                if self._stable:
+                    self._stable.cancel()
+                self._stable = threading.Timer(self.stable_ms / 1000, self._stable_fire, args=(clean,))
+                self._stable.daemon = True
+                self._stable.start()
+            if final and self._stable:
+                self._stable.cancel()
             if self._timer:
                 self._timer.cancel()
             if final:
@@ -434,6 +523,10 @@ class PartialController:
             except Exception as e:  # noqa: BLE001
                 print(f"  ! partial jev: {e}")
                 return
+            if is_final:
+                from spacedive.voice import turn_timing
+
+                turn_timing.mark("intent")
             decision = evaluate_partial(plan, silent_ms=silent_ms, is_final=is_final)
             if decision.decision == "wait" and not is_final and self.prepare is not None and prep_worthy(plan):
                 try:
@@ -545,6 +638,111 @@ class PartialController:
                     self._timer.daemon = True
                     self._timer.start()
 
+    def note_partial(self, text: str) -> None:
+        """A partial kept away from the model (an instant command): only the act-while-held timer watches it."""
+        if not self.early_on or not self.armed():
+            return
+        clean = " ".join(text.strip().split())
+        if not clean:
+            return
+        with self._lock:
+            if self.final or self.early is not None or clean == self.text:
+                return
+            self.text = clean
+            self.updated_at = time.monotonic()
+            if self._stable:
+                self._stable.cancel()
+            self._stable = threading.Timer(self.stable_ms / 1000, self._stable_fire, args=(clean,))
+            self._stable.daemon = True
+            self._stable.start()
+
+    def _stable_fire(self, text: str) -> None:
+        """The live words have not changed for stable_ms while the key is held: run a safe instant action now."""
+        try:
+            if not (self.armed() and self.holding()):
+                return
+            with self._lock:
+                if self.final or self.text != text or self.early is not None or self.acted_on:
+                    return
+            if judge(text) != "complete" or incomplete(text) or looks_compound_text(text):
+                return
+            core = " ".join(core_words(text))
+            reply = None
+            if self.instant is not None and core:
+                with self._lock:
+                    if self.final or self.text != text or self.early is not None:
+                        return
+                    self.early = {"text": text, "words": core.split(), "reply": None, "done": threading.Event()}
+                try:
+                    reply = self.instant(core)
+                except Exception as e:  # noqa: BLE001
+                    print(f"  ! early instant: {e}", flush=True)
+                    reply = None
+                if reply is not None:
+                    self._early_done(text, "instant", {}, reply)
+                    return
+                with self._lock:
+                    self.early = None
+            try:
+                plan = self._evaluate(text)
+            except Exception as e:  # noqa: BLE001
+                print(f"  ! early intent: {e}", flush=True)
+                return
+            from spacedive.brain import guard
+
+            plan = guard.reroute(plan)
+            if not safe_early(plan):
+                print(f"  · held, not acting early: {plan}", flush=True)
+                return
+            with self._lock:
+                if self.final or self.text != text or self.early is not None or not self.holding():
+                    return  # more words came, or the key went up meanwhile: the final decides
+                self.early = {"text": text, "words": core.split(), "reply": None, "done": threading.Event()}
+            reply = self.execute(plan)
+            self._early_done(text, plan.action, dict(plan.args), reply)
+        except Exception as e:  # noqa: BLE001  (acting early is optional: the final still runs)
+            print(f"  ! early act: {e}", flush=True)
+            with self._lock:
+                if self.early is not None and not self.early["done"].is_set():
+                    self.early["done"].set()
+
+    def _early_done(self, text: str, action: str, args: dict[str, Any], reply: Any) -> None:
+        e = self.early
+        if e is None:
+            return
+        e["reply"] = reply
+        self.history.append({"trigger": "stable", "text": text, "action": action, "args": args, "reply": reply,
+                             "at": time.time()})
+        print(f"  ⚡ done while held: {text!r} → {action}: {reply}", flush=True)
+        e["done"].set()
+
+    def early_match(self, final: str, wait_s: float = 6.0) -> tuple[str | None, str]:
+        """The final words against what already ran while the key was held. ("same", "") : done, never again;
+        ("rest", words): only the part after it is left ("open Safari and go to LinkedIn" → "go to LinkedIn");
+        (None, final): nothing ran early (or the words differ): the final as usual. Never undoes anything."""
+        with self._lock:
+            e = self.early
+            self.early = None
+            if self._stable:
+                self._stable.cancel()
+        if e is None:
+            return None, final
+        e["done"].wait(wait_s)  # the early action finishes first: the rest never races it
+        head = e["words"]
+        words = core_words(final)
+        if words == head or (set(words) <= set(head) and len(words) >= len(head) - 1):
+            return "same", ""
+        if words[:len(head)] == head:
+            # the rest, in the final's own spelling: skip the words of the head, then "and"/"then"
+            toks = re.findall(r"\S+", _LEAD.sub("", final.strip()))
+            seen, i = 0, 0
+            while i < len(toks) and seen < len(head):
+                seen += len(re.findall(r"[^\W_]+", toks[i].lower()))
+                i += 1
+            rest = _JOIN.sub("", " ".join(toks[i:]).lstrip(" ,.;")).strip()
+            return ("rest", rest) if re.search(r"[^\W_]", rest) else ("same", "")
+        return None, final
+
     def _schedule_silence(self) -> None:
         if self._silence:
             self._silence.cancel()
@@ -580,6 +778,8 @@ class PartialController:
         return list(self.history)
 
     def close(self) -> None:
+        if self._stable:
+            self._stable.cancel()
         if self._timer:
             self._timer.cancel()
         if self._silence:

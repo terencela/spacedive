@@ -29,7 +29,7 @@ class FakeSD:
     def __init__(self):
         self.streams = 0
 
-    def RawOutputStream(self, samplerate, channels, dtype, callback, finished_callback):  # noqa: N802
+    def RawOutputStream(self, samplerate, channels, dtype, callback, finished_callback, latency=None):  # noqa: N802
         sd = self
 
         class S:

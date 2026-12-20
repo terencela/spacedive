@@ -1,5 +1,5 @@
 // Measures whether a swallowing event tap keeps a Carbon hotkey (RegisterEventHotKey: Electron globalShortcut,
-// KeyboardShortcuts, Freefall) from firing. Posts a synthetic ⌃⌥⇧⌘F19 (a chord nothing uses) and counts.
+// KeyboardShortcuts, other voice apps) from firing. Posts a synthetic ⌃⌥⇧⌘F19 (a chord nothing uses) and counts.
 // Build: swiftc -O scripts/swallow_lab.swift -o /tmp/swallow_lab
 // Run:   /tmp/swallow_lab hotkey &   then   /tmp/swallow_lab none; /tmp/swallow_lab session; /tmp/swallow_lab hid
 // "HOTKEY fired" after "session" means the session tap cannot stop Carbon hotkeys. Not run yet (it posts keys).
@@ -7,7 +7,7 @@ import Carbon
 import AppKit
 import Foundation
 // Lab: does a session (or HID) event tap that swallows a chord keep a Carbon hotkey (RegisterEventHotKey, used by
-// Electron globalShortcut, KeyboardShortcuts, Freefall) from firing? Uses ⌃⌥⇧⌘F19, which nothing on this Mac holds.
+// Electron globalShortcut, KeyboardShortcuts, other voice apps) from firing? Uses ⌃⌥⇧⌘F19, which nothing on this Mac holds.
 setvbuf(stdout, nil, _IONBF, 0)
 let F19: CGKeyCode = 80
 let mode = CommandLine.arguments[1]
