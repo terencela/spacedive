@@ -65,7 +65,7 @@ cp "$ROOT/apps/mac/app/bootstrap.sh" "$R/bootstrap.sh"; chmod +x "$R/bootstrap.s
 echo "$VERSION" > "$R/VERSION"
 # LICENSE exists only in the public build (tools/make_public.py adds it): take what is there.
 SRC_ITEMS=()
-for f in jev packs vendor pyproject.toml uv.lock LICENSE THIRD-PARTY-NOTICES.md README.md; do
+for f in spacedive packs vendor pyproject.toml uv.lock LICENSE THIRD-PARTY-NOTICES.md README.md; do
   [[ -e "$ROOT/$f" ]] && SRC_ITEMS+=("$ROOT/$f")
 done
 rsync -a --exclude '__pycache__' --exclude '.venv' --exclude 'dist' --exclude '.git' --exclude 'tests' --exclude 'runs' \
