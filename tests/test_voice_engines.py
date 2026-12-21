@@ -540,3 +540,18 @@ def test_french_italian_spanish_replies_are_recognised(monkeypatch, text, lang):
 
     monkeypatch.setattr(jlang, "current", lambda: "en")
     assert tts.language_of(text) == lang
+
+
+def test_gradium_joins_auto_after_elevenlabs_when_its_key_is_set(monkeypatch):
+    from spacedive.voice import tts
+
+    monkeypatch.setattr(tts, "GRADIUM_KEY", "gd_test")
+    monkeypatch.setattr(tts, "ELEVEN_KEY", "")
+    monkeypatch.setattr(tts, "_local", lambda: False)
+    monkeypatch.setattr(tts, "kokoro_available", lambda: False)
+    monkeypatch.setattr(tts, "piper_available", lambda: False)
+    monkeypatch.setattr(tts, "configured", lambda: "auto")
+    assert tts.chain() == ["gradium", "say"]
+    assert tts.supports("gradium", "de") and not tts.supports("gradium", "zh")
+    monkeypatch.setattr(tts, "_local", lambda: True)
+    assert tts.chain() == ["say"]  # local mode: never a hosted voice

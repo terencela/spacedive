@@ -100,6 +100,9 @@ def _default_choose(screen: dict[str, Any], goal: str) -> dict[str, Any]:
     return choose(screen, goal, [])
 
 
+_LAST_SLOT: dict[str, Any] = {}
+
+
 def read_ahead(*, observe: Callable[[], dict[str, Any]] | None = None, background: bool = True) -> bool:
     """Talk key down: read the front window (Accessibility, read-only) while the user is still speaking, so the
     task that may follow starts from a finished read. Nothing runs while a task is running. True when started."""
@@ -111,6 +114,7 @@ def read_ahead(*, observe: Callable[[], dict[str, Any]] | None = None, backgroun
             return False
         slot: dict[str, Any] = {"screen": None, "at": 0.0, "thread": None}
         _EARLY = slot
+        _LAST_SLOT["slot"] = slot
     read = observe or _default_observe
 
     def work() -> None:
@@ -128,13 +132,68 @@ def read_ahead(*, observe: Callable[[], dict[str, Any]] | None = None, backgroun
         except Exception as e:  # noqa: BLE001  (optional: the task reads the screen itself)
             print(f"  · read ahead failed: {e}", flush=True)
 
+    def picture() -> None:  # a small picture too: a question about the screen answers without waiting for one
+        try:
+            from spacedive.see.desktop import Desktop
+
+            t0 = time.perf_counter()
+            shot = Desktop.screenshot(max_side=SHOT_SIDE)
+            slot["shot"], slot["shot_at"] = shot, time.monotonic()
+            if shot:
+                print(f"  ⚡ picture while the key is held ({round((time.perf_counter() - t0) * 1000)} ms)", flush=True)
+        except Exception:  # noqa: BLE001  (optional)
+            pass
+
     if background:
         t = threading.Thread(target=work, daemon=True, name="spacedive-read-ahead")
         slot["thread"] = t
         t.start()
+        if observe is None and os.environ.get("SPACEDIVE_PICTURE_AHEAD", "on").strip().lower() not in ("0", "off", "false", "no"):
+            p = threading.Thread(target=picture, daemon=True, name="spacedive-picture-ahead")
+            slot["shot_thread"] = p
+            p.start()
     else:
         work()
     return True
+
+
+SHOT_SIDE = 768
+
+
+def early_picture(wait_s: float = 1.0) -> str | None:
+    """The small picture taken at key down (not used up: only screen questions read it), while young."""
+    with _LOCK:
+        slot = _EARLY or _LAST_SLOT.get("slot")
+    if slot is None:
+        return None
+    t = slot.get("shot_thread")
+    if t is not None and t.is_alive():
+        t.join(wait_s)
+    shot = slot.get("shot")
+    if not shot or time.monotonic() - float(slot.get("shot_at") or 0) > EARLY_MAX_AGE_S:
+        return None
+    return shot
+
+
+def early_read(wait_s: float = 1.0) -> dict[str, Any] | None:
+    """The screen read taken at key down, without using it up (a question about the screen only looks at it)."""
+    with _LOCK:
+        slot = _EARLY or _LAST_SLOT.get("slot")
+    if slot is None:
+        return None
+    t = slot.get("thread")
+    if t is not None and t.is_alive():
+        t.join(wait_s)
+    screen = slot.get("screen")
+    if screen is None or time.monotonic() - float(slot.get("at") or 0) > EARLY_MAX_AGE_S:
+        return None
+    try:
+        from spacedive.act import actions
+
+        pid = actions.frontmost_pid()
+    except Exception:  # noqa: BLE001
+        return None
+    return screen if pid and pid == screen.get("pid") else None
 
 
 def early_screen(desktop: Any, *, take: bool = True, wait_s: float = 0.5,

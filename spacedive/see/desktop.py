@@ -45,6 +45,7 @@ MAX_DEPTH = 60
 WALK_BUDGET_S = 0.9        # wall-clock cap for one snapshot
 TEXT_LIMIT = 6000
 SCROLL_PIXELS = 560
+SCROLL_TO = (0, 25, 33, 50, 67, 75, 100)  # jump targets offered when the scroll bar tells where the page is
 SETTLE_MAX_S = 2.0          # post-action: wait up to this long for two agreeing snapshots
 SETTLE_STEP_S = 0.15
 WAIT_WAKE = {"app", "window", "dialog", "menu", "loaded", "closed", "layout", "focus"}  # a WAIT ends on these
@@ -928,10 +929,16 @@ def screen_controls(name: str, on_screen: bool, scroll: tuple[dict[str, float] |
     acts: list[dict[str, Any]] = []
     if on_screen:
         scroll_target, position = scroll
+        where = f" (the page is now {round(position * 100)} % of the way down)" if position is not None else ""
         if position is None or position < 0.999:
-            acts.append({"id": "scroll_down", "kind": "scroll", "label": "Scroll down", "delta": SCROLL_PIXELS, "at": scroll_target})
+            acts.append({"id": "scroll_down", "kind": "scroll", "label": "Scroll down" + where, "delta": SCROLL_PIXELS, "at": scroll_target})
         if position is None or position > 0.001:
-            acts.append({"id": "scroll_up", "kind": "scroll", "label": "Scroll up", "delta": -SCROLL_PIXELS, "at": scroll_target})
+            acts.append({"id": "scroll_up", "kind": "scroll", "label": "Scroll up" + where, "delta": -SCROLL_PIXELS, "at": scroll_target})
+        if position is not None:  # any spot of a long page in one step: "the middle", "a third down", "near the end"
+            for pct in SCROLL_TO:
+                if abs(position * 100 - pct) > 4:
+                    acts.append({"id": f"scroll_to_{pct}", "kind": "scroll", "to": pct / 100, "at": scroll_target,
+                                 "label": f"Jump to {pct} % of the page's length{where}"})
     acts.append({"id": "wait", "kind": "wait", "label": "Wait for the screen to update"})
     if on_screen if keys is None else keys:
         for key, desc in KEYS.items():
@@ -1431,6 +1438,38 @@ class Desktop:
         time.sleep(0.2)
         return _point(_attr(el, "AXPosition")) != before
 
+    def _scroll_to(self, frac: float, at: dict[str, float], tries: int = 12) -> None:
+        """Bring the page to `frac` (0 top … 1 bottom) of its length: set the scroll bar when the app allows it, else
+        wheel there, measuring after each turn how far one turn moved the page."""
+        bar = getattr(self, "_scroll_bar", None)
+
+        def pos() -> float | None:
+            v = _attr(bar, "AXValue") if bar is not None else None
+            return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+        frac = min(1.0, max(0.0, frac))
+        if bar is not None:
+            try:
+                AS.AXUIElementSetAttributeValue(bar, "AXValue", frac)
+                time.sleep(0.15)
+            except Exception:  # noqa: BLE001
+                pass
+        p = pos()
+        per_px: float | None = None
+        for _ in range(tries):
+            if p is None or abs(p - frac) <= 0.02:
+                return
+            want = frac - p
+            px = want / per_px if per_px else (SCROLL_PIXELS * 2 if want > 0 else -SCROLL_PIXELS * 2)
+            px = max(-SCROLL_PIXELS * 8, min(SCROLL_PIXELS * 8, px))
+            self._wheel(at, px)
+            time.sleep(0.12)
+            q = pos()
+            if q is None or q == p:
+                return  # the page does not move further (end reached, or it does not report)
+            per_px = (q - p) / px
+            p = q
+
     def _wheel(self, at: dict[str, float], delta: float, axis: str = "y") -> None:
         x, y = at["x"], at["y"]
         _own_move(x, y)
@@ -1474,6 +1513,7 @@ class Desktop:
         position = None
         if best is not None:
             bar = _attr(best.el, "AXVerticalScrollBar")
+            self._scroll_bar = bar  # a "jump to N %" step reads and sets it
             if bar is not None:
                 v = _attr(bar, "AXValue")
                 if isinstance(v, (int, float)) and not isinstance(v, bool):
@@ -1697,7 +1737,10 @@ class Desktop:
                     f = Quartz.CGDisplayBounds(Quartz.CGMainDisplayID())
                     dx, dy, dw, dh = f.origin.x, f.origin.y, f.size.width, f.size.height
                 x, y = dx + dw / 2, dy + dh / 2
-            self._wheel({"x": x, "y": y}, action["delta"], action.get("axis") or "y")
+            if action.get("to") is not None:
+                self._scroll_to(float(action["to"]), {"x": x, "y": y})
+            else:
+                self._wheel({"x": x, "y": y}, action["delta"], action.get("axis") or "y")
         elif kind == "key":
             # Keys go to whichever app holds the keyboard: only while the app this was decided on still does.
             with actions.keys_for(page.get("pid")):
@@ -2091,7 +2134,7 @@ class Desktop:
         region = ["-R", f"{view['x']:.0f},{view['y']:.0f},{view['w']:.0f},{view['h']:.0f}"] if view else []
         subprocess.run(["screencapture", "-x", "-t", "jpg", *region, str(path)], check=False)
         if max_side and path.exists():
-            subprocess.run(["sips", "-Z", str(int(max_side)), str(path)], check=False, capture_output=True)
+            subprocess.run(["sips", "-Z", str(int(max_side)), "-s", "formatOptions", "40", str(path)], check=False, capture_output=True)
         data = path.read_bytes() if path.exists() else b""
         path.unlink(missing_ok=True)
         data = mask_secrets(data, view)

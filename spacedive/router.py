@@ -108,6 +108,7 @@ def available_routes() -> dict[str, str]:
     return out
 
 
+ROUTE_MODEL = os.environ.get("SPACEDIVE_ROUTE_MODEL", "google/gemma-4-31b-it")
 ROUTER = os.environ.get("AUTODO_ROUTER", "llm")  # llm: fast text model (JSON) | jev: one Spacedive choice (~0.2 s)
 
 
@@ -198,8 +199,9 @@ def decide(utterance: str, available: dict[str, str], chat=llm.chat_json, front:
     if front is None:
         front = front_context() if chat is llm.chat_json else ""
     try:
-        ans = chat(SYSTEM.format(menu=menu, names=", ".join(available), front=front + "\n" if front else ""), utterance,
-                   max_tokens=400)
+        system = SYSTEM.format(menu=menu, names=", ".join(available), front=front + "\n" if front else "")
+        ans = (chat(system, utterance, max_tokens=400, model=ROUTE_MODEL) if chat is llm.chat_json
+               else chat(system, utterance, max_tokens=400))
     except Exception as e:  # noqa: BLE001  (no network, bad answer: the click loop is the safe default)
         print(f"  ! router: {e}")
         return fallback

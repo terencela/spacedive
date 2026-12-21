@@ -73,7 +73,7 @@ def _other_keys_from_keychain() -> None:
         return
     from spacedive import keychain
 
-    for account, name in (("elevenlabs", "ELEVENLABS_API_KEY"), ("gemini", "GEMINI_API_KEY")):
+    for account, name in (("elevenlabs", "ELEVENLABS_API_KEY"), ("gradium", "GRADIUM_API_KEY"), ("gemini", "GEMINI_API_KEY")):
         if not os.environ.get(name):
             key = keychain.read(account=account)
             if key:

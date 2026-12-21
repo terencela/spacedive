@@ -1,5 +1,15 @@
 # Changes
 
+## 0.5.9 (2026-12-21)
+
+### Faster
+- Questions about the screen ("what do you see?", "read this out") are answered in about a second, in one short sentence. Spacedive reads the screen while you still hold the key and only looks at a small picture when there is little text to read.
+- A slow answer from the AI no longer means silence: if it takes too long, Spacedive asks again elsewhere and uses whichever answer comes first.
+
+### New
+- Scroll to any spot: "scroll to the middle", "go a third down", "near the end".
+- A new voice option with a free monthly allowance: add a Gradium key and replies use it; without one the free Mac voices speak.
+
 ## 0.5.8 (2026-12-21)
 
 ### Fixed

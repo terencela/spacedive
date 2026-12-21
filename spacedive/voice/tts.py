@@ -12,6 +12,11 @@ Pick the engine with SPACEDIVE_TTS (or TTS_ENGINE; SPACEDIVE_VOICE also works wh
   openrouter  Hosted, uses the OpenRouter key you already have. Default model Microsoft MAI-Voice-2.1-Flash,
               $15 per million characters, native voices for German, French, Italian and 20 more.
   elevenlabs  Hosted ElevenLabs Flash v2.5, needs ELEVENLABS_API_KEY.
+  gradium     Hosted Gradium, needs GRADIUM_API_KEY. 20,000 characters a month free (about 200 replies), then
+              $36-50 per million. 15 languages incl. German, French, Italian.
+
+auto order: ElevenLabs (key) → Gradium (key) → Kokoro → Piper → `say`. The OpenRouter voice ($15 per million, on the
+model key) is never picked on its own: SPACEDIVE_TTS=openrouter turns it on.
 
 Local mode (SPACEDIVE_LOCAL=1) never uses a hosted engine: replies stay on this Mac.
 Replies are cleaned for the ear (spacedive/voice/speech_text.py) and spoken sentence by sentence: the first sentence
@@ -50,8 +55,8 @@ from spacedive.voice import speech_text
 
 CACHE_DIR = Path(os.environ.get("SPACEDIVE_TTS_CACHE", Path.home() / ".cache" / "spacedive" / "tts"))
 
-ENGINES = ("say", "kokoro", "piper", "openrouter", "elevenlabs")
-HOSTED = frozenset({"openrouter", "elevenlabs"})
+ENGINES = ("say", "kokoro", "piper", "openrouter", "elevenlabs", "gradium")
+HOSTED = frozenset({"openrouter", "elevenlabs", "gradium"})
 
 # ------------------------------------------------------------------ settings
 
@@ -81,6 +86,10 @@ PIPER_BY_LANG = {
 }
 
 ELEVEN_KEY = os.environ.get("ELEVENLABS_API_KEY", "")
+GRADIUM_KEY = os.environ.get("GRADIUM_API_KEY", "")
+GRADIUM_URL = os.environ.get("GRADIUM_URL", "https://api.gradium.ai/api/speech/tts")
+# A voice per language: GRADIUM_VOICE_<LANG> (e.g. GRADIUM_VOICE_DE), else GRADIUM_VOICE, else the docs' default voice.
+GRADIUM_VOICE = os.environ.get("GRADIUM_VOICE", "Bla6SbVMczYnOhfK")
 PERSONA = os.environ.get("PERSONA", "plain")  # plain (default) | alfred | cowboy
 # ElevenLabs premade voices: George = warm British narrator (Alfred), Bill = old American male (cowboy)
 _ELEVEN_DEFAULTS = {"alfred": "JBFqnCBsd6RMkjVDRZzb", "cowboy": "pqHfZKP75CvOlQylNhV4", "plain": "JBFqnCBsd6RMkjVDRZzb"}
@@ -135,9 +144,13 @@ ENGINE_INFO = {
               "languages": "de fr it en es (one voice file each)", "latency": "0.3 s per short sentence", "size": "60 MB + 63 MB per language"},
     "openrouter": {"where": "hosted, your OpenRouter key", "price": "$15 per 1M characters (about 45 cents per 1000 short replies)",
                    "languages": "23 incl. de fr it", "latency": "0.35 s to first audio, 0.5 s for a whole reply", "size": "none"},
+    "gradium": {"where": "hosted, GRADIUM_API_KEY", "price": "20,000 characters a month free, then $36-50 per 1M",
+                "languages": "15 incl. de fr it", "latency": "~0.1 s to first audio (their figure)", "size": "none"},
     "elevenlabs": {"where": "hosted, ELEVENLABS_API_KEY", "price": "$40 per 1M characters (Flash v2.5)",
                    "languages": "32 incl. de fr it", "latency": "0.2 s to first audio (via OpenRouter)", "size": "none"},
 }
+
+GRADIUM_LANGS = frozenset({"en", "fr", "de", "es", "pt", "ar", "nl", "fi", "hi", "it", "ja", "ko", "no", "pl", "sv"})
 
 _kokoro = None
 _kokoro_lock = threading.Lock()
@@ -352,6 +365,8 @@ def available(engine: str) -> tuple[bool, str]:
         return (True, "ready: " + " ".join(langs)) if langs else (False, "no voice files: spacedive voice install piper")
     if engine == "openrouter":
         return (True, "ready (" + OPENROUTER_MODEL + ")") if openrouter_key() else (False, "needs OPENROUTER_API_KEY")
+    if engine == "gradium":
+        return (True, "ready") if GRADIUM_KEY else (False, "needs GRADIUM_API_KEY (free at gradium.ai)")
     if engine == "elevenlabs":
         if not ELEVEN_KEY:
             return False, "needs ELEVENLABS_API_KEY"
@@ -372,6 +387,8 @@ def supports(engine: str, lang: str) -> bool:
         return voices is None or "*" in voices or lang in voices or bool(os.environ.get("SPACEDIVE_OPENROUTER_VOICE"))
     if engine == "elevenlabs":
         return True  # Flash v2.5 is multilingual
+    if engine == "gradium":
+        return lang in GRADIUM_LANGS
     return False
 
 
@@ -399,6 +416,8 @@ def chain(engine: str | None = None) -> list[str]:
                 out.append("elevenlabs")
             else:
                 applog.warn("tts", "ELEVENLABS_VOICE_ID is not a valid voice ID; ElevenLabs is off")
+        if not local and GRADIUM_KEY:  # 20,000 characters a month free
+            out.append("gradium")
         if kokoro_available():
             out.append("kokoro")
         if piper_available():
@@ -441,7 +460,7 @@ def _retryable(exc: BaseException | None) -> bool:
 
 # Engines the user was already told about this session (one notice each, however many speakers).
 _TOLD: set[str] = set()
-_NAMES = {"elevenlabs": "ElevenLabs", "openrouter": "OpenRouter", "kokoro": "Kokoro", "piper": "Piper"}
+_NAMES = {"elevenlabs": "ElevenLabs", "gradium": "Gradium", "openrouter": "OpenRouter", "kokoro": "Kokoro", "piper": "Piper"}
 
 
 def _tell_user(engine: str, nxt: str, not_found: bool) -> None:
@@ -958,6 +977,8 @@ class Speaker:
             return voices.get(lang) or voices.get("*") or voices.get("en", "")
         if engine == "elevenlabs":
             return ELEVEN_VOICE
+        if engine == "gradium":
+            return os.environ.get(f"GRADIUM_VOICE_{lang.upper()}", "") or GRADIUM_VOICE
         return ""
 
     # ------------------------------------------------------------ sentence pipeline
@@ -1174,7 +1195,7 @@ class Speaker:
         model = {"elevenlabs": ELEVEN_MODEL, "openrouter": OPENROUTER_MODEL}.get(engine, "")
         speed = {"elevenlabs": ELEVEN_SPEED, "kokoro": str(KOKORO_SPEED)}.get(engine, "")
         h = hashlib.sha1(f"{engine}|{self.voice_for(engine, lang)}|{lang}|{model}|{speed}|{text}".encode()).hexdigest()[:20]
-        ext = ".wav" if engine in ("kokoro", "piper") else ".mp3"
+        ext = ".wav" if engine in ("kokoro", "piper", "gradium") else ".mp3"
         return CACHE_DIR / f"{h}{ext}"
 
     def _cached(self, text: str, engine: str | None = None, lang: str = "en") -> Path | None:
@@ -1260,6 +1281,10 @@ class Speaker:
             return self._http_audio(p, OPENROUTER_URL, {"Authorization": f"Bearer {openrouter_key()}"},
                                     {"model": OPENROUTER_MODEL, "input": text, "voice": self.voice_for("openrouter", lang),
                                      "response_format": "mp3"}, None, "openrouter")
+        if engine == "gradium":
+            return self._http_audio(p, GRADIUM_URL, {"x-api-key": GRADIUM_KEY},
+                                    {"text": text, "voice_id": self.voice_for("gradium", lang), "output_format": "wav",
+                                     "only_audio": True}, None, "gradium")
         if engine == "elevenlabs":
             body = {"text": text, "model_id": ELEVEN_MODEL,
                     "voice_settings": {"stability": 0.5, "similarity_boost": 0.8, "speed": float(ELEVEN_SPEED)}}
