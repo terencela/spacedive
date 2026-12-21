@@ -1,5 +1,10 @@
 # Changes
 
+## 0.5.8 (2026-12-21)
+
+### Fixed
+- The downloaded app now contains all of its code. Downloads of 0.5.x could miss the main code folder and fail to start; installing from Terminal was not affected.
+
 ## 0.5.7 (2026-12-21)
 
 ### New
