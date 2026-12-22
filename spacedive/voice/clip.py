@@ -171,6 +171,22 @@ def hints() -> str:
     return _HINTS["v"]
 
 
+def names(limit: int = 100) -> list[str]:
+    """The same names for the live recogniser, which takes about 100: hand-set words, the person's name, then the
+    apps they installed before the ones that came with the Mac."""
+    words = [w.strip() for w in hints().split(",") if w.strip()]
+    extra = {w.strip() for w in (os.environ.get("SPACEDIVE_STT_WORDS") or "").split(",") if w.strip()}
+
+    def rank(w: str) -> int:
+        if w in extra:
+            return 0
+        if os.path.isdir(f"/System/Applications/{w}.app"):
+            return 2
+        return 1
+
+    return sorted(words, key=rank)[:limit]
+
+
 def language_line() -> str:
     """A hint, never a lock: the language the person set, else the Mac's languages ("German or English")."""
     from spacedive import lang

@@ -1,5 +1,5 @@
 """The talk key in the running app (run_option_space) with a fake key, a fake speech engine and a fake model:
-tap to talk with end of speech, hold with several prompts, tap again to cancel, corrections, follow-ups, noise.
+tap to talk with end of speech, hold with several prompts, tap again to finish, corrections, follow-ups, noise.
 No microphone, no permission prompt, no screen."""
 import argparse
 import threading
@@ -173,14 +173,36 @@ def test_tap_long_sentence_with_pauses_is_one_prompt(app):
     assert wait_for(lambda: ran == ["open Safari and go to LinkedIn"])
 
 
-def test_tap_then_tap_again_cancels(app):
+def test_second_tap_runs_what_was_said(app):
     key, ran, _, _ = app
     eng = press(key)
-    eng.say("open the", gap=0.01)
-    key.on_press()  # second tap: stop listening, the unfinished words are dropped
+    eng.say("open Safari", gap=0.01)
+    key.on_press()
     key.on_release()
-    time.sleep(1.0)
+    assert wait_for(lambda: ran == ["open Safari"])
+    assert eng.ended
+
+
+def test_second_tap_with_nothing_said_just_stops(app):
+    key, ran, _, _ = app
+    eng = press(key)
+    key.on_press()
+    key.on_release()
+    time.sleep(0.5)
     assert eng.stopped and ran == []
+
+
+def test_runs_while_the_key_is_held_in_a_noisy_room(app):
+    key, ran, _, _ = app
+    key.on_press()
+    eng = FakeEngine.made[-1]
+    eng.say("go to my seat box")
+    end = time.monotonic() + 3.0
+    while not ran and time.monotonic() < end:
+        eng.on_level(0.9 if int(time.monotonic() * 20) % 2 else 0.1)  # loud, never quiet
+        time.sleep(0.02)
+    assert ran == ["go to my seat box"] and not eng.ended  # the key is still down
+    key.on_release()
 
 
 def test_hold_three_prompts_run_in_order_while_held(app):
@@ -238,4 +260,25 @@ def test_new_prompt_waits_for_the_running_task(app):
     assert ran == ["open Safari"]  # waits behind the running task
     gate["block"].set()
     assert wait_for(lambda: ran == ["open Safari", "open Notes"])
+    key.on_release()
+
+
+def test_key_up_right_after_the_prompt_never_runs_it_twice(app, monkeypatch):
+    from spacedive.voice.partials import PartialController
+
+    key, ran, _, _ = app
+    wait = PartialController.wait_until_idle
+
+    def key_up_now(self, *a, **k):  # the key goes up between "it ran" and "did it run?"
+        got = wait(self, *a, **k)
+        if ran:
+            self.reset_utterance()
+        return got
+
+    monkeypatch.setattr(PartialController, "wait_until_idle", key_up_now)
+    key.on_press()
+    FakeEngine.made[-1].say("open Safari")
+    assert wait_for(lambda: ran)
+    time.sleep(0.6)
+    assert ran == ["open Safari"]
     key.on_release()

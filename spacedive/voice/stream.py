@@ -10,7 +10,7 @@ Two pieces, both free of audio and models so they can be tested with fake transc
   runs at once. While a task runs, a correction ("no, not that", "stop", "also add …") goes to that task
   straight away (spacedive/amend.py); any other prompt waits its turn and runs when the task before it is done. Listening
   never stops for this. Key up hands over the last words too, even half a sentence. A second tap ends a tap listen
-  and drops the words not yet finished; quiet ends it by itself.
+  and runs the words said so far; quiet ends it by itself.
 
 A press shorter than TAP_S is a tap: listening stays on until the speaker is done (and, with conversation mode, for
 FOLLOW_S after the reply for a follow-up). A longer press is push-to-talk as before: key up ends it.
@@ -34,6 +34,8 @@ COMPLETE_LOW = 0.3  # the model thinks more is coming: wait longer (UNSURE_S)
 UNSURE_S = 1.8
 ASK_AFTER_S = 0.3  # quiet before the scorer is asked
 SPEECH_LEVEL = 0.08  # mic level 0..1 above which a frame counts as voice
+ABOVE_ROOM = 0.12  # and this much louder than the room's own steady noise (a fan, a street, music)
+NOISE_EXTRA_S = 0.7  # sound without new words holds a finished prompt back by this much at most
 
 
 def conversation_on() -> bool:
@@ -78,6 +80,7 @@ class Endpointer:
 
     def __init__(self, complete: Callable[[str], float] | None = None) -> None:
         self.complete = complete or _default_complete
+        self.room: float | None = None  # the quietest recent level: kept between prompts
         self.reset()
 
     def reset(self) -> None:
@@ -97,7 +100,9 @@ class Endpointer:
         self.voice_at = max(self.voice_at, now)
 
     def level(self, level: float, now: float) -> None:
-        if level >= SPEECH_LEVEL:
+        # The room level drops at once and rises slowly, so the gaps between words show how loud the room itself is.
+        self.room = level if self.room is None or level < self.room else self.room + (level - self.room) * 0.01
+        if level >= max(SPEECH_LEVEL, self.room + ABOVE_ROOM):
             self.voice_at = now
 
     def score(self) -> float:
@@ -131,9 +136,10 @@ class Endpointer:
         if not self.text:
             return False
         last = max(self.changed_at, self.voice_at)
-        if now - last < ASK_AFTER_S:  # still talking: the scorer (maybe a model) is not asked on every word
+        if now - last < ASK_AFTER_S and now - self.changed_at < ASK_AFTER_S + NOISE_EXTRA_S:  # still talking: the scorer (maybe a model) is not asked on every word
             return False
-        return now - last >= self.quiet_needed()
+        need = self.quiet_needed()
+        return now - last >= need or now - self.changed_at >= need + NOISE_EXTRA_S
 
 
 class PromptStream:

@@ -197,3 +197,34 @@ def test_correction_words():
     assert stream.correction("no, the other one")
     assert stream.correction("stop")
     assert not stream.correction("open Spotify")
+
+
+def test_steady_room_noise_does_not_slow_the_end():
+    s, ran, clock = make()
+    s.start("hold")
+    s.level(0.3)
+    say(s, clock, "go to my cmux")
+    for _ in range(9):
+        clock.t += 0.05
+        s.level(0.3)
+        s.tick()
+    assert s.drain() and ran == ["go to my cmux"]
+
+
+def test_uneven_noise_holds_a_prompt_back_only_briefly():
+    s, ran, clock = make()
+    s.start("hold")
+    say(s, clock, "go to my cmux")
+    for i in range(30):
+        clock.t += 0.05
+        s.level(0.9 if i % 2 else 0.05)
+        s.tick()
+    assert s.drain() and ran == ["go to my cmux"]
+
+
+def test_live_names_hold_installed_apps(monkeypatch):
+    from spacedive.voice import clip
+
+    monkeypatch.setitem(clip._HINTS, "v", "Calendar, cmux, Safari")
+    monkeypatch.setenv("SPACEDIVE_STT_WORDS", "Safari")
+    assert clip.names()[0] == "Safari" and "cmux" in clip.names(2)

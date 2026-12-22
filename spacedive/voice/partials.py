@@ -353,6 +353,7 @@ class PartialController:
         self.text = ""
         self.final = False
         self.updated_at = 0.0
+        self.acts = 0  # commands started, ever: reset_utterance (a key up or a new press) never clears it
         self.acted_on = False
         self.acted_text = ""
         self.consumed_prefix = ""
@@ -511,6 +512,7 @@ class PartialController:
                             break
                     self.consumed_prefix = (self.consumed_prefix + " " + consume).strip().lower()
                     self.acted_on = True
+                    self.acts += 1
                     self.acted_text = consume
                 if self.dry:
                     reply = "[dry] open Google"
@@ -584,6 +586,7 @@ class PartialController:
                             break
                     self.consumed_prefix = (self.consumed_prefix + " " + consume).strip().lower()
                     self.acted_on = True
+                    self.acts += 1
                     self.acted_text = consume
                 if self.dry:
                     reply = f"[dry] open Google ({decision.plan.args.get('engine', 'google')})"
@@ -618,6 +621,7 @@ class PartialController:
                     if tail.lower().startswith("app"):
                         consume = (text + " " + tail.split()[0]).strip()
                 self.acted_on = True
+                self.acts += 1
                 self.acted_text = consume
                 self.consumed_prefix = (self.consumed_prefix + " " + consume).strip().lower()
                 if self._timer:

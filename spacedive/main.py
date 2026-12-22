@@ -1307,14 +1307,15 @@ def run_option_space(s: Session) -> None:
 
                 if talk.is_question(text) and not quick.obvious_screen(text):
                     quick.start(text)
-            before = len(ctrl.history)
+            before, acts = len(ctrl.history), ctrl.acts
             ctrl.handle_transcript(text, final=True)
             ctrl.wait_until_idle(timeout_s=8.0)
             give_up = time.monotonic() + 60.0
             while ctrl.deciding_final() and time.monotonic() < give_up and armed():
                 time.sleep(0.05)  # a slow model: the final is still being planned, never plan it a second time
             # If mid-sentence already opened the app, the rest must still run on release.
-            if len(ctrl.history) == before and not ctrl.claimed() and armed():
+            # `acts`: a key up meanwhile clears the history, and the command must not run twice.
+            if len(ctrl.history) == before and ctrl.acts == acts and not ctrl.claimed() and armed():
                 try:
                     plan = ctrl.plan_for(text) or s.brain.evaluate(text)
                     print(f"  → final-fallback {plan}", flush=True)
@@ -1459,7 +1460,7 @@ def run_option_space(s: Session) -> None:
         on_final(text)
 
     def end_listen(*, cancel: bool) -> None:
-        """A tap listen ends: a second tap (cancel: unfinished words dropped) or quiet."""
+        """A tap listen ends: a second tap (cancel: nothing was said, so nothing runs) or quiet."""
         with lock:
             if not session.get("latched"):
                 return
@@ -1499,7 +1500,7 @@ def run_option_space(s: Session) -> None:
         if session.get("latched") and session.get("engine") is None:
             session["latched"] = False  # the listen was taken over (a typed command): this press starts a new one
         if session.get("latched") and not session.get("ask_press"):  # tapped on before: this tap ends it
-            end_listen(cancel=True)
+            end_listen(cancel=not prompts.end.text)  # words said before the second tap run, they are never dropped
             session["tap_off"] = True  # its key up is not a new release
             return
         from spacedive import amend, control, safety
@@ -1546,7 +1547,8 @@ def run_option_space(s: Session) -> None:
             eng = AppleLiveSpeech(on_partial, (lambda t, r=eng_ref: engine_final(t, r)) if stream_on else on_final,
                                   on_error, hold_mode=True,
                                   on_level=_stream.level_hook(level, prompts) if stream_on else level,  # orb/waveform
-                                  clip=_clip_recorder())  # the whole hold → text at key up (spacedive/voice/clip.py)
+                                  clip=_clip_recorder(),
+                                  contextual_strings=_live_names())  # the whole hold → text at key up (spacedive/voice/clip.py)
             eng._stream_ref = eng_ref
             session["engine"] = eng
             if stream_on:
@@ -2027,6 +2029,16 @@ def _start_panel() -> bool:
     except Exception as e:  # noqa: BLE001
         print(f"  ! panel: {e}")
         return False
+
+
+def _live_names() -> list[str]:
+    """App names for the live words, so they are heard as names ("cmux", not "seat box")."""
+    try:
+        from spacedive.voice import clip
+
+        return clip.names()
+    except Exception:  # noqa: BLE001  (a hint only)
+        return []
 
 
 def _clip_recorder():  # noqa: ANN202

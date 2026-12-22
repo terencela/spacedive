@@ -1,5 +1,13 @@
 # Changes
 
+## Unreleased
+
+### Fixed
+- Commands run while you still hold the key, also in a noisy room. Background sound no longer counts as you still talking.
+- Tapping the key a second time runs what you said. It used to throw the words away.
+- The live words know the names of your installed apps.
+- A command no longer runs twice when you let go of the key at the moment it starts.
+
 ## 0.5.9 (2026-12-21)
 
 ### Faster
