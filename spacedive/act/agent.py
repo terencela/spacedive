@@ -654,7 +654,9 @@ class Agent:
         if broker.get().check(action["kind"], label, app=str(screen.get("app") or ""), detail=" ".join(x for x in (text, bulk) if x),
                               always_ask=bool(bulk), keys=keys, focus=focus, names=names,
                               dialog=str(screen.get("dialog") or ""), goal=str(state.get("goal") or ""), blind=blind,
-                              where=" ".join(str(screen.get(k) or "") for k in ("title", "url")) if keys else ""):
+                              where=" ".join(str(screen.get(k) or "") for k in ("title", "url")) if keys else "",
+                              role=str(row.get("role") or "")):
+            self.allowed_step = True  # until it ran: see `stale`
             return True
         state["status"] = "blocked"
         state["last_error"] = f"Not approved: {action.get('label') or selected}"
@@ -665,6 +667,7 @@ class Agent:
     def _executed(self, action: dict[str, Any], selected: str, decision: dict[str, Any], screen: dict[str, Any],
                   text: str | None, helper: dict[str, Any] | None, *, operation: str | None = None, batched: bool = False) -> None:
         """Record an executed action, then observe. A stale post-action observation must not erase the action."""
+        self.allowed_step = False
         state = self.state
         self.stale_streak = 0
         self.failures = ("", 0)
@@ -1673,6 +1676,9 @@ class Agent:
         """A decision was rejected before input. Re-observe; give up on a choice that keeps failing."""
         state = self.state
         self._ran().release(getattr(self, "acting_aid", ""))  # refused before input: nothing went out, it may run again
+        if getattr(self, "allowed_step", False):  # allowed, but the page moved first: the same step is not asked again
+            self.allowed_step = False
+            broker.get().give_back()
         self._drop_plan("the screen changed before a planned step")
         self.stale_streak += 1
         key = f"{state['screen']['fingerprint']}:{(self.last_decision or {}).get('decision', {}).get('choice')}"

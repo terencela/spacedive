@@ -587,7 +587,8 @@ def _goal(goal: str | None) -> str:
 
 FREE_KINDS = frozenset({"point", "scroll", "wait", "observe", "read", "done", "snapshot"})
 COMMAND_FRESH_S = 120.0  # Return in a terminal runs without a question this long after an approved command
-APPROVAL_TIMEOUT_S = float(os.environ.get("SPACEDIVE_APPROVAL_TIMEOUT", "10"))
+OWED_S = 20.0  # a yes whose step could not run yet counts this long, for the same step only
+APPROVAL_TIMEOUT_S = float(os.environ.get("SPACEDIVE_APPROVAL_TIMEOUT", "20"))
 HOLD_MAX_S = 120.0  # hovering the countdown pill holds its clock at most this long
 
 
@@ -801,6 +802,7 @@ class KeyApprover:
         self._opened_at = float("inf")  # time.monotonic when the question now waiting was put up
         self.early_presses = 0  # talk-key presses that came before the question and so did not answer it
         self._held = False
+        self.listening = False  # the person is answering by voice: the clock stands still until the words are in
         self._seq = 0
         self.countdown = countdown
         if countdown is not None:
@@ -852,7 +854,7 @@ class KeyApprover:
 
     def _ask(self, req: Request) -> bool:
         with self._lock:
-            self._event, self._answer, self._held = threading.Event(), False, False
+            self._event, self._answer, self._held, self.listening = threading.Event(), False, False, False
             self._seq += 1
             self._cid = f"c{os.getpid()}-{self._seq}"
             self._opened_at = time.monotonic()  # before it shows: a key down after this can be its answer
@@ -877,7 +879,7 @@ class KeyApprover:
                 while not ev.wait(0.1):
                     if control.cancelled():
                         break  # the task was stopped (Esc, the talk key, a newer command): that is a no
-                    if self._held and deadline < limit:
+                    if (self._held or self.listening) and deadline < limit:
                         deadline += 0.1
                     elif time.monotonic() >= deadline:
                         break
@@ -904,12 +906,14 @@ class Broker:
         self.audit_path = audit_path
         self.policy = policy
         self.snoozed: dict[str, float] = {}  # "Not now": same request is not asked again for 30 min
+        self._last_yes: tuple | None = None  # the newest yes: (step, what would go out, when)
+        self._owed: tuple | None = None  # a yes whose step never ran (`give_back`)
         self._command_ok: dict[str, float] = {}  # terminal app -> when a typed command was read-only or approved
 
     def check(self, kind: str, label: str, *, app: str = "", detail: str = "", route: str = "",
               always_ask: bool = False, key: str = "", keys: tuple | None = None, focus: dict | None = None,
               names: tuple | list = (), dialog: str = "", goal: str | None = None, blind: bool = False,
-              where: str = "") -> bool:
+              where: str = "", role: str = "") -> bool:
         """always_ask: ask even in the "risky" policy (e.g. relaunching an app); "Always allow" still counts.
         key: what "Always allow" / "Not now" remember when `label` is translated. Callers pass the German label,
         so the memory is the same in both languages and approvals saved before still apply.
@@ -920,6 +924,7 @@ class Broker:
         dialog the target sits in. goal: the task in the person's words (default: the running task's goal).
         blind: the target was found by pixels (a screenshot or the pointer), so its name is unknown: a risky goal
         makes the click risky. where: the window's title or address (a web chat or a web document, for Return).
+        role: the target's role: a post or message opened to read it is not a send button (`words.content`).
         What makes a step risky: `Broker.risk`."""
         req = Request(kind=kind, label=label, app=app, detail=detail, route=route, key=key)
         from spacedive import safety
@@ -942,7 +947,7 @@ class Broker:
         closes = "" if kind in FREE_KINDS else closing(kind, label, detail, str(name or ""), combo)
         why = "" if kind in FREE_KINDS else self.risk(kind, label, detail=detail, key=key, app=app, keys=keys,
                                                      focus=focus, names=names, dialog=dialog, goal=goal,
-                                                     blind=blind, where=where)
+                                                     blind=blind, where=where, role=role)
         must = closes or why or ("the organisation asks every time" if org_asks else "")
         draft = kind not in FREE_KINDS and not danger and safety_draft_only(goal) and sends(kind, label, keys, names)
         if draft:
@@ -964,7 +969,12 @@ class Broker:
             else:
                 if why or org_asks:
                     req.payload = safety.payload(app)  # the countdown shows exactly what would go out
-                answer = self.approver.ask(req)
+                if not closes and self._use_owed(req):
+                    answer = True  # said yes a moment ago, but the page moved before the step could run
+                else:
+                    answer = self.approver.ask(req)
+                    if answer is True:
+                        self._last_yes = (self._step(req), time.monotonic())
                 how = f"{type(self.approver).__name__} ({must})"
                 if answer == "not_now":
                     self.snoozed[_key(req)] = time.time() + SNOOZE_S
@@ -997,9 +1007,29 @@ class Broker:
                 self._command_ok.pop(_app_name(app), None)  # one Return per approved command
         return approved
 
+    @staticmethod
+    def _step(req: Request) -> tuple:
+        return (req.kind, req.label, req.app, req.detail, repr(req.payload))
+
+    def give_back(self) -> None:
+        """The step the person just allowed was refused before any input (the page moved). Their yes still counts for
+        exactly this step with exactly the same content, once, for a short time."""
+        self._owed, self._last_yes = self._last_yes, None
+
+    def _use_owed(self, req: Request) -> bool:
+        owed = self._owed
+        if owed is None or time.monotonic() - owed[1] > OWED_S:
+            self._owed = None
+            return False
+        if owed[0] != self._step(req):
+            return False
+        self._owed = None
+        self._last_yes = owed  # it may be refused once more; the clock still runs from the person's yes
+        return True
+
     def risk(self, kind: str, label: str, *, detail: str = "", key: str = "", app: str = "", keys: tuple | None = None,
              focus: dict | None = None, names: tuple | list = (), dialog: str = "", goal: str | None = None,
-             blind: bool = False, where: str = "") -> str:
+             blind: bool = False, where: str = "", role: str = "") -> str:
         """Why this step is risky (under the "risky" policy it asks), or "".
 
         - a risk word (send, delete, pay, sign in …, spacedive/broker/words.py) in the label, the typed text, the target's
@@ -1016,7 +1046,7 @@ class Broker:
         if changes:
             return changes
         for n in names or ():
-            if n and risky(str(n)):
+            if n and risky(str(n)) and not (kind in ("click", "double_click") and words.content(str(n), role)):
                 return f"its name says {risk_word(str(n))}"
         if dialog:
             why = words.dialog_asks(label, dialog)
@@ -1035,7 +1065,7 @@ class Broker:
             if tab_then_press(detail):
                 return "a Tab or Escape in the text moves focus, and what follows presses whatever took it"
         w = risk_word(f"{label} {detail} {key}")
-        if w:
+        if w and not (kind in ("click", "double_click") and not detail and words.content(label, role)):
             return f"it says {w}"
         if blind and kind in ("click", "double_click", "right_click", "drag", "press"):
             g = _goal(goal)

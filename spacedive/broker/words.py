@@ -111,7 +111,8 @@ _STEMS = (
 )
 _WORDS = rf"\b(?:{_EN}|{_DE}|{_FR}|{_IT}|{_ES}|{_PT}|{_RU})\b"
 # "Sign out" / "Sign off" / "Abmelden" leave an account, they do not bind anyone.
-_NOT = re.compile(r"\bsign(?:s|ing)?\s*(?:out|off)\b|\bsigned\b")
+# "Start a post" opens an empty editor; the Post button in it still asks.
+_NOT = re.compile(r"\bsign(?:s|ing)?\s*(?:out|off)\b|\bsigned\b|\b(?:start|write)\s+a\s+(?:new\s+)?post\b")
 
 
 def _strip(s: str) -> str:
@@ -167,6 +168,21 @@ def found(text: str) -> str:
 def risky(text: str) -> bool:
     """`text` says send, delete, pay, buy, sign in, give a password, unsubscribe … (see the module text)."""
     return bool(found(text))
+
+
+# Something to read: a feed post, a notification, a message preview. A long text that is not a button, where the only
+# risk words name the thing itself ("Matt posted: … likes on his posts", "Thank you for your reply").
+CONTENT_WORDS = 7
+_CONTENT_ROLES = ("link", "group", "statictext", "text", "row", "cell", "listitem", "article", "heading", "image")
+_THINGS = re.compile(r"\b(?:posts?|posting|reply|replies|tweets?)\b")
+
+
+def content(text: str, role: str) -> bool:
+    """A click on this opens something to read. Any other risk word in it (delete, pay, send …) and it is not."""
+    r = re.sub(r"[^a-z]", "", (role or "").lower()).removeprefix("ax")
+    if r not in _CONTENT_ROLES or len(plain(text).split()) < CONTENT_WORDS:
+        return False
+    return not risky(_THINGS.sub(" ", plain(text)))
 
 
 # ------------------------------------------------------------------ dialogs

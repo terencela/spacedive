@@ -1,8 +1,12 @@
 # Changes
 
-## Unreleased
+## 0.5.10 (2026-12-22)
 
 ### Fixed
+- Approve by voice: hold the talk key and say "yes", "let's go" or "continue". Holding the key used to count as a no, whatever you said. "No" declines, anything else is taken as a correction.
+- The question waits while you speak, and stays open for 20 seconds instead of 10.
+- A yes is not lost when the page moves before the step can run. The same step is not asked twice.
+- Opening a post, a notification or a message to read it no longer asks. Sending, posting, paying and deleting still ask every time.
 - Commands run while you still hold the key, also in a noisy room. Background sound no longer counts as you still talking.
 - Tapping the key a second time runs what you said. It used to throw the words away.
 - The live words know the names of your installed apps.

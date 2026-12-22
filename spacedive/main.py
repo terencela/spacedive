@@ -1184,7 +1184,40 @@ def run_option_space(s: Session) -> None:
             return  # a task is running: what is said now corrects it, at the final (spacedive/amend)
         ctrl.handle_transcript(text, final=False)
 
+    def settle_question(text: str) -> bool:
+        """Words said with the talk key down while an approval question waits. "Yes, go" is a yes, "no" is a no; both
+        are used up (True). Anything else declines the step and goes on as the correction it is (False). No words
+        heard: the question keeps waiting."""
+        ask_at = session.pop("ask_words", None)
+        if ask_at is None:
+            return False
+        from spacedive import amend
+        from spacedive.voice import consent
+
+        if not (text or "").strip():
+            approver.listening = False
+            return False
+        yes = consent.says_yes(text)
+        took = approver.answer_pending(yes, at=ask_at)
+        approver.listening = False
+        if yes:
+            amend.drop_held()  # the task goes on: nothing to pick up again
+            print(f"🗣  {text}  {'✓ approved' if took else '· the question was already over'}", flush=True)
+            return True
+        print(f"  ✗ declined: {text!r}", flush=True)
+        if consent.says_no(text):
+            return True
+        give_up = time.monotonic() + 2.0  # the declined task ends first, else it would swallow the correction
+        while took and amend.running() is not None and time.monotonic() < give_up:
+            time.sleep(0.02)
+        return False
+
     def on_final(text: str) -> None:
+        if session.get("ask_words") is not None and settle_question("" if late_after_stop(session) else text):
+            OVERLAY.hide()
+            _buddy_idle()
+            ctrl.reset_utterance()
+            return
         if text and late_after_stop(session):
             # Stopped after this sentence began (Esc, Stop, the × or a tap): its words, even a late corrected
             # transcript, never start anything: no instant key, no answer, no task. Speak again for a new one.
@@ -1407,13 +1440,36 @@ def run_option_space(s: Session) -> None:
         """A tap listen went quiet: listening ends as if the key went up."""
         end_listen(cancel=False)
 
+    def question_open() -> bool:
+        """A question waits, and the talk key is (or was) down for it: a press since it opened, or a hold still going."""
+        return bool(approver.pending and (session.get("ask_words") is not None
+                                          or (session.get("holding") and not session.get("latched"))))
+
+    def answer_words(text: str, token: Any) -> bool:
+        began = prompts.began_at
+        job = token[1] if isinstance(token, tuple) else None
+        if job is not None:  # the better listener's words decide, the live ones only when it has none
+            text = (job.result(3.0) or "").strip() or text
+        if session.get("ask_words") is None:  # the question came up during this hold: only a clear answer counts,
+            from spacedive.voice import consent  # and only when its first word came after the question
+
+            yes = consent.says_yes(text)
+            if not (yes or consent.says_no(text)) or not approver.answer_pending(yes, at=began):
+                return False
+            print(f"🗣  {text}  {'✓ approved' if yes else '✗ declined'}", flush=True)
+            return True
+        return settle_question(text)
+
     scored: dict[str, Any] = {}  # live text → the intent model's plan (its "complete" answer ends the sentence)
 
     def complete_score(text: str) -> float | None:
         """How finished the live words are. Grammar first (a trailing "and", "um", "the": not yet), then the intent
         model's own "complete" answer, asked once per text in the background (None until it answers)."""
+        from spacedive.voice import consent
         from spacedive.voice.partials import judge
 
+        if question_open() and (consent.says_yes(text) or consent.says_no(text)):
+            return 0.95  # "yes", "okay", "go" are whole answers
         j = judge(text)
         if j != "complete":
             return -1.0 if j == "filler" else 0.0
@@ -1442,7 +1498,7 @@ def run_option_space(s: Session) -> None:
             return 0.9
 
     prompts = _stream.PromptStream(run_prompt, complete=None if s.args.dry_run else complete_score, on_cut=cut_prompt, muted=lambda: bool(s.speaker.speaking()),
-                                   on_discard=drop_echo, on_end=tap_ended)
+                                   on_discard=drop_echo, on_end=tap_ended, asked=question_open, answer=answer_words)
     _control.on_stop.append(prompts.clear)  # a stop drops the prompts still waiting
     stream_on = _stream.stream_on()
 
@@ -1492,7 +1548,8 @@ def run_option_space(s: Session) -> None:
         # `at`: when the key went down. A press from before an approval question opened never answers it.
         # A question is waiting: a tap says yes (on key up); a hold says no and what to do instead.
         if approver.pending and not via_click and (at is None or at >= getattr(approver, "_opened_at", 0.0)):
-            session["ask_press"] = at if at is not None else time.monotonic()
+            session["ask_press"] = session["ask_words"] = at if at is not None else time.monotonic()
+            approver.listening = True  # the answer is being said: the question does not run out
         elif approver.answer_pending(True, at=at):
             print(f"  ✓ approved ({HOLD_LABEL})", flush=True)
             ding(SOUND_START)
@@ -1564,6 +1621,8 @@ def run_option_space(s: Session) -> None:
                 session["via_click"] = False
                 session["engine"] = None
                 session["armed_until"] = 0.0
+                session["ask_words"] = None
+            approver.listening = False
             OVERLAY.hide()
         except Exception as e:  # noqa: BLE001
             on_error(str(e))
@@ -1572,6 +1631,8 @@ def run_option_space(s: Session) -> None:
                 session["via_click"] = False
                 session["engine"] = None
                 session["armed_until"] = 0.0
+                session["ask_words"] = None
+            approver.listening = False
             OVERLAY.hide()
 
     def on_release() -> None:
@@ -1580,10 +1641,13 @@ def run_option_space(s: Session) -> None:
                 return
             ask_at = session.pop("ask_press", None)
             if ask_at is not None:
-                tap = is_stop_tap(ask_at, time.monotonic())
-                approver.answer_pending(tap, at=ask_at)  # tap: yes; hold: no, the words that follow correct the task
-                print(f"  {'✓ approved' if tap else '✗ declined, listening for what instead'} ({HOLD_LABEL})", flush=True)
-                if tap:
+                # A short press with words in it is not a tap: a quick "no" must never count as a yes.
+                tap = is_stop_tap(ask_at, time.monotonic()) and not prompts.end.text
+                if tap:  # a tap is a yes; after a hold the words decide (settle_question)
+                    session["ask_words"] = None
+                    approver.listening = False
+                    approver.answer_pending(True, at=ask_at)
+                    print(f"  ✓ approved ({HOLD_LABEL})", flush=True)
                     session["holding"] = False
                     session["latched"] = False  # a tap listen ends with the answer too
                     session["via_click"] = False

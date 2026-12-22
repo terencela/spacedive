@@ -86,6 +86,7 @@ class Endpointer:
     def reset(self) -> None:
         self.text = ""
         self.changed_at = 0.0
+        self.began_at = 0.0  # when this prompt's first word came
         self.voice_at = 0.0
         self.gaps: list[float] = []
         self._score: tuple[str, float] | None = None
@@ -96,6 +97,8 @@ class Endpointer:
             return
         if self.text and self.changed_at:
             self.gaps.append(now - self.changed_at)
+        if not self.text:
+            self.began_at = now
         self.text, self.changed_at = text, now
         self.voice_at = max(self.voice_at, now)
 
@@ -154,12 +157,15 @@ class PromptStream:
     muted()           Spacedive is speaking: what the mic hears now is its own voice, never a prompt.
     on_discard()      the words heard while it spoke are thrown away (the engine starts over).
     on_end()          a tap listen ended by itself (quiet).
+    asked()           an approval question waits for the words said now.
+    answer(t, token)  those words; True when they answered it (they are not a prompt then).
     """
 
     def __init__(self, run: Callable[[str, Any], Any], *, busy: Callable[[], bool] | None = None,
                  is_correction: Callable[[str], bool] | None = None, complete: Callable[[str], float] | None = None,
                  on_cut: Callable[[str], Any] | None = None, muted: Callable[[], bool] | None = None,
                  on_discard: Callable[[], Any] | None = None, on_end: Callable[[], Any] | None = None,
+                 asked: Callable[[], bool] | None = None, answer: Callable[[str, Any], bool] | None = None,
                  clock: Callable[[], float] = time.monotonic, tick_s: float = 0.05) -> None:
         self.run = run
         self.busy = busy or _busy
@@ -169,6 +175,7 @@ class PromptStream:
         self.muted = muted or (lambda: False)
         self.on_discard = on_discard
         self.on_end = on_end
+        self.asked, self.answer = asked, answer
         self.clock = clock
         self.tick_s = tick_s
         self._lock = threading.Lock()
@@ -177,6 +184,7 @@ class PromptStream:
         self.mode = ""  # hold | tap
         self.cuts = 0  # prompts cut in this listen
         self.heard_at = 0.0
+        self.began_at = 0.0  # when the newest finished prompt began
         self.sent: list[str] = []  # every prompt handed over, in order (for tests and the log)
         self._echo = False
         self._worker = threading.Thread(target=self._work, daemon=True, name="spacedive-prompts")
@@ -250,7 +258,7 @@ class PromptStream:
             if self.mode == "tap" and (self.muted() or (self.cuts and self.busy())):
                 self.heard_at = now  # the follow-up window starts after the task and its reply
             if self.end.done(now):
-                cut = self.end.text
+                cut, self.began_at = self.end.text, self.end.began_at
                 self.end.reset()
                 self.heard_at = now
             elif self.mode == "tap" and not self.end.text and now - self.heard_at >= self.idle_s():
@@ -275,7 +283,7 @@ class PromptStream:
             if not self.listening:
                 return None
             self.listening = False
-            rest = self.end.text
+            rest, self.began_at = self.end.text, self.end.began_at
             self.end.reset()
         if rest and not cancel:
             self.submit(rest)
@@ -301,6 +309,21 @@ class PromptStream:
         """One prompt: a correction of the running task goes to it now; anything else runs in order."""
         self.sent.append(text)
         print(f"  ⇢ prompt {len(self.sent)}: {text!r}", flush=True)
+        if self.asked is not None and self.answer is not None and self.asked():
+            # The running task waits for this answer: it must never queue behind that task.
+            threading.Thread(target=self._answered, args=(text, token), daemon=True, name="spacedive-answer").start()
+            return
+        self._enqueue(text, token)
+
+    def _answered(self, text: str, token: Any) -> None:
+        try:
+            if self.answer(text, token):
+                return
+        except Exception as e:  # noqa: BLE001
+            print(f"  ! answer: {e}", flush=True)
+        self._enqueue(text, token)
+
+    def _enqueue(self, text: str, token: Any) -> None:
         if self.busy() and self.is_correction(text):
             threading.Thread(target=self._safe_run, args=(text, token), daemon=True, name="spacedive-amend").start()
             return

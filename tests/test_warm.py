@@ -112,5 +112,5 @@ def test_the_talk_key_warms(monkeypatch):
 
     src = (Path(__file__).resolve().parents[1] / "spacedive" / "main.py").read_text()
     i = src.index("def on_press(*, via_click: bool = False")
-    body = src[i:i + 2400]
+    body = src[i:src.index("def on_release()", i)]
     assert "warm.listen_started()" in body and body.index("_screen.prime()") < body.index("warm.listen_started()")
